@@ -1,0 +1,138 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "targets": [
+        {
+          "expr": "sum by (region) (rate(iuin_http_requests_total[1m]))",
+          "legendFormat": "{{region}} RPS"
+        }
+      ],
+      "title": "HTTP Request Rate by Region",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, region) (rate(iuin_http_request_duration_ms_bucket[5m])))",
+          "legendFormat": "{{region}} p95"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, region) (rate(iuin_http_request_duration_ms_bucket[5m])))",
+          "legendFormat": "{{region}} p50"
+        }
+      ],
+      "title": "HTTP Latency Quantiles (p50 / p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" } },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "targets": [
+        {
+          "expr": "sum(rate(iuin_http_errors_total[5m])) / clamp_min(sum(rate(iuin_http_requests_total[5m])), 1)",
+          "legendFormat": "Error Ratio"
+        }
+      ],
+      "title": "HTTP Error Rate",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "id": 4,
+      "targets": [
+        {
+          "expr": "sum by (provider) (iuin_embeddings_total)",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "title": "Neural Embeddings by Provider",
+      "type": "barchart"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "id": 5,
+      "targets": [
+        {
+          "expr": "sum by (label) (iuin_nli_verifications_total)",
+          "legendFormat": "{{label}}"
+        }
+      ],
+      "title": "NLI Citation Verification Verdicts",
+      "type": "piechart"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "id": 6,
+      "targets": [
+        {
+          "expr": "iuin_storage_records_total",
+          "legendFormat": "{{entity}} ({{region}})"
+        }
+      ],
+      "title": "Tasks, DLQ, Artifacts & Knowledge Entities",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 16 },
+      "id": 7,
+      "targets": [
+        {
+          "expr": "iuin_process_memory_rss_bytes",
+          "legendFormat": "RSS ({{region}})"
+        },
+        {
+          "expr": "iuin_process_memory_heap_used_bytes",
+          "legendFormat": "Heap Used ({{region}})"
+        }
+      ],
+      "title": "Node.js Memory Footprint",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 16 },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "rate(iuin_otel_spans_exported_total[5m])",
+          "legendFormat": "OTLP Spans/s ({{region}})"
+        }
+      ],
+      "title": "OpenTelemetry OTLP Span Export Throughput",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["iuin-core", "multi-region", "observability"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "browser",
+  "title": "IUIN Core — Multi-Region Intelligence & Worker Ops",
+  "uid": "iuin-core-ops-v1",
+  "version": 1
+}

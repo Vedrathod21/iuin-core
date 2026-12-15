@@ -195,3 +195,38 @@ export function buildExecutiveSummary(
   );
   return parts.join(' ');
 }
+
+export {
+  verifyClaimNli,
+  verifyCitationUrl,
+  listNliVerifications,
+  getNliMetrics,
+  type NliVerificationRecord,
+  type NliLabel,
+} from './nli.js';
+
+import { verifyClaimNli, NliVerificationRecord } from './nli.js';
+
+export async function verifyKnowledgeRecordWithNli(
+  recordId: string,
+  evidenceText: string,
+  options?: { source_uri?: string; tenant_id?: string; use_llm?: boolean }
+): Promise<NliVerificationRecord[]> {
+  const store = getKnowledgeStore();
+  const rec = store.get(recordId);
+  if (!rec) return [];
+  const claims = rec.claims.length > 0 ? rec.claims : [rec.title];
+  const results: NliVerificationRecord[] = [];
+  for (const claim of claims.slice(0, 10)) {
+    const res = await verifyClaimNli({
+      claim_text: claim,
+      evidence_text: evidenceText,
+      source_uri: options?.source_uri || null,
+      record_id: recordId,
+      tenant_id: options?.tenant_id || 'default',
+      use_llm: options?.use_llm,
+    });
+    results.push(res);
+  }
+  return results;
+}

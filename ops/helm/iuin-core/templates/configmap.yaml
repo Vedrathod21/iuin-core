@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "iuin-core.fullname" . }}-config
+  labels:
+    {{- include "iuin-core.labels" . | nindent 4 }}
+data:
+  ENVIRONMENT: {{ .Values.config.environment | quote }}
+  MULTI_REGION_ID: {{ .Values.config.multiRegionId | quote }}
+  DEFAULT_APP_PORT: {{ .Values.config.defaultAppPort | quote }}
+  MOCK_MODE: {{ .Values.config.mockMode | quote }}
+  REQUIRE_API_KEY: {{ .Values.config.requireApiKey | quote }}
+  EMBEDDING_PROVIDER: {{ .Values.config.embeddingProvider | quote }}
+  EMBEDDING_MODEL: {{ .Values.config.embeddingModel | quote }}
+  S3_REGION: {{ .Values.config.s3Region | quote }}
+  S3_FORCE_PATH_STYLE: {{ .Values.config.s3ForcePathStyle | quote }}
+  OTEL_SERVICE_NAME: {{ .Values.config.otelServiceName | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
+  NEO4J_URI: {{ .Values.config.neo4jUri | quote }}
+  NEO4J_USER: {{ .Values.config.neo4jUser | quote }}

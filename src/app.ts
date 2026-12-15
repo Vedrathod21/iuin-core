@@ -76,7 +76,12 @@ import { getPluginSandbox, listPluginExecutions, validatePluginSource } from './
 import { getStorageStatus, exportDatabaseBackupSnapshot } from './storage.js';
 import { getClusterStatusSnapshot, getPostgresMigrationSql } from './clusterAdapter.js';
 import { getEventBus, IUINStreamEvent } from './events.js';
-import { observabilityMiddleware, getMetricsSnapshot } from './observability.js';
+import { observabilityMiddleware, getMetricsSnapshot, renderPrometheusMetrics } from './observability.js';
+import { getRecentSpans, getOtelStatus, flushOtelSpans } from './otel.js';
+import { embedTextAsync, getEmbeddingProviderStatus } from './embeddings.js';
+import { getNeo4jSync } from './neo4j.js';
+import { verifyClaimNli, verifyCitationUrl, listNliVerifications, verifyKnowledgeRecordWithNli } from './verification.js';
+import { putArtifact, getArtifactMetadata, listArtifacts, downloadArtifactBuffer, getS3Status } from './s3.js';
 import { NodeType, NodeStatus, ListingType, VerificationStatus } from './types.js';
 
 function buildOpenApiSpec(version: string) {
@@ -162,6 +167,18 @@ function buildOpenApiSpec(version: string) {
       '/v1/marketplace/{listing_id}/execute': { post: { summary: 'Execute security-reviewed plugin in WASM/worker sandbox', responses: { '200': { description: 'Sandbox result' } } } },
       '/v1/sandbox/wasm': { post: { summary: 'Run standalone WebAssembly module in resource-limited sandbox', responses: { '200': { description: 'WASM result' } } } },
       '/v1/sandbox/executions': { get: { summary: 'List tenant sandbox execution telemetry', responses: { '200': { description: 'Executions' } } } },
+      '/metrics': { get: { summary: 'Prometheus 0.0.4 text exposition metrics', responses: { '200': { description: 'Prometheus metrics' } } } },
+      '/v1/otel/spans': { get: { summary: 'Inspect recent OpenTelemetry spans and OTLP exporter state', responses: { '200': { description: 'Spans & exporter status' } } } },
+      '/v1/embeddings': { post: { summary: 'Generate normalized neural embeddings (Gemini / Ollama / OpenAI / local)', responses: { '200': { description: 'Embedding vector' } } } },
+      '/v1/knowledge/neo4j/sync': { post: { summary: 'Sync Knowledge & Evidence graph to Neo4j', responses: { '200': { description: 'Sync summary' } } } },
+      '/v1/verification/nli': {
+        get: { summary: 'List NLI claim-evidence verifications', responses: { '200': { description: 'NLI records' } } },
+        post: { summary: 'Run NLI entailment/contradiction & SSRF-safe citation check', responses: { '200': { description: 'NLI verdict' } } },
+      },
+      '/v1/artifacts': {
+        get: { summary: 'List persisted S3/local task deliverables & artifacts', responses: { '200': { description: 'Artifacts' } } },
+        post: { summary: 'Persist artifact payload to S3 or local object storage', responses: { '201': { description: 'Artifact metadata' } } },
+      },
     },
   };
 }
@@ -385,8 +402,30 @@ export function createApp() {
     res.type('html').send(docsHtml);
   });
 
+  app.get('/metrics', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(renderPrometheusMetrics());
+  });
+
+  app.get('/v1/metrics/prometheus', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(renderPrometheusMetrics());
+  });
+
   app.get('/v1/metrics', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json(getMetricsSnapshot());
+  });
+
+  app.get('/v1/otel/spans', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+    res.json({
+      exporter: getOtelStatus(),
+      spans: getRecentSpans(limit),
+    });
+  });
+
+  app.post('/v1/otel/flush', rbacGuard('operator'), async (_req: Request, res: Response) => {
+    res.json(await flushOtelSpans());
   });
 
   app.get('/v1/storage/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
@@ -753,10 +792,23 @@ export function createApp() {
 
   app.get('/v1/tasks/:task_id/export/docx', rbacGuard('readonly'), async (req: Request, res: Response) => {
     try {
-      const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
+      const tenantId = tenantIdOf(req);
+      const report = await getTaskAsync(req.params.task_id, tenantId);
       if (!report) return res.status(404).json({ detail: 'Task not found' });
       const buffer = await generateReportDocx(report);
-      getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`, 'public', tenantIdOf(req));
+      if (req.query.persist === 'true') {
+        const artifact = await putArtifact({
+          task_id: report.task_id,
+          tenant_id: tenantId,
+          kind: 'task_export_docx',
+          filename: `IUIN-Report-${report.task_id}.docx`,
+          content_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          data: buffer,
+        });
+        res.setHeader('X-Artifact-Id', artifact.artifact_id);
+        res.setHeader('X-Artifact-Backend', artifact.storage_backend);
+      }
+      getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`, 'public', tenantId);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.docx"`);
       res.send(buffer);
@@ -767,16 +819,49 @@ export function createApp() {
 
   app.get('/v1/tasks/:task_id/export/pdf', rbacGuard('readonly'), async (req: Request, res: Response) => {
     try {
-      const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
+      const tenantId = tenantIdOf(req);
+      const report = await getTaskAsync(req.params.task_id, tenantId);
       if (!report) return res.status(404).json({ detail: 'Task not found' });
       const buffer = await generateReportPdf(report);
-      getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`, 'public', tenantIdOf(req));
+      if (req.query.persist === 'true') {
+        const artifact = await putArtifact({
+          task_id: report.task_id,
+          tenant_id: tenantId,
+          kind: 'task_export_pdf',
+          filename: `IUIN-Report-${report.task_id}.pdf`,
+          content_type: 'application/pdf',
+          data: buffer,
+        });
+        res.setHeader('X-Artifact-Id', artifact.artifact_id);
+        res.setHeader('X-Artifact-Backend', artifact.storage_backend);
+      }
+      getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`, 'public', tenantId);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.pdf"`);
       res.send(buffer);
     } catch (err: any) {
       res.status(500).json({ detail: err.message || String(err) });
     }
+  });
+
+  app.post('/v1/tasks/:task_id/artifacts', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const tenantId = tenantIdOf(req);
+    const report = await getTaskAsync(req.params.task_id, tenantId);
+    if (!report) return res.status(404).json({ detail: 'Task not found' });
+    const format = String(req.body?.format || 'pdf').toLowerCase() === 'docx' ? 'docx' : 'pdf';
+    const buffer = format === 'docx' ? await generateReportDocx(report) : await generateReportPdf(report);
+    const artifact = await putArtifact({
+      task_id: report.task_id,
+      tenant_id: tenantId,
+      kind: `task_export_${format}`,
+      filename: `IUIN-Report-${report.task_id}.${format}`,
+      content_type:
+        format === 'docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/pdf',
+      data: buffer,
+    });
+    res.status(201).json(artifact);
   });
 
   app.post('/v1/tasks', rbacGuard('operator'), async (req: Request, res: Response) => {
@@ -1222,46 +1307,78 @@ export function createApp() {
 
   // ---------- Phase 4 & 12: Knowledge, Vector RAG & Verification ----------
 
-  app.post('/v1/knowledge', rbacGuard('operator'), (req: Request, res: Response) => {
+  app.get('/v1/embeddings/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getEmbeddingProviderStatus());
+  });
+
+  app.post('/v1/embeddings', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      text: z.string().min(1).max(20000),
+      provider: z.enum(['gemini', 'ollama', 'openai_compatible', 'local_hash']).optional(),
+      model: z.string().max(120).optional(),
+      base_url: z.string().url().optional(),
+      allow_fallback: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    try {
+      const emb = await embedTextAsync(parsed.data.text, {
+        provider: parsed.data.provider,
+        model: parsed.data.model,
+        baseUrl: parsed.data.base_url,
+        allowFallback: parsed.data.allow_fallback,
+      });
+      res.json(emb);
+    } catch (err: any) {
+      res.status(502).json({ detail: err?.message || 'Embedding generation failed' });
+    }
+  });
+
+  app.post('/v1/knowledge', rbacGuard('operator'), async (req: Request, res: Response) => {
     const body = req.body || {};
     if (!body.title) return res.status(400).json({ detail: 'Title is required' });
     res.json(
-      getKnowledgeStore().ingest(
+      await getKnowledgeStore().ingestAsync(
         body.title,
         body.content || '',
         body.claims || [],
         body.task_id,
         'api',
         body.domain || 'general',
-        { epistemicClass: body.epistemic_class || 'UNVERIFIED' }
+        {
+          epistemicClass: body.epistemic_class || 'UNVERIFIED',
+          embeddingProvider: body.embedding_provider,
+        }
       )
     );
   });
 
-  app.post('/v1/knowledge/ingest-document', rbacGuard('operator'), (req: Request, res: Response) => {
+  app.post('/v1/knowledge/ingest-document', rbacGuard('operator'), async (req: Request, res: Response) => {
     const schema = z.object({
       title: z.string().min(1).max(200),
       text: z.string().min(10).max(50000),
       domain: z.string().max(80).optional(),
       chunk_size: z.number().int().min(200).max(2000).optional(),
       source_uri: z.string().url().optional(),
+      embedding_provider: z.enum(['gemini', 'ollama', 'openai_compatible', 'local_hash']).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
-    res.json(getKnowledgeStore().ingestDocument(parsed.data));
+    res.json(await getKnowledgeStore().ingestDocumentAsync(parsed.data));
   });
 
-  app.post('/v1/knowledge/documents', rbacGuard('operator'), (req: Request, res: Response) => {
+  app.post('/v1/knowledge/documents', rbacGuard('operator'), async (req: Request, res: Response) => {
     const schema = z.object({
       title: z.string().min(1).max(200),
       text: z.string().min(10).max(50000),
       domain: z.string().max(80).optional(),
       chunk_size: z.number().int().min(200).max(2000).optional(),
       source_uri: z.string().url().optional(),
+      embedding_provider: z.enum(['gemini', 'ollama', 'openai_compatible', 'local_hash']).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
-    res.json(getKnowledgeStore().ingestDocument(parsed.data));
+    res.json(await getKnowledgeStore().ingestDocumentAsync(parsed.data));
   });
 
   app.post('/v1/knowledge/ingest-url', rbacGuard('operator'), async (req: Request, res: Response) => {
@@ -1284,7 +1401,8 @@ export function createApp() {
     const q = String(req.query.q || '').trim();
     if (!q) return res.status(400).json({ detail: 'Query parameter q is required' });
     const topK = Math.min(20, Math.max(1, parseInt(String(req.query.top_k || '5'), 10) || 5));
-    res.json(await getKnowledgeStore().semanticSearchAsync(q, topK));
+    const provider = typeof req.query.provider === 'string' ? (req.query.provider as any) : undefined;
+    res.json(await getKnowledgeStore().semanticSearchAsync(q, topK, provider));
   });
 
   app.get('/v1/knowledge/search', rbacGuard('readonly'), async (req: Request, res: Response) => {
@@ -1299,6 +1417,24 @@ export function createApp() {
 
   app.get('/v1/knowledge/graph', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json(getKnowledgeStore().buildKnowledgeGraphSnapshot());
+  });
+
+  app.post('/v1/knowledge/neo4j/sync', rbacGuard('operator'), async (_req: Request, res: Response) => {
+    const result = await getKnowledgeStore().syncToNeo4j();
+    res.json({ ...result, neo4j_status: getNeo4jSync().getStatus() });
+  });
+
+  app.get('/v1/knowledge/neo4j/graph', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const domain = typeof req.query.domain === 'string' ? req.query.domain : undefined;
+    const neo = await getNeo4jSync().queryDomainGraph(domain);
+    if (neo.source === 'neo4j') {
+      return res.json({ ...neo, neo4j_status: getNeo4jSync().getStatus() });
+    }
+    return res.json({
+      source: 'local_snapshot_fallback',
+      ...getKnowledgeStore().buildKnowledgeGraphSnapshot(),
+      neo4j_status: getNeo4jSync().getStatus(),
+    });
   });
 
   app.get('/v1/knowledge', rbacGuard('readonly'), (req: Request, res: Response) => {
@@ -1345,6 +1481,54 @@ export function createApp() {
 
   app.post('/v1/knowledge/:record_id/verify', rbacGuard('reviewer'), handleRecordVerification);
   app.post('/v1/knowledge/:record_id/review', rbacGuard('reviewer'), handleRecordVerification);
+
+  app.post('/v1/knowledge/:record_id/nli-verify', rbacGuard('reviewer'), async (req: Request, res: Response) => {
+    const evidenceText = String(req.body?.evidence_text || '').trim();
+    if (!evidenceText) {
+      return res.status(400).json({ detail: 'evidence_text is required' });
+    }
+    const results = await verifyKnowledgeRecordWithNli(req.params.record_id, evidenceText, {
+      source_uri: typeof req.body?.source_uri === 'string' ? req.body.source_uri : undefined,
+      tenant_id: tenantIdOf(req),
+      use_llm: req.body?.use_llm === true,
+    });
+    if (results.length === 0) return res.status(404).json({ detail: 'Knowledge record not found' });
+    res.json({ record_id: req.params.record_id, verifications: results });
+  });
+
+  app.get('/v1/verification/nli', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const recordId = typeof req.query.record_id === 'string' ? req.query.record_id : undefined;
+    res.json(listNliVerifications({ record_id: recordId, tenant_id: tenantIdOf(req) }));
+  });
+
+  app.post('/v1/verification/nli', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      claim_text: z.string().min(3).max(4000),
+      evidence_text: z.string().max(8000).optional(),
+      source_uri: z.string().url().max(500).optional(),
+      claim_id: z.string().max(120).optional(),
+      record_id: z.string().max(120).optional(),
+      use_llm: z.boolean().optional(),
+      verify_citation: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const verdict = await verifyClaimNli({
+      ...parsed.data,
+      tenant_id: tenantIdOf(req),
+    });
+    res.json(verdict);
+  });
+
+  app.post('/v1/verification/citation', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      url: z.string().url().max(500),
+      claim_text: z.string().max(4000).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'Valid http/https url required' });
+    res.json(await verifyCitationUrl(parsed.data.url, parsed.data.claim_text));
+  });
 
   app.post('/v1/verification/requests', rbacGuard('operator'), (req: Request, res: Response) => {
     const body = req.body || {};
@@ -1781,6 +1965,59 @@ export function createApp() {
     const deleted = getMemoryManager().delete(req.params.memory_id, req.auth?.actor_id || 'api');
     if (!deleted) return res.status(404).json({ detail: 'Memory entry not found' });
     res.json({ deleted: true, memory_id: req.params.memory_id });
+  });
+
+  // ---------- Track 3 (Phase 13.2): S3 / Local Artifact Storage ----------
+
+  app.get('/v1/artifacts/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getS3Status());
+  });
+
+  app.get('/v1/artifacts', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const taskId = typeof req.query.task_id === 'string' ? req.query.task_id : undefined;
+    res.json(listArtifacts({ tenant_id: tenantIdOf(req), task_id: taskId }));
+  });
+
+  app.post('/v1/artifacts', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      filename: z.string().min(1).max(160),
+      kind: z.string().min(1).max(60).optional(),
+      content_type: z.string().min(3).max(120).optional(),
+      content_base64: z.string().min(1).max(4000000),
+      task_id: z.string().max(120).optional(),
+      metadata: z.record(z.string(), z.any()).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const data = Buffer.from(parsed.data.content_base64, 'base64');
+    const artifact = await putArtifact({
+      task_id: parsed.data.task_id || null,
+      tenant_id: tenantIdOf(req),
+      kind: parsed.data.kind || 'custom_artifact',
+      filename: parsed.data.filename,
+      content_type: parsed.data.content_type || 'application/octet-stream',
+      data,
+      metadata: parsed.data.metadata,
+    });
+    res.status(201).json(artifact);
+  });
+
+  app.get('/v1/artifacts/:artifact_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const meta = getArtifactMetadata(req.params.artifact_id, tenantIdOf(req));
+    if (!meta) return res.status(404).json({ detail: 'Artifact not found' });
+    res.json(meta);
+  });
+
+  app.get('/v1/artifacts/:artifact_id/download', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    try {
+      const item = await downloadArtifactBuffer(req.params.artifact_id, tenantIdOf(req));
+      if (!item) return res.status(404).json({ detail: 'Artifact not found' });
+      res.setHeader('Content-Type', item.record.content_type);
+      res.setHeader('Content-Disposition', `attachment; filename="${item.record.filename}"`);
+      res.send(item.buffer);
+    } catch (err: any) {
+      res.status(502).json({ detail: err?.message || 'Artifact retrieval failed' });
+    }
   });
 
   // 404 Handler

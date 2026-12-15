@@ -7,6 +7,10 @@ import { getEventBus } from './events.js';
 import { isGeminiConfigured } from './gemini.js';
 import { isAuthRequired } from './config.js';
 import { getRedisQueueBridge } from './workerRuntime.js';
+import { getS3Status } from './s3.js';
+import { getNeo4jSync } from './neo4j.js';
+import { getEmbeddingProviderStatus } from './embeddings.js';
+import { getOtelStatus } from './otel.js';
 
 export interface BackendProbeResult {
   backend: 'postgresql_pgvector' | 'redis_queue' | 'neo4j_graph';
@@ -113,6 +117,11 @@ export async function getClusterStatusSnapshot() {
     postgres_driver_active: pgDriverActive,
     redis_pubsub_active: redisBridge.connected,
     redis_queue_stats: redisQueueStats,
+    neo4j_driver: getNeo4jSync().getStatus(),
+    s3_artifacts: getS3Status(),
+    embedding_provider: getEmbeddingProviderStatus(),
+    otel_exporter: getOtelStatus(),
+    region: process.env.MULTI_REGION_ID?.trim() || 'us-central1',
     deployment_stage: pgDriverActive || postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
     external_backends: [postgres, redis, neo4j],
     environment_flags: {
@@ -134,7 +143,11 @@ export function getPostgresMigrationSql(): string | null {
   const p1 = path.join(migDir, '001_postgres_pgvector.sql');
   if (!fs.existsSync(p1)) return null;
   const parts = [fs.readFileSync(p1, 'utf-8')];
-  for (const extra of ['002_runtime_cluster_tables.sql', '003_auth_tenants_dlq_sandbox.sql']) {
+  for (const extra of [
+    '002_runtime_cluster_tables.sql',
+    '003_auth_tenants_dlq_sandbox.sql',
+    '004_neural_rag_s3_neo4j.sql',
+  ]) {
     const p = path.join(migDir, extra);
     if (fs.existsSync(p)) {
       parts.push(fs.readFileSync(p, 'utf-8'));

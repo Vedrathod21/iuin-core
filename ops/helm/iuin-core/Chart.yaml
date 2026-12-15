@@ -1,0 +1,12 @@
+apiVersion: v2
+name: iuin-core
+description: Infinity Universal Intelligence Network (IUIN) Core API and Distributed Worker Helm Chart
+type: application
+version: 0.3.0
+appVersion: "0.3.0"
+keywords:
+  - iuin
+  - multi-model
+  - pgvector
+  - neo4j
+  - opentelemetry

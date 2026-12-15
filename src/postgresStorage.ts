@@ -47,6 +47,7 @@ export class PostgresStorageAdapter {
           '001_postgres_pgvector.sql',
           '002_runtime_cluster_tables.sql',
           '003_auth_tenants_dlq_sandbox.sql',
+          '004_neural_rag_s3_neo4j.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -312,10 +313,13 @@ export class PostgresStorageAdapter {
   async upsertKnowledgeRecord(rec: KnowledgeRecord, embedding: number[]): Promise<void> {
     if (!this.isActive() || !this.pool) return;
     const vecLiteral = `[${embedding.join(',')}]`;
+    const provider = String(rec.metadata?.embedding_provider || 'local_hash');
+    const model = String(rec.metadata?.embedding_model || 'feature-hash-128d');
+    const rawDims = Number(rec.metadata?.embedding_raw_dimensions || embedding.length || 128);
     await this.pool.query(
       `INSERT INTO knowledge_embeddings
-        (record_id, title, domain, epistemic_class, verification_status, content_hash, embedding, metadata, data_json, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8::jsonb, $9::jsonb, NOW())
+        (record_id, title, domain, epistemic_class, verification_status, content_hash, embedding, embedding_provider, embedding_model, raw_dimensions, metadata, data_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10, $11::jsonb, $12::jsonb, NOW())
        ON CONFLICT (record_id) DO UPDATE SET
         title = EXCLUDED.title,
         domain = EXCLUDED.domain,
@@ -323,6 +327,9 @@ export class PostgresStorageAdapter {
         verification_status = EXCLUDED.verification_status,
         content_hash = EXCLUDED.content_hash,
         embedding = EXCLUDED.embedding,
+        embedding_provider = EXCLUDED.embedding_provider,
+        embedding_model = EXCLUDED.embedding_model,
+        raw_dimensions = EXCLUDED.raw_dimensions,
         metadata = EXCLUDED.metadata,
         data_json = EXCLUDED.data_json,
         updated_at = NOW()`,
@@ -334,6 +341,9 @@ export class PostgresStorageAdapter {
         rec.verification_status,
         rec.metadata?.content_hash || '',
         vecLiteral,
+        provider,
+        model,
+        rawDims,
         JSON.stringify(rec.metadata || {}),
         JSON.stringify(rec),
       ]
@@ -527,6 +537,95 @@ export class PostgresStorageAdapter {
         rec.result !== undefined ? JSON.stringify(rec.result) : null,
         rec.error || null,
         rec.created_at,
+      ]
+    );
+  }
+
+  // ---------- NLI Verifications & Artifacts (Track 3) ----------
+
+  async insertNliVerification(rec: {
+    verification_id: string;
+    claim_id?: string | null;
+    record_id?: string | null;
+    tenant_id: string;
+    claim_text: string;
+    evidence_text: string;
+    source_uri?: string | null;
+    label: string;
+    confidence: number;
+    citation_reachable?: boolean | null;
+    citation_status_code?: number | null;
+    method: string;
+    rationale: string;
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO nli_verifications
+        (verification_id, claim_id, record_id, tenant_id, claim_text, evidence_text, source_uri, label, confidence, citation_reachable, citation_status_code, method, rationale, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
+       ON CONFLICT (verification_id) DO NOTHING`,
+      [
+        rec.verification_id,
+        rec.claim_id || null,
+        rec.record_id || null,
+        rec.tenant_id,
+        rec.claim_text,
+        rec.evidence_text,
+        rec.source_uri || null,
+        rec.label,
+        rec.confidence,
+        rec.citation_reachable ?? null,
+        rec.citation_status_code ?? null,
+        rec.method,
+        rec.rationale,
+        rec.created_at,
+      ]
+    );
+  }
+
+  async upsertArtifact(art: {
+    artifact_id: string;
+    task_id?: string | null;
+    tenant_id: string;
+    kind: string;
+    filename: string;
+    content_type: string;
+    byte_size: number;
+    sha256: string;
+    storage_backend: string;
+    s3_bucket?: string | null;
+    s3_key?: string | null;
+    local_path?: string | null;
+    metadata?: Record<string, any>;
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO artifacts
+        (artifact_id, task_id, tenant_id, kind, filename, content_type, byte_size, sha256, storage_backend, s3_bucket, s3_key, local_path, metadata, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::timestamptz)
+       ON CONFLICT (artifact_id) DO UPDATE SET
+        storage_backend = EXCLUDED.storage_backend,
+        s3_bucket = EXCLUDED.s3_bucket,
+        s3_key = EXCLUDED.s3_key,
+        local_path = EXCLUDED.local_path,
+        metadata = EXCLUDED.metadata`,
+      [
+        art.artifact_id,
+        art.task_id || null,
+        art.tenant_id,
+        art.kind,
+        art.filename,
+        art.content_type,
+        art.byte_size,
+        art.sha256,
+        art.storage_backend,
+        art.s3_bucket || null,
+        art.s3_key || null,
+        art.local_path || null,
+        JSON.stringify(art.metadata || {}),
+        art.created_at,
       ]
     );
   }

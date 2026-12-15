@@ -1,0 +1,84 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/vedrathod21/iuin-core
+  pullPolicy: IfNotPresent
+  tag: "0.3.0"
+
+worker:
+  enabled: true
+  replicaCount: 2
+  command: ["node", "dist/worker.js"]
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: iuin.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 75
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  path: /metrics
+  namespace: ""
+
+config:
+  environment: production
+  multiRegionId: us-central1
+  defaultAppPort: "3000"
+  mockMode: "false"
+  requireApiKey: "true"
+  embeddingProvider: gemini
+  embeddingModel: gemini-embedding-2
+  s3Region: us-east-1
+  s3ForcePathStyle: "false"
+  otelServiceName: iuin-core
+  otelExporterOtlpEndpoint: "http://otel-collector.monitoring.svc.cluster.local:4318"
+  neo4jUri: "bolt://neo4j:7687"
+  neo4jUser: "neo4j"
+
+# Supply secret values via --set secrets.databaseUrl=... or set existingSecret
+existingSecret: ""
+secrets:
+  databaseUrl: ""
+  redisUrl: ""
+  geminiApiKey: ""
+  jwtSecret: ""
+  uicpSigningSecret: ""
+  apiKey: ""
+  neo4jPassword: ""
+  s3Bucket: ""
+  s3Endpoint: ""
+  s3AccessKeyId: ""
+  s3SecretAccessKey: ""
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1500m
+    memory: 2Gi

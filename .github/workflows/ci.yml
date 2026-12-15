@@ -1,0 +1,58 @@
+name: IUIN Core CI/CD
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    name: Typecheck, Unit, Chaos & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Run full test & chaos suite
+        env:
+          MOCK_MODE: "true"
+          NODE_ENV: test
+        run: npm test
+
+      - name: Run load & chaos stress runner
+        env:
+          MOCK_MODE: "true"
+        run: npm run test:chaos
+
+      - name: Build production bundle
+        run: npm run build
+
+  helm-and-docker:
+    name: Validate Helm Chart & Container Build
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint Helm chart (default & multi-region)
+        run: |
+          helm lint ops/helm/iuin-core
+          helm template iuin-core ops/helm/iuin-core -f ops/helm/iuin-core/values-multi-region.yaml > /dev/null
+
+      - name: Validate Docker build
+        run: docker build --check . || docker build -t iuin-core:ci .

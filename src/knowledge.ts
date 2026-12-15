@@ -8,6 +8,8 @@ import {
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { secureId, safeFetchExternal } from './security.js';
+import { embedTextAsync, EmbeddingProviderName } from './embeddings.js';
+import { getNeo4jSync } from './neo4j.js';
 
 export type EpistemicClass = 'KNOWN' | 'RETRIEVED' | 'INFERRED' | 'UNVERIFIED' | 'VERIFIED';
 
@@ -210,6 +212,75 @@ export class KnowledgeStore {
     return { chunks_created: created.length, records: created };
   }
 
+  async ingestAsync(
+    title: string,
+    content: string,
+    claims: string[] = [],
+    taskId?: string | null,
+    sourceNodeId: string = 'api',
+    domain: string = 'general',
+    options?: {
+      epistemicClass?: EpistemicClass;
+      sourceUri?: string | null;
+      chunkIndex?: number;
+      embeddingProvider?: EmbeddingProviderName;
+    }
+  ): Promise<KnowledgeRecord> {
+    const rec = this.ingest(title, content, claims, taskId, sourceNodeId, domain, options);
+    const emb = await embedTextAsync(`${title} ${content} ${claims.join(' ')}`, {
+      provider: options?.embeddingProvider,
+    });
+    rec.metadata = {
+      ...rec.metadata,
+      embedding: emb.vector,
+      embedding_provider: emb.provider,
+      embedding_model: emb.model,
+      embedding_raw_dimensions: emb.raw_dimensions,
+    };
+    this.saveRecord(rec);
+    return rec;
+  }
+
+  async ingestDocumentAsync(params: {
+    title: string;
+    text: string;
+    domain?: string;
+    chunk_size?: number;
+    source_uri?: string;
+    epistemic_class?: EpistemicClass;
+    embedding_provider?: EmbeddingProviderName;
+  }): Promise<{ chunks_created: number; records: KnowledgeRecord[] }> {
+    const chunkSize = Math.max(200, Math.min(2000, params.chunk_size || 700));
+    const clean = params.text.trim();
+    const chunks: string[] = [];
+    for (let i = 0; i < clean.length; i += chunkSize) {
+      chunks.push(clean.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) chunks.push(params.title);
+
+    const created: KnowledgeRecord[] = [];
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const chunk = chunks[idx];
+      const rec = await this.ingestAsync(
+        chunks.length > 1 ? `${params.title} (Part ${idx + 1}/${chunks.length})` : params.title,
+        chunk,
+        [chunk.split(/[.!?]/)[0].trim()].filter(Boolean),
+        null,
+        'doc-ingestor',
+        params.domain || 'general',
+        {
+          epistemicClass: params.epistemic_class || 'RETRIEVED',
+          sourceUri: params.source_uri || null,
+          chunkIndex: idx,
+          embeddingProvider: params.embedding_provider,
+        }
+      );
+      created.push(rec);
+    }
+
+    return { chunks_created: created.length, records: created };
+  }
+
   async ingestUrl(params: { url: string; title?: string; domain?: string }): Promise<KnowledgeRecord[]> {
     const resp = await safeFetchExternal(params.url, { timeoutMs: 8000, maxRedirects: 3 });
     if (!resp.ok) {
@@ -217,7 +288,7 @@ export class KnowledgeStore {
     }
     const hostname = new URL(params.url).hostname;
     const rawText = (await resp.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    const doc = this.ingestDocument({
+    const doc = await this.ingestDocumentAsync({
       title: params.title || hostname,
       text: rawText.slice(0, 12000),
       domain: params.domain || 'web_source',
@@ -392,11 +463,17 @@ export class KnowledgeStore {
     return hits.sort((a, b) => b.similarity_score - a.similarity_score).slice(0, topK);
   }
 
-  async semanticSearchAsync(query: string, topK: number = 5): Promise<KnowledgeSearchHit[]> {
+  async semanticSearchAsync(
+    query: string,
+    topK: number = 5,
+    provider?: EmbeddingProviderName
+  ): Promise<KnowledgeSearchHit[]> {
+    const embedded = await embedTextAsync(query, { provider });
+    const qVec = embedded.vector;
+    const qTerms = new Set(tokenize(query));
+
     if (isPostgresActive()) {
       try {
-        const qVec = computeTextEmbedding(query);
-        const qTerms = new Set(tokenize(query));
         const pgHits = await getPostgresAdapter().semanticSearchKnowledge(qVec, topK);
         if (pgHits.length > 0) {
           return pgHits.map((h) => {
@@ -413,7 +490,26 @@ export class KnowledgeStore {
         // fallback cleanly to local SQLite cosine search
       }
     }
-    return this.semanticSearch(query, topK);
+
+    const hits: KnowledgeSearchHit[] = [];
+    for (const rec of this.list()) {
+      const recVec: number[] = Array.isArray(rec.metadata?.embedding)
+        ? rec.metadata.embedding
+        : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
+      const sim = cosineSimilarity(qVec, recVec);
+      const recTerms = new Set(tokenize(`${rec.title} ${rec.content}`));
+      const matched = Array.from(qTerms).filter((t) => recTerms.has(t));
+      const blended = Math.round((sim * 0.75 + (matched.length / Math.max(1, qTerms.size)) * 0.25) * 1000) / 1000;
+      if (blended > 0.05 || matched.length > 0) {
+        hits.push({ record: rec, similarity_score: blended, matched_terms: matched });
+      }
+    }
+    return hits.sort((a, b) => b.similarity_score - a.similarity_score).slice(0, topK);
+  }
+
+  async syncToNeo4j() {
+    const records = this.list();
+    return getNeo4jSync().syncKnowledgeRecords(records, (id) => this.listEvidenceForRecord(id));
   }
 
   buildKnowledgeGraphSnapshot() {

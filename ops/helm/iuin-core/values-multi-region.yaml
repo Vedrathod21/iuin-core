@@ -1,0 +1,27 @@
+# Multi-region active-active override example (e.g. deploy in eu-west1 / ap-southeast1)
+replicaCount: 3
+
+worker:
+  enabled: true
+  replicaCount: 4
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 70
+
+config:
+  environment: production
+  multiRegionId: eu-west1
+  mockMode: "false"
+  requireApiKey: "true"
+  embeddingProvider: gemini
+  embeddingModel: gemini-embedding-2
+  otelServiceName: iuin-core-eu-west1
+  otelExporterOtlpEndpoint: "http://otel-collector.monitoring.svc.cluster.local:4318"
+
+serviceMonitor:
+  enabled: true
+  interval: 10s
+  path: /metrics

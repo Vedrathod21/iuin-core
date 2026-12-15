@@ -331,6 +331,51 @@ function runMigrations(db: DatabaseSync): void {
         `);
       },
     },
+    {
+      version: 5,
+      name: 'track3_neural_rag_nli_s3_artifacts',
+      run: (d) => {
+        d.exec(`
+          CREATE TABLE IF NOT EXISTS nli_verifications (
+            verification_id TEXT PRIMARY KEY,
+            claim_id TEXT,
+            record_id TEXT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            claim_text TEXT NOT NULL,
+            evidence_text TEXT NOT NULL,
+            source_uri TEXT,
+            label TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.0,
+            citation_reachable INTEGER,
+            citation_status_code INTEGER,
+            method TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_nli_verif_tenant ON nli_verifications(tenant_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_nli_verif_record ON nli_verifications(record_id);
+
+          CREATE TABLE IF NOT EXISTS artifacts (
+            artifact_id TEXT PRIMARY KEY,
+            task_id TEXT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            kind TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            byte_size INTEGER NOT NULL DEFAULT 0,
+            sha256 TEXT NOT NULL,
+            storage_backend TEXT NOT NULL DEFAULT 'local',
+            s3_bucket TEXT,
+            s3_key TEXT,
+            local_path TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON artifacts(tenant_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
+        `);
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -366,6 +411,8 @@ export function getStorageStatus() {
     path: dbPath === ':memory:' ? ':memory:' : path.basename(dbPath),
     postgres_configured: Boolean(process.env.DATABASE_URL?.trim()),
     redis_configured: Boolean(process.env.REDIS_URL?.trim()),
+    s3_configured: Boolean(process.env.S3_BUCKET?.trim() && process.env.S3_ACCESS_KEY_ID?.trim()),
+    neo4j_configured: Boolean(process.env.NEO4J_URI?.trim()),
     migrations_applied: migs,
     record_counts: {
       tasks: count('tasks'),
@@ -373,6 +420,8 @@ export function getStorageStatus() {
       connections: count('connections'),
       knowledge_records: count('knowledge_records'),
       evidence_records: count('evidence_records'),
+      nli_verifications: count('nli_verifications'),
+      artifacts: count('artifacts'),
       audit_events: count('audit_events'),
       workflows: count('workflows'),
       memory_entries: count('memory_entries'),
@@ -396,13 +445,15 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
 
   return {
     exported_at: new Date().toISOString(),
-    schema_version: 4,
+    schema_version: 5,
     storage_engine: 'sqlite-wal',
     tasks: dumpJsonTable('tasks', 'report_json'),
     nodes: dumpJsonTable('nodes'),
     connections: dumpJsonTable('connections'),
     knowledge_records: dumpJsonTable('knowledge_records'),
     evidence_records: dumpJsonTable('evidence_records'),
+    nli_verifications: db.prepare('SELECT * FROM nli_verifications ORDER BY created_at DESC LIMIT 500').all(),
+    artifacts: db.prepare('SELECT * FROM artifacts ORDER BY created_at DESC LIMIT 500').all(),
     reproducibility_records: dumpJsonTable('reproducibility_records'),
     workflows: dumpJsonTable('workflows'),
     memory_entries: dumpJsonTable('memory_entries'),
