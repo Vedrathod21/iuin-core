@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { ModelResult, UAMIEAnalysis } from './types.js';
 
 let aiClient: GoogleGenAI | null = null;
@@ -71,33 +71,35 @@ export async function executeModelWithGemini(params: {
     promptParts.push(`Constraints: ${params.constraints.join('; ')}`);
   }
 
-  const response = await ai.models.generateContent({
+  const interaction = await ai.interactions.create({
     model: 'gemini-4-hydrogen',
-    contents: promptParts.join('\n\n'),
-    config: {
-      systemInstruction: `You are ${persona.role} inside the Infinity Universal Intelligence Network (IUIN). ${persona.lens} Provide concrete, non-generic, domain-grounded findings, risks, recommendations, and honest limitations. Never fabricate citations or test results.`,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
+    store: false,
+    system_instruction: `You are ${persona.role} inside the Infinity Universal Intelligence Network (IUIN). ${persona.lens} Provide concrete, non-generic, domain-grounded findings, risks, recommendations, and honest limitations. Never fabricate citations or test results.`,
+    input: promptParts.join('\n\n'),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
         properties: {
           findings: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: 'array',
+            items: { type: 'string' },
             description: '3 to 5 specific, substantive technical or research findings.',
           },
           risks: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: 'array',
+            items: { type: 'string' },
             description: '2 to 4 concrete risks or failure vectors.',
           },
           recommendations: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: 'array',
+            items: { type: 'string' },
             description: '2 to 4 actionable engineering or research recommendations.',
           },
           limitations: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: 'array',
+            items: { type: 'string' },
             description: '1 to 3 honest epistemological or data limitations.',
           },
         },
@@ -106,7 +108,7 @@ export async function executeModelWithGemini(params: {
     },
   });
 
-  const rawText = (response.text ?? '{}').trim();
+  const rawText = (interaction.output_text ?? '{}').trim();
   const parsed = JSON.parse(rawText);
 
   return {
@@ -143,11 +145,10 @@ export async function runUamieEngineWithGemini(params: {
     `CONSTRAINTS: ${params.constraints.length > 0 ? params.constraints.join('; ') : 'Accuracy, safety, accountability, reproducibility'}`,
   ].join('\n');
 
-  const response = await ai.models.generateContent({
+  const interaction = await ai.interactions.create({
     model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction: `You are the Infinity Universal Intelligence Network (IUIN) UAMIE v1.0 Master Collaborative Engine.
+    store: false,
+    system_instruction: `You are the Infinity Universal Intelligence Network (IUIN) UAMIE v1.0 Master Collaborative Engine.
 Transform the user's task and professions into a coordinated multi-department virtual organization across the 5 IUIN departments:
 1. Research & Innovation Department
 2. Concept & Creative Design Department
@@ -160,47 +161,50 @@ Rules:
 - Never fabricate real lab measurements, citations, or certified professional approvals. Clearly distinguish simulated/hypothetical analysis from verified facts.
 - Be specific to the user's exact project, constraints, and professions.
 - Provide concise, engineering-grade outputs suitable for DOCX/PDF deliverables.`,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
+    input: prompt,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
         properties: {
           methodologies_selected: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                name: { type: Type.STRING },
-                rationale: { type: Type.STRING },
+                name: { type: 'string' },
+                rationale: { type: 'string' },
               },
               required: ['name', 'rationale'],
             },
           },
           central_intelligence_office: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                office_role: { type: Type.STRING },
-                assigned_to: { type: Type.STRING },
-                coordination_scope: { type: Type.STRING },
+                office_role: { type: 'string' },
+                assigned_to: { type: 'string' },
+                coordination_scope: { type: 'string' },
               },
               required: ['office_role', 'assigned_to', 'coordination_scope'],
             },
           },
           professional_team: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                profession: { type: Type.STRING },
-                department: { type: Type.STRING },
-                primary_specialization: { type: Type.STRING },
-                secondary_capabilities: { type: Type.ARRAY, items: { type: Type.STRING } },
-                technical_responsibilities: { type: Type.ARRAY, items: { type: Type.STRING } },
-                tools_and_technologies: { type: Type.ARRAY, items: { type: Type.STRING } },
-                collaboration_connections: { type: Type.ARRAY, items: { type: Type.STRING } },
-                deliverables: { type: Type.ARRAY, items: { type: Type.STRING } },
-                quality_criteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+                profession: { type: 'string' },
+                department: { type: 'string' },
+                primary_specialization: { type: 'string' },
+                secondary_capabilities: { type: 'array', items: { type: 'string' } },
+                technical_responsibilities: { type: 'array', items: { type: 'string' } },
+                tools_and_technologies: { type: 'array', items: { type: 'string' } },
+                collaboration_connections: { type: 'array', items: { type: 'string' } },
+                deliverables: { type: 'array', items: { type: 'string' } },
+                quality_criteria: { type: 'array', items: { type: 'string' } },
               },
               required: [
                 'profession',
@@ -216,49 +220,49 @@ Rules:
             },
           },
           missing_professions: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                role: { type: Type.STRING },
-                priority: { type: Type.STRING },
-                department: { type: Type.STRING },
-                reason: { type: Type.STRING },
+                role: { type: 'string' },
+                priority: { type: 'string' },
+                department: { type: 'string' },
+                reason: { type: 'string' },
               },
               required: ['role', 'priority', 'department', 'reason'],
             },
           },
           parallel_tracks: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                track_id: { type: Type.STRING },
-                name: { type: Type.STRING },
-                professions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                subtask_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
-                can_run_in_parallel: { type: Type.BOOLEAN },
+                track_id: { type: 'string' },
+                name: { type: 'string' },
+                professions: { type: 'array', items: { type: 'string' } },
+                subtask_ids: { type: 'array', items: { type: 'string' } },
+                can_run_in_parallel: { type: 'boolean' },
               },
               required: ['track_id', 'name', 'professions', 'subtask_ids', 'can_run_in_parallel'],
             },
           },
           wbs_tasks: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                task_id: { type: Type.STRING },
-                task_name: { type: Type.STRING },
-                assigned_profession: { type: Type.STRING },
-                department: { type: Type.STRING },
-                parallel_track: { type: Type.STRING },
-                objective: { type: Type.STRING },
-                required_inputs: { type: Type.ARRAY, items: { type: Type.STRING } },
-                dependencies: { type: Type.ARRAY, items: { type: Type.STRING } },
-                execution_method: { type: Type.STRING },
-                expected_output: { type: Type.STRING },
-                verification_method: { type: Type.STRING },
-                completion_criteria: { type: Type.STRING },
+                task_id: { type: 'string' },
+                task_name: { type: 'string' },
+                assigned_profession: { type: 'string' },
+                department: { type: 'string' },
+                parallel_track: { type: 'string' },
+                objective: { type: 'string' },
+                required_inputs: { type: 'array', items: { type: 'string' } },
+                dependencies: { type: 'array', items: { type: 'string' } },
+                execution_method: { type: 'string' },
+                expected_output: { type: 'string' },
+                verification_method: { type: 'string' },
+                completion_criteria: { type: 'string' },
               },
               required: [
                 'task_id',
@@ -277,29 +281,29 @@ Rules:
             },
           },
           tech_and_energy_intelligence: {
-            type: Type.OBJECT,
+            type: 'object',
             properties: {
-              technology_integrations: { type: Type.ARRAY, items: { type: Type.STRING } },
-              energy_and_efficiency: { type: Type.ARRAY, items: { type: Type.STRING } },
-              sustainability_opportunities: { type: Type.ARRAY, items: { type: Type.STRING } },
+              technology_integrations: { type: 'array', items: { type: 'string' } },
+              energy_and_efficiency: { type: 'array', items: { type: 'string' } },
+              sustainability_opportunities: { type: 'array', items: { type: 'string' } },
             },
             required: ['technology_integrations', 'energy_and_efficiency', 'sustainability_opportunities'],
           },
           innovation_lab: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                innovation_name: { type: Type.STRING },
-                problem_addressed: { type: Type.STRING },
-                concept: { type: Type.STRING },
-                working_principle: { type: Type.STRING },
-                required_technologies: { type: Type.ARRAY, items: { type: Type.STRING } },
-                implementation_method: { type: Type.STRING },
-                expected_benefits: { type: Type.ARRAY, items: { type: Type.STRING } },
-                limitations: { type: Type.ARRAY, items: { type: Type.STRING } },
-                feasibility: { type: Type.STRING },
-                validation_requirements: { type: Type.STRING },
+                innovation_name: { type: 'string' },
+                problem_addressed: { type: 'string' },
+                concept: { type: 'string' },
+                working_principle: { type: 'string' },
+                required_technologies: { type: 'array', items: { type: 'string' } },
+                implementation_method: { type: 'string' },
+                expected_benefits: { type: 'array', items: { type: 'string' } },
+                limitations: { type: 'array', items: { type: 'string' } },
+                feasibility: { type: 'string' },
+                validation_requirements: { type: 'string' },
               },
               required: [
                 'innovation_name',
@@ -316,19 +320,19 @@ Rules:
             },
           },
           simulation_lab: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                scenario_id: { type: Type.STRING },
-                condition_type: { type: Type.STRING },
-                conditions: { type: Type.STRING },
-                assumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                expected_behavior: { type: Type.STRING },
-                potential_failure: { type: Type.STRING },
-                impact: { type: Type.STRING },
-                mitigation: { type: Type.STRING },
-                validation_method: { type: Type.STRING },
+                scenario_id: { type: 'string' },
+                condition_type: { type: 'string' },
+                conditions: { type: 'string' },
+                assumptions: { type: 'array', items: { type: 'string' } },
+                expected_behavior: { type: 'string' },
+                potential_failure: { type: 'string' },
+                impact: { type: 'string' },
+                mitigation: { type: 'string' },
+                validation_method: { type: 'string' },
               },
               required: [
                 'scenario_id',
@@ -344,20 +348,20 @@ Rules:
             },
           },
           scenarios: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                tier: { type: Type.STRING },
-                title: { type: Type.STRING },
-                summary: { type: Type.STRING },
-                feasibility_score: { type: Type.INTEGER },
-                performance_score: { type: Type.INTEGER },
-                cost_efficiency_score: { type: Type.INTEGER },
-                energy_efficiency_score: { type: Type.INTEGER },
-                complexity: { type: Type.STRING },
-                risks: { type: Type.ARRAY, items: { type: Type.STRING } },
-                scalability: { type: Type.STRING },
+                tier: { type: 'string' },
+                title: { type: 'string' },
+                summary: { type: 'string' },
+                feasibility_score: { type: 'integer' },
+                performance_score: { type: 'integer' },
+                cost_efficiency_score: { type: 'integer' },
+                energy_efficiency_score: { type: 'integer' },
+                complexity: { type: 'string' },
+                risks: { type: 'array', items: { type: 'string' } },
+                scalability: { type: 'string' },
               },
               required: [
                 'tier',
@@ -374,31 +378,31 @@ Rules:
             },
           },
           knowledge_graph: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                source: { type: Type.STRING },
-                source_type: { type: Type.STRING },
-                relation: { type: Type.STRING },
-                target: { type: Type.STRING },
-                target_type: { type: Type.STRING },
+                source: { type: 'string' },
+                source_type: { type: 'string' },
+                relation: { type: 'string' },
+                target: { type: 'string' },
+                target_type: { type: 'string' },
               },
               required: ['source', 'source_type', 'relation', 'target', 'target_type'],
             },
           },
           audit_report: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                perspective: { type: Type.STRING },
-                finding: { type: Type.STRING },
-                severity: { type: Type.STRING },
-                evidence: { type: Type.STRING },
-                technical_implications: { type: Type.STRING },
-                recommended_correction: { type: Type.STRING },
-                verification_status: { type: Type.STRING },
+                perspective: { type: 'string' },
+                finding: { type: 'string' },
+                severity: { type: 'string' },
+                evidence: { type: 'string' },
+                technical_implications: { type: 'string' },
+                recommended_correction: { type: 'string' },
+                verification_status: { type: 'string' },
               },
               required: [
                 'perspective',
@@ -412,13 +416,13 @@ Rules:
             },
           },
           meta_review: {
-            type: Type.OBJECT,
+            type: 'object',
             properties: {
-              workflow_efficiency: { type: Type.STRING },
-              missing_capabilities_detected: { type: Type.ARRAY, items: { type: Type.STRING } },
-              parallelization_opportunities: { type: Type.ARRAY, items: { type: Type.STRING } },
-              output_compatibility: { type: Type.STRING },
-              justified_improvements: { type: Type.ARRAY, items: { type: Type.STRING } },
+              workflow_efficiency: { type: 'string' },
+              missing_capabilities_detected: { type: 'array', items: { type: 'string' } },
+              parallelization_opportunities: { type: 'array', items: { type: 'string' } },
+              output_compatibility: { type: 'string' },
+              justified_improvements: { type: 'array', items: { type: 'string' } },
             },
             required: [
               'workflow_efficiency',
@@ -429,21 +433,21 @@ Rules:
             ],
           },
           decision_evidence_matrix: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                decision_id: { type: Type.STRING },
-                description: { type: Type.STRING },
-                alternatives_considered: { type: Type.ARRAY, items: { type: Type.STRING } },
-                selected_option: { type: Type.STRING },
-                selection_criteria: { type: Type.STRING },
-                evidence_classification: { type: Type.STRING },
-                supporting_evidence: { type: Type.STRING },
-                assumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                risks: { type: Type.ARRAY, items: { type: Type.STRING } },
-                responsible_role: { type: Type.STRING },
-                review_status: { type: Type.STRING },
+                decision_id: { type: 'string' },
+                description: { type: 'string' },
+                alternatives_considered: { type: 'array', items: { type: 'string' } },
+                selected_option: { type: 'string' },
+                selection_criteria: { type: 'string' },
+                evidence_classification: { type: 'string' },
+                supporting_evidence: { type: 'string' },
+                assumptions: { type: 'array', items: { type: 'string' } },
+                risks: { type: 'array', items: { type: 'string' } },
+                responsible_role: { type: 'string' },
+                review_status: { type: 'string' },
               },
               required: [
                 'decision_id',
@@ -461,14 +465,14 @@ Rules:
             },
           },
           quality_control_gate: {
-            type: Type.ARRAY,
+            type: 'array',
             items: {
-              type: Type.OBJECT,
+              type: 'object',
               properties: {
-                deliverable: { type: Type.STRING },
-                status: { type: Type.STRING },
-                owner_role: { type: Type.STRING },
-                notes: { type: Type.STRING },
+                deliverable: { type: 'string' },
+                status: { type: 'string' },
+                owner_role: { type: 'string' },
+                notes: { type: 'string' },
               },
               required: ['deliverable', 'status', 'owner_role', 'notes'],
             },
@@ -495,7 +499,7 @@ Rules:
     },
   });
 
-  const raw = JSON.parse((response.text ?? '{}').trim());
+  const raw = JSON.parse((interaction.output_text ?? '{}').trim());
 
   const slugify = (s: string) =>
     'prof-' +

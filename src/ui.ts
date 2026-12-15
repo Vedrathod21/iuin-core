@@ -233,11 +233,11 @@ export function renderDashboardHtml(): string {
         const data = await res.json();
         const el = document.getElementById('systemHealthText');
         const modeSelect = document.getElementById('taskExecutionMode');
-        if (modeSelect && !data.gemini_configured && data.mock_mode) {
+        if (modeSelect && (data.mock_mode || !data.gemini_configured)) {
           modeSelect.value = 'mock';
         }
         if (el) {
-          el.textContent = (data.gemini_configured ? 'Gemini Live Ready' : 'Prototype Mode Ready') + ' · Region: ' + (data.region || 'us-central1') + ' · 15-View Control Center';
+          el.textContent = (!data.mock_mode && data.gemini_configured ? 'Gemini Live Ready' : 'Prototype Mode Ready') + ' · Region: ' + (data.region || 'us-central1') + ' · 15-View Control Center';
         }
         refreshTaskHistory();
         loadTaskDomainCheckboxes();

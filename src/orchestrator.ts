@@ -191,7 +191,7 @@ export async function runCollaborativeTask(
   const explicitMode = request.execution_mode;
   let executionMode: 'gemini' | 'mock' | 'external' =
     explicitMode ||
-    (isGeminiConfigured() ? 'gemini' : settings.mock_mode ? 'mock' : 'external');
+    (settings.mock_mode ? 'mock' : isGeminiConfigured() ? 'gemini' : 'external');
 
   const professions = Array.isArray(request.professions) ? request.professions : [];
   const constraints = Array.isArray(request.constraints) ? request.constraints : [];
