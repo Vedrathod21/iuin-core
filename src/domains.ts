@@ -1,5 +1,5 @@
 import { DomainResult, NodeType, NodeStatus } from './types.js';
-import { getNodeRegistry, getAuditLog } from './registry.js';
+import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME } from './registry.js';
 import { getDb } from './storage.js';
 import { secureId } from './security.js';
 
@@ -12,6 +12,7 @@ export interface DomainNode {
   specializations: string[];
   capabilities: string[];
   keywords: string[];
+  related_domains?: string[];
   requires_human_oversight?: boolean;
   execute(task: Record<string, any>): Promise<DomainResult>;
 }
@@ -41,6 +42,7 @@ export class InteriorDesignDomain implements DomainNode {
   ];
   capabilities = ['interior_design', 'space_planning', 'lighting_design'];
   keywords = ['interior', 'furniture', 'lighting', 'space plan', 'material', 'acoustic', 'room'];
+  related_domains = ['cafe_design', 'electrical_engineering', 'civil_engineering'];
   requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
@@ -115,6 +117,7 @@ export class CafeDesignDomain implements DomainNode {
   ];
   capabilities = ['cafe_design', 'kitchen_layout', 'hospitality_planning'];
   keywords = ['cafe', 'coffee', 'kitchen', 'hospitality', 'menu', 'barista', 'espresso'];
+  related_domains = ['interior_design', 'mechanical_engineering', 'business_economics'];
   requires_human_oversight = false;
 
   async execute(_task: Record<string, any>): Promise<DomainResult> {
@@ -169,6 +172,7 @@ export class LogicDesignDomain implements DomainNode {
   ];
   capabilities = ['logic_design', 'digital_systems', 'rtl_analysis'];
   keywords = ['logic', 'rtl', 'fpga', 'verilog', 'vhdl', 'digital', 'combinational', 'sequential', 'asic'];
+  related_domains = ['electronics_engineering', 'software_engineering', 'physics_mathematics'];
   requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
@@ -224,7 +228,7 @@ class UniversalNetworkDomain implements DomainNode {
   capabilities: string[];
   keywords: string[];
   requires_human_oversight: boolean;
-  private relatedDomains: string[];
+  related_domains: string[];
 
   constructor(cfg: {
     id: string;
@@ -243,7 +247,7 @@ class UniversalNetworkDomain implements DomainNode {
     this.specializations = cfg.specializations;
     this.capabilities = [cfg.key, ...cfg.specializations.slice(0, 2)];
     this.keywords = cfg.keywords;
-    this.relatedDomains = cfg.relatedDomains || [];
+    this.related_domains = cfg.relatedDomains || [];
     this.requires_human_oversight =
       cfg.requires_human_oversight ?? HIGH_IMPACT_DOMAINS.has(cfg.key);
   }
@@ -271,7 +275,7 @@ class UniversalNetworkDomain implements DomainNode {
         `Apply ${this.name} safety tolerances and quantitative boundary checks to: ${question.slice(0, 90)}`,
         'Route empirical assumptions through Verification Node and Human Expert review.',
       ],
-      cross_domain_requests: this.relatedDomains.map((target) => ({
+      cross_domain_requests: this.related_domains.map((target) => ({
         target_domain: target,
         reason: `Interdisciplinary dependency from ${this.name}`,
       })),
@@ -492,6 +496,23 @@ export class DomainRouter {
         });
       }
     }
+    this.ensureDomainGraphConnections();
+  }
+
+  ensureDomainGraphConnections() {
+    const reg = getNodeRegistry();
+    for (const domain of this.domains.values()) {
+      const deptNodeId = DEPARTMENT_ID_BY_NAME[domain.department];
+      if (deptNodeId && reg.get(deptNodeId)) {
+        reg.connect(deptNodeId, domain.domain_id, 'governs_domain');
+      }
+      for (const relKey of domain.related_domains || []) {
+        const target = this.domains.get(relKey);
+        if (target) {
+          reg.connect(domain.domain_id, target.domain_id, 'cross_domain_dependency');
+        }
+      }
+    }
   }
 
   registerDomain(input: {
@@ -584,7 +605,21 @@ export class DomainRouter {
       String(task.context || ''),
     ].join(' ');
 
-    const keys = this.detectDomains(text);
+    const explicitDomains: string[] = Array.isArray(task.target_domains)
+      ? task.target_domains.filter((k: string) => this.domains.has(k))
+      : [];
+
+    const targetDepartments: string[] = Array.isArray(task.target_departments)
+      ? task.target_departments
+      : [];
+    const deptDomains = targetDepartments.length
+      ? Array.from(this.domains.values())
+          .filter((d) => targetDepartments.includes(d.department) || targetDepartments.includes(DEPARTMENT_ID_BY_NAME[d.department]))
+          .map((d) => d.key)
+      : [];
+
+    const detected = this.detectDomains(text);
+    const keys = Array.from(new Set([...explicitDomains, ...deptDomains, ...detected])).slice(0, 8);
     if (keys.length === 0) {
       return [];
     }

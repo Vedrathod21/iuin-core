@@ -240,4 +240,40 @@ describe('IUIN Phases 8–22 End-to-End Integration', () => {
     expect(metrics.status).toBe(200);
     expect(metrics.body.total_requests).toBeGreaterThan(5);
   });
+
+  it('Connects all 5 departments, 20 domains, UICP & final outcome hub via nodes and synthesizes final_outcome', async () => {
+    const app = createApp();
+    const wired = await request(app).post('/v1/network/wire-all');
+    expect(wired.status).toBe(200);
+    expect(wired.body.departments).toBe(5);
+    expect(wired.body.domains).toBeGreaterThanOrEqual(20);
+    expect(wired.body.total_nodes).toBeGreaterThanOrEqual(45);
+    expect(wired.body.total_connections).toBeGreaterThanOrEqual(80);
+
+    const bp = await request(app).get('/v1/blueprint');
+    expect(bp.status).toBe(200);
+    expect(bp.body.roadmap_phases).toHaveLength(6);
+    expect(bp.body.proposed_stack.length).toBeGreaterThanOrEqual(4);
+
+    const net = await request(app).get('/v1/network');
+    expect(net.status).toBe(200);
+    expect(net.body.nodes.some((n: any) => n.node_id === 'dept-concept-design')).toBe(true);
+    expect(net.body.nodes.some((n: any) => n.node_id === 'final-outcome-001')).toBe(true);
+    expect(net.body.connections.some((c: any) => c.source_node_id === 'domain-interior-001' && c.target_node_id === 'domain-cafe-001')).toBe(true);
+
+    const taskRes = await request(app).post('/v1/tasks').send({
+      title: 'Master Connected Interior + Cafe + Logic Task',
+      question: 'Unify interior acoustics, cafe workflow, and low-power RTL sensing.',
+      target_domains: ['interior_design', 'cafe_design', 'logic_design'],
+      execution_mode: 'mock',
+    });
+    expect(taskRes.status).toBe(200);
+    const report = taskRes.body.report;
+    expect(report.final_outcome).toBeTruthy();
+    expect(report.final_outcome.connected_pipeline_stages).toHaveLength(6);
+    expect(report.final_outcome.action_checklist.length).toBeGreaterThan(0);
+    expect(report.reproducibility.participating_nodes).toContain('final-outcome-001');
+    expect(report.reproducibility.connections_traversed).toContain('verification-001 -> final-outcome-001');
+  });
 });
+

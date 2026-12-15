@@ -11,6 +11,7 @@ import {
   DecisionLogEntry,
   ReproducibilityRecord,
   UAMIEAnalysis,
+  FinalOutcomeSummary,
 } from './types.js';
 import { buildAdapters, executeModel } from './adapters.js';
 import { getAgentRouter } from './agents.js';
@@ -18,7 +19,7 @@ import { getDomainRouter } from './domains.js';
 import { getScheduler } from './distributed.js';
 import { getKnowledgeStore } from './knowledge.js';
 import { getMarketplace } from './marketplace.js';
-import { getNodeRegistry, getAuditLog } from './registry.js';
+import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME } from './registry.js';
 import { getMemoryManager } from './memory.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
@@ -242,12 +243,15 @@ export async function runCollaborativeTask(
 
   // ----- Phase 5 + 16: Domain Intelligence -----
   const domainResults: Array<Record<string, any>> = [];
+  const activeDepartments = new Set<string>();
   if (request.use_domains !== false) {
     const drouter = getDomainRouter();
     const dresults = await drouter.runDetected({
       title: cleanTitle,
       question: cleanQuestion,
       context: [cleanContext || '', professions.join(' ')].join(' '),
+      target_domains: request.target_domains,
+      target_departments: request.target_departments,
     });
     for (const dr of dresults) {
       domainResults.push({
@@ -259,12 +263,27 @@ export async function runCollaborativeTask(
         cross_domain_requests: dr.cross_domain_requests,
         notes: dr.notes,
       });
+      const deptName = dr.output?.department;
+      const deptId = deptName ? DEPARTMENT_ID_BY_NAME[deptName] : undefined;
+      if (deptId) {
+        activeDepartments.add(deptId);
+        participatingNodes.add(deptId);
+        connectionsTraversed.add(`agent-planning-001 -> ${deptId}`);
+        connectionsTraversed.add(`${deptId} -> ${dr.domain_id}`);
+      }
+      for (const crossReq of dr.cross_domain_requests || []) {
+        const targetDom = drouter.get(crossReq.target_domain);
+        if (targetDom) {
+          connectionsTraversed.add(`${dr.domain_id} -> ${targetDom.domain_id}`);
+        }
+      }
       logDecision(
         dr.domain_id,
         'domain_analysis',
         `Executed ${dr.domain_name} (${dr.cross_domain_requests.length} cross-domain handoffs)`
       );
       connectionsTraversed.add(`agent-planning-001 -> ${dr.domain_id}`);
+      connectionsTraversed.add(`${dr.domain_id} -> research-node-001`);
       uicpTrace.push(
         makeEnvelope(MessageType.RESULT_SUBMITTED, dr.domain_id, 'research-node-001', taskId, {
           domain: dr.domain_name,
@@ -554,6 +573,93 @@ export async function runCollaborativeTask(
     );
   }
 
+  // ----- Final Outcome Synthesis Hub -----
+  connectionsTraversed.add('tool-uicp-001 -> agent-planning-001');
+  connectionsTraversed.add('marketplace-hub-001 -> agent-planning-001');
+  connectionsTraversed.add('verification-001 -> final-outcome-001');
+  connectionsTraversed.add('human-expert-001 -> final-outcome-001');
+  connectionsTraversed.add('knowledge-graph-001 -> final-outcome-001');
+  connectionsTraversed.add('tool-docgen-001 -> final-outcome-001');
+  participatingNodes.add('marketplace-hub-001');
+  participatingNodes.add('final-outcome-001');
+
+  const topRecommendations: string[] = [];
+  for (const r of results) {
+    if (r.recommendations?.[0]) topRecommendations.push(r.recommendations[0]);
+  }
+  for (const d of domainResults) {
+    if (d.recommendations?.[0]) topRecommendations.push(`${d.domain_name}: ${d.recommendations[0]}`);
+  }
+  const uniqueChecklist = Array.from(new Set(topRecommendations)).slice(0, 6);
+  if (knowledgeSummary) {
+    uniqueChecklist.push(`Complete Human Expert Verification sign-off on ${knowledgeSummary.record_id}`);
+  }
+
+  const optimalScenario = uamieAnalysis?.scenarios?.find((s) => s.tier.startsWith('B')) || uamieAnalysis?.scenarios?.[0];
+  const commonLead = comparison.common_findings.slice(0, 2).join('; ');
+  const synthesizedParts = [
+    executiveSummary,
+    commonLead ? `Cross-model consensus: ${commonLead}.` : '',
+    domainResults.length
+      ? `Activated ${domainResults.length} domain node(s): ${domainResults.map((d) => d.domain_name).join(', ')}.`
+      : '',
+    optimalScenario
+      ? `Recommended architecture tier (${optimalScenario.tier}): ${optimalScenario.title} — ${optimalScenario.summary}`
+      : '',
+  ].filter(Boolean);
+
+  const finalOutcome: FinalOutcomeSummary = {
+    deliverable_title: cleanTitle,
+    status: status === TaskStatus.COMPLETED ? 'READY_FOR_HUMAN_EXPERT_REVIEW' : 'PARTIAL_SYNTHESIS_REVIEW_REQUIRED',
+    synthesized_solution: synthesizedParts.join(' '),
+    connected_pipeline_stages: [
+      {
+        stage: '1. UICP Envelope & Security Ingress',
+        nodes: ['node-user-001', 'tool-uicp-001', ...(injectionScan.flagged ? ['agent-security-001'] : [])],
+        status: 'completed',
+      },
+      {
+        stage: '2. Planning, Departments & Domain Teams',
+        nodes: [
+          'agent-planning-001',
+          ...Array.from(activeDepartments),
+          ...domainResults.map((d) => String(d.domain_id)),
+        ],
+        status: 'completed',
+      },
+      {
+        stage: '3. Distributed Compute & 3 Independent AI Models',
+        nodes: ['compute-pool-001', ...results.map((r) => r.node_id)],
+        status: completedCount === results.length ? 'completed' : 'partial',
+      },
+      {
+        stage: '4. Cross-Model Comparison & UAMIE Labs',
+        nodes: [
+          'research-node-001',
+          ...(uamieAnalysis ? ['agent-meta-001', 'agent-innovation-001', 'tool-simulation-001', 'verification-audit-001'] : []),
+        ],
+        status: 'completed',
+      },
+      {
+        stage: '5. Verification, Knowledge Graph & Human Gate',
+        nodes: ['verification-001', 'knowledge-001', 'knowledge-graph-001', 'human-expert-001'],
+        status: 'pending_human_signoff',
+      },
+      {
+        stage: '6. Final Verified Outcome & Deliverables',
+        nodes: ['tool-docgen-001', 'final-outcome-001'],
+        status: 'ready',
+      },
+    ],
+    action_checklist: uniqueChecklist,
+  };
+
+  logDecision(
+    'final-outcome-001',
+    'synthesize_final_outcome',
+    `Converged ${participatingNodes.size} nodes across ${connectionsTraversed.size} UICP links into final deliverable (${finalOutcome.status})`
+  );
+
   // ----- Reproducibility Record -----
   const inputHash = crypto
     .createHash('sha256')
@@ -596,6 +702,7 @@ export async function runCollaborativeTask(
       title: cleanTitle,
       agreement_score: comparison.agreement_score,
       professions,
+      target_domains: request.target_domains || [],
       input_hash: inputHash,
     },
     provenance: 'orchestrator',
@@ -605,6 +712,7 @@ export async function runCollaborativeTask(
   nodeReg.heartbeat('agent-planning-001');
   nodeReg.heartbeat('verification-001');
   nodeReg.heartbeat('tool-docgen-001');
+  nodeReg.heartbeat('final-outcome-001');
   getAuditLog().record(
     'node-user-001',
     'TASK_EXECUTED',
@@ -624,6 +732,7 @@ export async function runCollaborativeTask(
     title: cleanTitle,
     question: cleanQuestion,
     professions,
+    target_domains: request.target_domains || domainResults.map((d) => String(d.domain_id)),
     additional_requirements: request.additional_requirements,
     available_resources: request.available_resources,
     execution_mode: executionMode,
@@ -634,6 +743,7 @@ export async function runCollaborativeTask(
     comparison,
     verification_notes: verificationNotes,
     executive_summary: executiveSummary,
+    final_outcome: finalOutcome,
     limitations: Array.from(limitationsSet),
     brand: 'Cloud Dynasty · IUIN',
     agent_plan: agentPlan,

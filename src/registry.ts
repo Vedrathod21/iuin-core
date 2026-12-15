@@ -112,6 +112,26 @@ export const UICP_MODULES = [
   { code: 'UICP-AUD', name: 'Audit and Reproducibility' },
 ];
 
+export const SIX_ROADMAP_PHASES = [
+  { phase: 1, title: 'Three-Model Prototype', summary: 'Three independent open-source AI models solve tasks in parallel with cross-model comparison and combined reporting.', status: 'active' },
+  { phase: 2, title: 'Intelligent Agent Orchestration', summary: 'Planning, Research, Meta, and Innovation agents decompose tasks into parallel WBS tracks over UICP envelopes.', status: 'active' },
+  { phase: 3, title: 'Human Expert Verification', summary: 'Mandatory human-in-the-loop review gates, evidence provenance stubs, and RBAC claim sign-off.', status: 'active' },
+  { phase: 4, title: 'Domain Node Integration', summary: '3 Specialized Master Design Teams and 17 Universal Domain Nodes wired across all 5 Major Departments.', status: 'active' },
+  { phase: 5, title: 'Distributed Computing & Open Agent Marketplace', summary: 'Worker lease pools, GPU/CPU job scheduling, and security-reviewed open-source agent & tool catalog.', status: 'active' },
+  { phase: 6, title: 'Global Collaborative Intelligence Ecosystem', summary: 'Federated UICP discovery, PostgreSQL + pgvector cluster readiness, Neo4j knowledge graph, and universal accessibility.', status: 'active' },
+];
+
+export const PROPOSED_TECH_STACK = [
+  { layer: 'Orchestration & API', stack: ['TypeScript / Node.js 22 Runtime', 'FastAPI / Python Interop SDK', 'LangGraph DAG Workflows'] },
+  { layer: 'Model Inference', stack: ['Gemini Live Engine', 'Ollama (Llama 3.2 / Mistral / Phi-3)', 'vLLM OpenAI-Compatible Nodes'] },
+  { layer: 'Data, Vector & Graph', stack: ['SQLite WAL (Embedded Primary)', 'PostgreSQL 16 + pgvector', 'Neo4j Knowledge Graph & Redis Queue'] },
+  { layer: 'Protocol & Delivery', stack: ['UICP/0.1–0.2 HMAC Envelopes', 'Docker & Compose Cluster', 'DOCX / PDF Deliverable Exporters'] },
+];
+
+export const DEPARTMENT_ID_BY_NAME: Record<string, string> = Object.fromEntries(
+  FIVE_DEPARTMENTS.map((d) => [d.name, d.department_id])
+);
+
 export class AuditLog {
   record(
     actorNodeId: string,
@@ -165,6 +185,8 @@ export class NodeRegistry {
     if (existingCount === 0) {
       this.seedDefaultNodes();
       this.seedDefaultConnections();
+    } else {
+      this.ensureCoreHubNodes();
     }
   }
 
@@ -471,6 +493,7 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
+      ...this.buildCoreHubNodes(now),
     ];
 
     for (const node of defaults) {
@@ -478,8 +501,86 @@ export class NodeRegistry {
     }
   }
 
-  private seedDefaultConnections() {
-    const pairs: Array<[string, string, string]> = [
+  private buildCoreHubNodes(now: string): NodeRecord[] {
+    const deptNodeTypes: Record<string, NodeType> = {
+      'dept-research-innovation': NodeType.RESEARCH,
+      'dept-concept-design': NodeType.DOMAIN,
+      'dept-technical-engineering': NodeType.TOOL,
+      'dept-testing-safety-quality': NodeType.VERIFICATION,
+      'dept-production-pm': NodeType.AI_AGENT,
+    };
+
+    const deptNodes: NodeRecord[] = FIVE_DEPARTMENTS.map((dept) => ({
+      node_id: dept.department_id,
+      name: dept.name,
+      node_type: deptNodeTypes[dept.department_id] || NodeType.DOMAIN,
+      version: '1.0.0',
+      owner_id: 'iuin-governance',
+      description: `${dept.focus} (Leadership: ${dept.leadership || 'Department Chief'})`,
+      status: NodeStatus.ACTIVE,
+      protocol_versions: ['0.1', '0.2'],
+      capabilities: ['department_governance', ...(dept.responsibilities || []).slice(0, 2).map((r) => r.toLowerCase().replace(/[^a-z0-9]+/g, '_'))],
+      endpoints: { blueprint: '/v1/blueprint', departments: '/v1/departments' },
+      metadata: { org_role: 'department', department: dept.name, leadership: dept.leadership },
+      last_heartbeat: now,
+      created_at: now,
+      updated_at: now,
+    }));
+
+    return [
+      ...deptNodes,
+      {
+        node_id: 'marketplace-hub-001',
+        name: 'Open Agent & Node Marketplace Hub',
+        node_type: NodeType.TOOL,
+        version: '2.0.0',
+        owner_id: 'system',
+        description: 'Security-reviewed catalog of open-source agents, domain teams, compute nodes, and tools',
+        status: NodeStatus.ACTIVE,
+        protocol_versions: ['0.1', '0.2'],
+        capabilities: ['marketplace_registry', 'agent_discovery', 'security_gate'],
+        endpoints: { marketplace: '/v1/marketplace' },
+        metadata: { department: 'Production & Project Management Department', org_role: 'marketplace_hub' },
+        last_heartbeat: now,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        node_id: 'final-outcome-001',
+        name: 'Final Verified Outcome & Synthesis Hub',
+        node_type: NodeType.KNOWLEDGE,
+        version: '1.0.0',
+        owner_id: 'system',
+        description: 'Converges 3-model consensus, domain teams, verification gates, and human sign-off into the final desired deliverable',
+        status: NodeStatus.ACTIVE,
+        protocol_versions: ['0.1', '0.2'],
+        capabilities: ['final_synthesis', 'deliverable_verification', 'reproducibility_logging'],
+        endpoints: { tasks: '/v1/tasks' },
+        metadata: { department: 'Testing, Safety & Quality Department', org_role: 'final_deliverable' },
+        last_heartbeat: now,
+        created_at: now,
+        updated_at: now,
+      },
+    ];
+  }
+
+  private ensureCoreHubNodes() {
+    const now = new Date().toISOString();
+    const hubs = this.buildCoreHubNodes(now);
+    let added = false;
+    for (const h of hubs) {
+      if (!this.get(h.node_id)) {
+        this.saveNode(h);
+        added = true;
+      }
+    }
+    if (added) {
+      this.ensureHubConnections();
+    }
+  }
+
+  private getCoreConnectionPairs(): Array<[string, string, string]> {
+    return [
       ['agent-planning-001', 'agent-research-001', 'task_decomposition'],
       ['agent-planning-001', 'compute-pool-001', 'schedule_execution'],
       ['agent-planning-001', 'agent-meta-001', 'missing_profession_discovery'],
@@ -504,11 +605,60 @@ export class NodeRegistry {
       ['tool-uicp-001', 'agent-planning-001', 'enforce_uicp_envelope'],
       ['tool-uicp-001', 'knowledge-001', 'reproducibility_record'],
       ['human-architect-001', 'human-expert-001', 'domain_signoff'],
+      // 5 Major Departments <-> Core Nodes & UICP Governance
+      ['tool-uicp-001', 'dept-research-innovation', 'uicp_governs_department'],
+      ['tool-uicp-001', 'dept-concept-design', 'uicp_governs_department'],
+      ['tool-uicp-001', 'dept-technical-engineering', 'uicp_governs_department'],
+      ['tool-uicp-001', 'dept-testing-safety-quality', 'uicp_governs_department'],
+      ['tool-uicp-001', 'dept-production-pm', 'uicp_governs_department'],
+      ['agent-planning-001', 'dept-research-innovation', 'routes_to_department'],
+      ['agent-planning-001', 'dept-concept-design', 'routes_to_department'],
+      ['agent-planning-001', 'dept-technical-engineering', 'routes_to_department'],
+      ['agent-planning-001', 'dept-testing-safety-quality', 'routes_to_department'],
+      ['agent-planning-001', 'dept-production-pm', 'routes_to_department'],
+      ['dept-research-innovation', 'model-a', 'governs_model'],
+      ['dept-research-innovation', 'model-b', 'governs_model'],
+      ['dept-research-innovation', 'model-c', 'governs_model'],
+      ['dept-research-innovation', 'research-node-001', 'governs_research'],
+      ['dept-research-innovation', 'knowledge-001', 'governs_knowledge'],
+      ['dept-concept-design', 'human-architect-001', 'governs_design_review'],
+      ['dept-technical-engineering', 'tool-uicp-001', 'governs_protocol'],
+      ['dept-technical-engineering', 'tool-simulation-001', 'governs_simulation'],
+      ['dept-testing-safety-quality', 'verification-001', 'governs_verification'],
+      ['dept-testing-safety-quality', 'verification-audit-001', 'governs_audit'],
+      ['dept-testing-safety-quality', 'human-expert-001', 'governs_human_gate'],
+      ['dept-production-pm', 'compute-pool-001', 'governs_compute'],
+      ['dept-production-pm', 'marketplace-hub-001', 'governs_marketplace'],
+      ['dept-production-pm', 'tool-docgen-001', 'governs_delivery'],
+      ['marketplace-hub-001', 'agent-planning-001', 'supplies_certified_agents'],
+      // Convergence into Final Verified Outcome Hub
+      ['verification-001', 'final-outcome-001', 'verified_synthesis'],
+      ['human-expert-001', 'final-outcome-001', 'human_expert_signoff'],
+      ['knowledge-graph-001', 'final-outcome-001', 'knowledge_grounding'],
+      ['tool-docgen-001', 'final-outcome-001', 'final_deliverable_output'],
     ];
+  }
 
-    for (const [src, tgt, rel] of pairs) {
+  private ensureHubConnections() {
+    for (const [src, tgt, rel] of this.getCoreConnectionPairs()) {
       this.connect(src, tgt, rel);
     }
+  }
+
+  private seedDefaultConnections() {
+    this.ensureHubConnections();
+  }
+
+  ensureFullMeshConnections(): { total_nodes: number; total_connections: number; newly_created: number } {
+    const before = this.listConnections().length;
+    this.ensureCoreHubNodes();
+    this.ensureHubConnections();
+    const after = this.listConnections().length;
+    return {
+      total_nodes: this.list().length,
+      total_connections: after,
+      newly_created: Math.max(0, after - before),
+    };
   }
 
   connect(

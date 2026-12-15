@@ -355,11 +355,26 @@ export interface UAMIEAnalysis {
   quality_control_gate: DeliverableGateItem[];
 }
 
+export interface FinalOutcomeStage {
+  stage: string;
+  nodes: string[];
+  status: string;
+}
+
+export interface FinalOutcomeSummary {
+  deliverable_title: string;
+  status: string;
+  synthesized_solution: string;
+  connected_pipeline_stages: FinalOutcomeStage[];
+  action_checklist: string[];
+}
+
 export interface CombinedReport {
   task_id: string;
   title: string;
   question?: string;
   professions?: string[];
+  target_domains?: string[];
   additional_requirements?: string;
   available_resources?: string;
   execution_mode?: string;
@@ -370,6 +385,7 @@ export interface CombinedReport {
   comparison: ComparisonSummary | null;
   verification_notes: VerificationNote[];
   executive_summary: string;
+  final_outcome?: FinalOutcomeSummary | null;
   limitations: string[];
   brand: string;
   agent_plan?: AgentPlanSummary | null;
@@ -391,6 +407,8 @@ export interface TaskRequest {
   context?: string;
   constraints?: string[];
   professions?: string[];
+  target_domains?: string[];
+  target_departments?: string[];
   additional_requirements?: string;
   available_resources?: string;
   execution_mode?: 'gemini' | 'mock' | 'external';

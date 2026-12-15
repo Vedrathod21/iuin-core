@@ -11,6 +11,8 @@ import {
   GOVERNANCE_OFFICES,
   TWELVE_TECHNICAL_LAYERS,
   UICP_MODULES,
+  SIX_ROADMAP_PHASES,
+  PROPOSED_TECH_STACK,
   getAuditLog,
 } from './registry.js';
 import { validateEnvelope, createTaskRequest, signEnvelope } from './uicp.js';
@@ -349,6 +351,8 @@ export function createApp() {
     context: z.string().max(5000).optional(),
     constraints: z.array(z.string().max(300)).max(25).optional(),
     professions: z.array(z.string().max(120)).max(20).optional(),
+    target_domains: z.array(z.string().max(80)).max(20).optional(),
+    target_departments: z.array(z.string().max(120)).max(10).optional(),
     additional_requirements: z.string().max(3000).optional(),
     available_resources: z.string().max(3000).optional(),
     execution_mode: z.enum(['gemini', 'mock', 'external']).optional(),
@@ -423,6 +427,8 @@ export function createApp() {
           context: body.context,
           constraints: body.constraints || [],
           professions: body.professions || [],
+          target_domains: body.target_domains || [],
+          target_departments: body.target_departments || [],
           additional_requirements: body.additional_requirements,
           available_resources: body.available_resources,
           execution_mode: body.execution_mode,
@@ -566,6 +572,22 @@ export function createApp() {
     res.json(getNodeRegistry().getGraphSnapshot());
   });
 
+  app.post('/v1/network/wire-all', rbacGuard('operator'), (_req: Request, res: Response) => {
+    const reg = getNodeRegistry();
+    const mesh = reg.ensureFullMeshConnections();
+    const drouter = getDomainRouter();
+    drouter.ensureDomainGraphConnections();
+    const snapshot = reg.getGraphSnapshot();
+    res.json({
+      status: 'wired',
+      total_nodes: snapshot.nodes.length,
+      total_connections: snapshot.connections.length,
+      newly_created: mesh.newly_created,
+      departments: FIVE_DEPARTMENTS.length,
+      domains: drouter.listDomains().length,
+    });
+  });
+
   app.get('/v1/departments', rbacGuard('readonly'), (_req: Request, res: Response) => res.json(FIVE_DEPARTMENTS));
 
   app.get('/v1/blueprint', rbacGuard('readonly'), (_req: Request, res: Response) => {
@@ -575,6 +597,8 @@ export function createApp() {
       governance_offices: GOVERNANCE_OFFICES,
       technical_layers: TWELVE_TECHNICAL_LAYERS,
       uicp_modules: UICP_MODULES,
+      roadmap_phases: SIX_ROADMAP_PHASES,
+      proposed_stack: PROPOSED_TECH_STACK,
     });
   });
 

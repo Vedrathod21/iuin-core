@@ -204,6 +204,16 @@ export function renderDashboardHtml(): string {
                 <input id="taskConstraints" type="text" value="ADA accessibility, Zero unverified claims, Budget transparency" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
               </div>
 
+              <div class="pt-1">
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="text-xs font-medium text-slate-300">Connect Domain Nodes (Optional — Auto-detects if empty)</label>
+                  <button type="button" onclick="clearSelectedDomains()" class="text-[11px] text-amber-400 hover:underline">Clear</button>
+                </div>
+                <div id="taskDomainSelector" class="max-h-32 overflow-y-auto p-2.5 rounded-md bg-[#0b0f17] border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-300">
+                  <div class="text-slate-500">Loading domain nodes...</div>
+                </div>
+              </div>
+
               <div class="pt-2 grid grid-cols-2 gap-2.5 text-xs text-slate-300">
                 <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" id="taskEnableUamie" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
@@ -298,7 +308,10 @@ export function renderDashboardHtml(): string {
               All nine node types (AI Models, Agents, Human Experts, Research, Tools, Compute, Domains, Knowledge, Verification) connected via governed UICP links.
             </p>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button onclick="wireAllIuinNodes()" class="px-3.5 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium transition-colors whitespace-nowrap">
+              Wire All IUIN Nodes
+            </button>
             <button onclick="refreshNetwork()" class="px-3.5 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap">
               Refresh Graph
             </button>
@@ -354,6 +367,10 @@ export function renderDashboardHtml(): string {
                 <option value="verification">Verification Nodes</option>
               </select>
             </div>
+            <div id="topologyTraceBanner" class="hidden mt-3 p-3 rounded-md bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
+              <div id="topologyTraceText" class="text-amber-200 font-mono-tabular"></div>
+              <button onclick="clearTopologyTrace()" class="text-amber-300 hover:underline shrink-0">Clear Trace</button>
+            </div>
             <div id="networkSvgContainer" class="mt-4 w-full overflow-x-auto bg-[#0b0f17] border border-slate-800/80 rounded-md p-2">
               <div class="py-24 text-center text-xs text-slate-500">Rendering topology...</div>
             </div>
@@ -368,6 +385,7 @@ export function renderDashboardHtml(): string {
               <span><span style="color:#fbbf24">●</span> knowledge</span>
               <span><span style="color:#34d399">●</span> verification</span>
             </div>
+            <div id="selectedNodeInspector" class="hidden mt-4 p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2"></div>
           </div>
 
           <div class="lg:col-span-4 bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-5">
@@ -512,6 +530,18 @@ export function renderDashboardHtml(): string {
           <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
             <h2 class="text-sm font-semibold text-slate-100">05. Twelve Technical Architecture Layers</h2>
             <div id="technicalLayersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
+          </div>
+        </div>
+
+        <!-- 6-Phase Roadmap & Proposed Tech Stack -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-slate-800/80">
+          <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">06. Six-Phase Development Roadmap</h2>
+            <div id="roadmapPhasesGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"></div>
+          </div>
+          <div class="lg:col-span-5 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">07. Proposed & Integrated Technology Stack</h2>
+            <div id="proposedStackList" class="space-y-2.5 text-xs"></div>
           </div>
         </div>
       </section>
@@ -888,6 +918,7 @@ export function renderDashboardHtml(): string {
 
     let networkCache = { nodes: [], connections: [], departments: [] };
     let selectedKnowledgeId = null;
+    let tracedTaskContext = null;
 
     function esc(str) {
       if (str === null || str === undefined) return '';
@@ -945,7 +976,28 @@ export function renderDashboardHtml(): string {
           el.textContent = (data.gemini_configured ? 'Gemini Live Ready' : 'Prototype Mode Ready') + ' · 20 Domain Teams · UAMIE v1.0';
         }
         refreshTaskHistory();
+        loadTaskDomainCheckboxes();
       } catch (_) {}
+    }
+
+    async function loadTaskDomainCheckboxes() {
+      try {
+        const res = await fetch('/v1/domains');
+        if (!res.ok) return;
+        const domains = await res.json();
+        const box = document.getElementById('taskDomainSelector');
+        if (!box) return;
+        box.innerHTML = domains.map(d =>
+          '<label class="flex items-center gap-1.5 cursor-pointer truncate" title="' + esc(d.department) + '">' +
+            '<input type="checkbox" name="taskTargetDomain" value="' + esc(d.key) + '" class="rounded border-slate-700 bg-slate-900 text-amber-500 shrink-0" />' +
+            '<span class="truncate">' + (d.team_tier === 'specialized_team' ? '★ ' : '') + esc(d.name) + '</span>' +
+          '</label>'
+        ).join('');
+      } catch (_) {}
+    }
+
+    function clearSelectedDomains() {
+      document.querySelectorAll('input[name="taskTargetDomain"]').forEach(cb => { cb.checked = false; });
     }
 
     async function refreshTaskHistory() {
@@ -985,8 +1037,11 @@ export function renderDashboardHtml(): string {
       btn.disabled = true;
       btn.textContent = 'Coordinating Nodes & UAMIE Engine...';
 
+      const selectedDomains = Array.from(document.querySelectorAll('input[name="taskTargetDomain"]:checked')).map(cb => cb.value);
+
       const payload = {
         professions: document.getElementById('taskProfessions').value.split(',').map(s => s.trim()).filter(Boolean),
+        target_domains: selectedDomains,
         title: document.getElementById('taskTitle').value,
         question: document.getElementById('taskQuestion').value,
         context: document.getElementById('taskContext').value,
@@ -1081,6 +1136,34 @@ export function renderDashboardHtml(): string {
       let html = '<div class="space-y-6 text-sm">';
 
       if (activeReportTab === 'overview') {
+        // Final Desired Outcome (Connected Node Synthesis)
+        if (report.final_outcome) {
+          const fo = report.final_outcome;
+          html += '<div class="p-4 rounded-md bg-emerald-950/20 border border-emerald-500/30 space-y-3">';
+          html += '<div class="flex flex-wrap items-center justify-between gap-2">';
+          html += '<div class="text-xs font-semibold text-emerald-400">Final Desired Outcome · Connected Node Synthesis</div>';
+          html += '<div class="flex items-center gap-2"><span class="text-[11px] font-mono-tabular text-emerald-300">' + esc(fo.status) + '</span>';
+          html += '<button onclick="traceActiveTaskOnTopology()" class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold">Trace Node Path ↗</button></div>';
+          html += '</div>';
+          html += '<p class="text-xs text-slate-200 leading-relaxed">' + esc(fo.synthesized_solution) + '</p>';
+          if (fo.connected_pipeline_stages && fo.connected_pipeline_stages.length) {
+            html += '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">';
+            fo.connected_pipeline_stages.forEach(st => {
+              html += '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 text-[11px]">';
+              html += '<div class="font-medium text-amber-300 truncate">' + esc(st.stage) + '</div>';
+              html += '<div class="text-slate-400 font-mono-tabular mt-0.5 truncate" title="' + esc((st.nodes || []).join(', ')) + '">' + esc((st.nodes || []).join(' · ')) + '</div>';
+              html += '</div>';
+            });
+            html += '</div>';
+          }
+          if (fo.action_checklist && fo.action_checklist.length) {
+            html += '<div class="pt-2 border-t border-emerald-900/40"><div class="text-[11px] font-medium text-slate-300 mb-1">Actionable Execution Checklist</div><ul class="list-disc list-inside text-xs text-slate-300 space-y-0.5">';
+            fo.action_checklist.forEach(item => { html += '<li>' + esc(item) + '</li>'; });
+            html += '</ul></div>';
+          }
+          html += '</div>';
+        }
+
         // Executive Summary
         html += '<div class="pb-5 border-b border-slate-800/80">';
         html += '<div class="text-xs font-medium text-amber-400 mb-1.5">Executive Summary</div>';
@@ -1368,6 +1451,63 @@ export function renderDashboardHtml(): string {
       switchView('verification');
     }
 
+    function traceActiveTaskOnTopology() {
+      const report = activeReportData?.report;
+      if (!report || !report.reproducibility) return;
+      tracedTaskContext = {
+        task_id: report.task_id,
+        title: report.title,
+        nodes: new Set(report.reproducibility.participating_nodes || []),
+        edges: new Set(report.reproducibility.connections_traversed || [])
+      };
+      switchView('network');
+    }
+
+    function clearTopologyTrace() {
+      tracedTaskContext = null;
+      renderNetworkViews();
+    }
+
+    async function wireAllIuinNodes() {
+      const res = await fetch('/v1/network/wire-all', { method: 'POST' });
+      if (res.ok) {
+        const info = await res.json();
+        await refreshNetwork();
+        const stats = document.getElementById('graphStatsText');
+        if (stats) {
+          stats.textContent = info.total_nodes + ' nodes · ' + info.total_connections + ' UICP links wired (' + info.newly_created + ' added)';
+        }
+      }
+    }
+
+    function inspectNetworkNode(nodeId) {
+      const node = (networkCache.nodes || []).find(n => n.node_id === nodeId);
+      const box = document.getElementById('selectedNodeInspector');
+      if (!node || !box) return;
+      const conns = (networkCache.connections || []).filter(c => c.source_node_id === nodeId || c.target_node_id === nodeId);
+      box.classList.remove('hidden');
+      let html = '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">';
+      html += '<div><span class="font-semibold text-slate-100">' + esc(node.name) + '</span> <span class="font-mono-tabular text-amber-400 ml-2">' + esc(node.node_id) + '</span></div>';
+      html += '<button onclick="setConnSourceFromInspector(\\'' + esc(node.node_id) + '\\')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">Use as Link Source</button>';
+      html += '</div>';
+      html += '<div class="text-slate-300">' + esc(node.description) + '</div>';
+      html += '<div class="text-slate-400 font-mono-tabular">Type: ' + esc(node.node_type) + (node.metadata?.department ? ' · Dept: ' + esc(node.metadata.department) : '') + ' · Links: ' + conns.length + '</div>';
+      if (conns.length) {
+        html += '<div class="flex flex-wrap gap-1.5 pt-1">';
+        conns.slice(0, 12).forEach(c => {
+          const arrow = c.source_node_id === nodeId ? '→ ' + c.target_node_id : '← ' + c.source_node_id;
+          html += '<span class="px-2 py-0.5 rounded bg-[#111827] border border-slate-800 font-mono-tabular text-[11px] text-slate-300">' + esc(arrow) + ' (' + esc(c.relation_type) + ')</span>';
+        });
+        html += '</div>';
+      }
+      box.innerHTML = html;
+    }
+
+    function setConnSourceFromInspector(nodeId) {
+      const sel = document.getElementById('connSource');
+      if (sel) sel.value = nodeId;
+    }
+
     // ---------- VIEW 2: NODE NETWORK & CONNECTIONS ----------
     async function refreshNetwork() {
       try {
@@ -1497,31 +1637,45 @@ export function renderDashboardHtml(): string {
       });
       document.getElementById('nodeTableBody').innerHTML = tblHtml;
 
-      // Render Dual-Ring SVG Topology Graph (Core Nodes inner ring, Domain Nodes outer ring)
+      const traceBanner = document.getElementById('topologyTraceBanner');
+      const traceText = document.getElementById('topologyTraceText');
+      if (tracedTaskContext && traceBanner && traceText) {
+        traceBanner.classList.remove('hidden');
+        traceText.textContent = 'Tracing ' + tracedTaskContext.task_id + ' (' + tracedTaskContext.title + ') · ' + tracedTaskContext.nodes.size + ' participating nodes · ' + tracedTaskContext.edges.size + ' UICP links';
+      } else if (traceBanner) {
+        traceBanner.classList.add('hidden');
+      }
+
+      // Render Multi-Ring SVG Topology Graph (Departments Center Ring, Core Nodes Middle Ring, Domain Nodes Outer Ring)
       const graphNodes = filteredNodes;
       const graphIds = new Set(graphNodes.map(n => n.node_id));
-      const width = 820;
-      const height = 490;
+      const width = 860;
+      const height = 540;
       const cx = width / 2;
       const cy = height / 2;
       const pos = {};
 
-      const coreNodes = graphNodes.filter(n => n.node_type !== 'domain');
-      const domainNodes = graphNodes.filter(n => n.node_type === 'domain');
+      const deptNodes = graphNodes.filter(n => n.node_id.startsWith('dept-'));
+      const coreNodes = graphNodes.filter(n => !n.node_id.startsWith('dept-') && n.node_type !== 'domain');
+      const domainNodes = graphNodes.filter(n => n.node_type === 'domain' && !n.node_id.startsWith('dept-'));
 
       if (coreNodes.length > 0 && domainNodes.length > 0) {
+        deptNodes.forEach((n, i) => {
+          const angle = (2 * Math.PI * i) / Math.max(deptNodes.length, 1) - Math.PI / 2;
+          pos[n.node_id] = { x: cx + 62 * Math.cos(angle), y: cy + 62 * Math.sin(angle) };
+        });
         coreNodes.forEach((n, i) => {
           const angle = (2 * Math.PI * i) / coreNodes.length - Math.PI / 2;
-          pos[n.node_id] = { x: cx + 115 * Math.cos(angle), y: cy + 115 * Math.sin(angle) };
+          pos[n.node_id] = { x: cx + 145 * Math.cos(angle), y: cy + 145 * Math.sin(angle) };
         });
         domainNodes.forEach((n, i) => {
           const angle = (2 * Math.PI * i) / domainNodes.length - Math.PI / 2;
-          pos[n.node_id] = { x: cx + 210 * Math.cos(angle), y: cy + 210 * Math.sin(angle) };
+          pos[n.node_id] = { x: cx + 235 * Math.cos(angle), y: cy + 235 * Math.sin(angle) };
         });
       } else {
         graphNodes.forEach((n, i) => {
           const angle = (2 * Math.PI * i) / Math.max(graphNodes.length, 1) - Math.PI / 2;
-          pos[n.node_id] = { x: cx + 185 * Math.cos(angle), y: cy + 185 * Math.sin(angle) };
+          pos[n.node_id] = { x: cx + 200 * Math.cos(angle), y: cy + 200 * Math.sin(angle) };
         });
       }
 
@@ -1537,26 +1691,36 @@ export function renderDashboardHtml(): string {
         verification: '#34d399'
       };
 
-      let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" class="w-full h-auto min-w-[640px]">';
-      // Draw edges
+      let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" class="w-full h-auto min-w-[680px]">';
+      // Draw edges (dimmed if tracing, highlighted if traversed)
       allConns.forEach(c => {
         if (graphIds.has(c.source_node_id) && graphIds.has(c.target_node_id)) {
           const p1 = pos[c.source_node_id];
           const p2 = pos[c.target_node_id];
-          svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="#334155" stroke-width="1" stroke-opacity="0.65" />';
+          const edgeKey = c.source_node_id + ' -> ' + c.target_node_id;
+          const isTraced = tracedTaskContext && tracedTaskContext.edges.has(edgeKey);
+          const stroke = isTraced ? '#f59e0b' : '#334155';
+          const sw = isTraced ? '2' : '1';
+          const op = tracedTaskContext ? (isTraced ? '0.95' : '0.18') : '0.55';
+          svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + stroke + '" stroke-width="' + sw + '" stroke-opacity="' + op + '" />';
         }
       });
       // Draw nodes
       graphNodes.forEach(n => {
         const p = pos[n.node_id];
         const color = typeColors[n.node_type] || '#cbd5e1';
-        const rOuter = n.node_type === 'domain' ? 7 : 9;
-        svg += '<g><title>' + esc(n.name) + ' (' + esc(n.node_id) + ')</title>';
+        const isTracedNode = tracedTaskContext && tracedTaskContext.nodes.has(n.node_id);
+        const nodeOpacity = tracedTaskContext ? (isTracedNode ? '1' : '0.32') : '1';
+        const rOuter = n.node_id === 'final-outcome-001' ? 11 : (n.node_type === 'domain' && !n.node_id.startsWith('dept-') ? 7 : 9);
+        svg += '<g onclick="inspectNetworkNode(\\'' + esc(n.node_id) + '\\')" style="cursor:pointer" opacity="' + nodeOpacity + '"><title>' + esc(n.name) + ' (' + esc(n.node_id) + ')</title>';
+        if (isTracedNode) {
+          svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (rOuter + 4) + '" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-opacity="0.7" />';
+        }
         svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + rOuter + '" fill="#0b0f17" stroke="' + color + '" stroke-width="2" />';
         svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3" fill="' + color + '" />';
         const labelY = p.y > cy ? p.y + 18 : p.y - 13;
-        const shortId = n.node_id.replace('domain-', 'dom-').replace('-001', '');
-        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-family="JetBrains Mono, monospace">' + esc(shortId) + '</text>';
+        const shortId = n.node_id.replace('domain-', 'dom-').replace('dept-', 'dept:').replace('-001', '');
+        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="JetBrains Mono, monospace">' + esc(shortId) + '</text>';
         svg += '</g>';
       });
       svg += '</svg>';
@@ -1711,6 +1875,25 @@ export function renderDashboardHtml(): string {
           layerHtml += '<div class="text-slate-400 mt-0.5">' + esc(l.role) + '</div></div>';
         });
         document.getElementById('technicalLayersGrid').innerHTML = layerHtml;
+
+        let roadHtml = '';
+        (bp.roadmap_phases || []).forEach(p => {
+          roadHtml += '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800/80 space-y-1">';
+          roadHtml += '<div class="flex items-center justify-between font-mono-tabular"><span class="text-amber-400">Phase ' + esc(p.phase) + '</span><span class="text-emerald-400">' + esc(p.status) + '</span></div>';
+          roadHtml += '<div class="font-medium text-slate-100">' + esc(p.title) + '</div>';
+          roadHtml += '<div class="text-slate-400 leading-relaxed">' + esc(p.summary) + '</div></div>';
+        });
+        const roadEl = document.getElementById('roadmapPhasesGrid');
+        if (roadEl) roadEl.innerHTML = roadHtml;
+
+        let stackHtml = '';
+        (bp.proposed_stack || []).forEach(s => {
+          stackHtml += '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800/80 space-y-1">';
+          stackHtml += '<div class="font-medium text-amber-400">' + esc(s.layer) + '</div>';
+          stackHtml += '<div class="text-slate-300">' + esc((s.stack || []).join(' · ')) + '</div></div>';
+        });
+        const stackEl = document.getElementById('proposedStackList');
+        if (stackEl) stackEl.innerHTML = stackHtml;
 
         const sel = document.getElementById('domainSelect');
         let optHtml = '';
