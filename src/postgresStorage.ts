@@ -1143,6 +1143,13 @@ export function isPostgresActive(): boolean {
   return pgAdapterInstance?.isActive() ?? false;
 }
 
+export async function resetPostgresForTests(): Promise<void> {
+  if (pgAdapterInstance) {
+    await pgAdapterInstance.close();
+    pgAdapterInstance = null;
+  }
+}
+
 registerPostgresStatusHook(() => {
   if (!pgAdapterInstance) return { active: false, pool_ready: false };
   const s = pgAdapterInstance.getStatus();

@@ -306,4 +306,24 @@ describe('Track 3 & Track 4: Neural RAG, Neo4j, NLI, S3, OTel & Prometheus', () 
     const parsedDash = JSON.parse(fs.readFileSync(dashboardPath, 'utf8'));
     expect(parsedDash.panels.length).toBeGreaterThanOrEqual(6);
   });
+
+  it('exports resetPostgresForTests and upgrades 002 PostgreSQL tables before indexing in 007_v1_hardening.sql', async () => {
+    const pgMod = await import('../src/postgresStorage.js');
+    expect(typeof pgMod.resetPostgresForTests).toBe('function');
+    await expect(pgMod.resetPostgresForTests()).resolves.toBeUndefined();
+
+    const mig007 = fs.readFileSync(
+      path.resolve(process.cwd(), 'database/migrations/007_v1_hardening.sql'),
+      'utf8'
+    );
+    const alterMktIdx = mig007.indexOf('ALTER TABLE marketplace_listings');
+    const idxMktIdx = mig007.indexOf('idx_pg_marketplace_type_status');
+    expect(alterMktIdx).toBeGreaterThan(-1);
+    expect(idxMktIdx).toBeGreaterThan(alterMktIdx);
+
+    const alterMemIdx = mig007.indexOf('ALTER TABLE memory_entries');
+    const idxMemIdx = mig007.indexOf('idx_pg_memory_scope_owner');
+    expect(alterMemIdx).toBeGreaterThan(-1);
+    expect(idxMemIdx).toBeGreaterThan(alterMemIdx);
+  });
 });

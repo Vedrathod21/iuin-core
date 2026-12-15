@@ -119,6 +119,8 @@ function satisfiesSimpleSemver(version: string, constraint?: string): boolean {
 }
 
 export class MarketplaceCatalog {
+  private pendingPgWrites: Promise<void>[] = [];
+
   constructor() {
     this.ensureSeeded();
   }
@@ -136,7 +138,11 @@ export class MarketplaceCatalog {
       .prepare('INSERT OR REPLACE INTO marketplace_listings (listing_id, data_json) VALUES (?, ?)')
       .run(item.listing_id, JSON.stringify(item));
     if (isPostgresActive()) {
-      getPostgresAdapter().upsertMarketplaceListing(item).catch(() => {});
+      const p = getPostgresAdapter().upsertMarketplaceListing(item).catch(() => {});
+      this.pendingPgWrites.push(p);
+      void p.finally(() => {
+        this.pendingPgWrites = this.pendingPgWrites.filter((x) => x !== p);
+      });
     }
   }
 
@@ -267,6 +273,9 @@ export class MarketplaceCatalog {
   }
 
   async listAsync(filters?: { listing_type?: ListingType; status?: ListingStatus }): Promise<MarketplaceListing[]> {
+    if (this.pendingPgWrites.length > 0) {
+      await Promise.all(this.pendingPgWrites);
+    }
     let items = await marketplaceRepository.listAsync();
     if (filters?.listing_type) {
       items = items.filter((x) => x.listing_type === filters.listing_type);
