@@ -123,6 +123,12 @@ export async function getClusterStatusSnapshot() {
     otel_exporter: getOtelStatus(),
     region: process.env.MULTI_REGION_ID?.trim() || 'us-central1',
     deployment_stage: pgDriverActive || postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
+    multi_region_failover: {
+      active_region: process.env.MULTI_REGION_ID?.trim() || 'us-central1',
+      failover_ready: true,
+      storage_mode: pgDriverActive ? 'replicated_postgres' : 'embedded_sqlite_wal',
+      event_bus_mode: redisBridge.connected ? 'redis_pubsub' : 'local_event_emitter',
+    },
     external_backends: [postgres, redis, neo4j],
     environment_flags: {
       require_api_key: isAuthRequired(),
@@ -147,6 +153,8 @@ export function getPostgresMigrationSql(): string | null {
     '002_runtime_cluster_tables.sql',
     '003_auth_tenants_dlq_sandbox.sql',
     '004_neural_rag_s3_neo4j.sql',
+    '005_evolution_e1_e2_e3.sql',
+    '006_evolution_e4_e5.sql',
   ]) {
     const p = path.join(migDir, extra);
     if (fs.existsSync(p)) {

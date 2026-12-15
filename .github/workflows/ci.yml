@@ -42,6 +42,11 @@ jobs:
           MOCK_MODE: "true"
         run: npm run test:chaos
 
+      - name: Run multi-region failover verification
+        env:
+          MOCK_MODE: "true"
+        run: npm run test:failover
+
       - name: Build production bundle
         run: |
           npm run build

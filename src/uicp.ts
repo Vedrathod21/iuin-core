@@ -1,8 +1,40 @@
 import { MessageType, UICPMessage } from './types.js';
 import { getDb } from './storage.js';
 import { secureId, signPayloadHmac, verifyPayloadHmac } from './security.js';
+import {
+  getActiveNodeSigningMaterial,
+  signCanonicalWithEd25519,
+  verifyNodeEd25519Signature,
+} from './uicpKeys.js';
 
 const MAX_REPLAY_WINDOW = 5000;
+
+export function canonicalStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map((item) => canonicalStringify(item)).join(',') + ']';
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return '{' + keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(obj[k])}`).join(',') + '}';
+}
+
+function buildUnsignedEnvelope(data: any) {
+  return {
+    protocol: data.protocol,
+    protocol_version: data.protocol_version,
+    message_id: data.message_id,
+    message_type: data.message_type,
+    timestamp: data.timestamp,
+    source_node_id: data.source_node_id,
+    target_node_id: data.target_node_id ?? null,
+    payload: data.payload ?? {},
+  };
+}
 
 export function recordSeenMessageId(messageId: string): boolean {
   const db = getDb();
@@ -28,8 +60,21 @@ export function recordSeenMessageId(messageId: string): boolean {
 
 export function validateEnvelope(
   data: any,
-  options?: { checkReplay?: boolean; verifySignature?: boolean; verifyTimestamp?: boolean; maxAgeSeconds?: number }
-): { valid: boolean; errors: string[]; error_code?: string; signature_valid?: boolean } {
+  options?: {
+    checkReplay?: boolean;
+    verifySignature?: boolean;
+    verifyTimestamp?: boolean;
+    maxAgeSeconds?: number;
+    requireEd25519?: boolean;
+  }
+): {
+  valid: boolean;
+  errors: string[];
+  error_code?: string;
+  signature_valid?: boolean;
+  signature_alg?: string;
+  key_id?: string;
+} {
   const errors: string[] = [];
   let errorCode: string | undefined;
 
@@ -76,21 +121,38 @@ export function validateEnvelope(
   }
 
   let signatureValid: boolean | undefined;
-  if (data.security_context?.signature || options?.verifySignature) {
-    const unsigned = {
-      protocol: data.protocol,
-      protocol_version: data.protocol_version,
-      message_id: data.message_id,
-      message_type: data.message_type,
-      timestamp: data.timestamp,
-      source_node_id: data.source_node_id,
-      target_node_id: data.target_node_id ?? null,
-      payload: data.payload ?? {},
-    };
-    signatureValid = verifyPayloadHmac(unsigned, data.security_context?.signature || '');
-    if (!signatureValid) {
-      errors.push('Invalid UICP HMAC signature');
-      errorCode = errorCode || 'INVALID_SIGNATURE';
+  let signatureAlg: string | undefined = data.security_context?.signature_alg;
+  let verifiedKeyId: string | undefined = data.security_context?.key_id;
+
+  const hasSig = Boolean(data.security_context?.signature);
+  if (hasSig || options?.verifySignature || options?.requireEd25519) {
+    const unsigned = buildUnsignedEnvelope(data);
+    const alg = String(data.security_context?.signature_alg || (options?.requireEd25519 ? 'Ed25519' : 'HMAC-SHA256'));
+    signatureAlg = alg;
+
+    if (options?.requireEd25519 && alg !== 'Ed25519') {
+      signatureValid = false;
+      errors.push(`Ed25519 signature required for federated UICP 0.2 verification (received '${alg}')`);
+      errorCode = errorCode || 'INVALID_SIGNATURE_ALG';
+    } else if (alg === 'Ed25519') {
+      const check = verifyNodeEd25519Signature({
+        source_node_id: String(data.source_node_id || ''),
+        key_id: data.security_context?.key_id,
+        canonical_payload: canonicalStringify(unsigned),
+        signature_base64: String(data.security_context?.signature || ''),
+      });
+      signatureValid = check.valid;
+      if (check.key_id) verifiedKeyId = check.key_id;
+      if (!check.valid) {
+        errors.push(check.reason || 'Invalid UICP Ed25519 signature');
+        errorCode = errorCode || check.error_code || 'INVALID_SIGNATURE';
+      }
+    } else {
+      signatureValid = verifyPayloadHmac(unsigned, data.security_context?.signature || '');
+      if (!signatureValid) {
+        errors.push('Invalid UICP HMAC signature');
+        errorCode = errorCode || 'INVALID_SIGNATURE';
+      }
     }
   }
 
@@ -107,20 +169,60 @@ export function validateEnvelope(
     errors,
     ...(errorCode ? { error_code: errorCode } : {}),
     ...(signatureValid !== undefined ? { signature_valid: signatureValid } : {}),
+    ...(signatureAlg ? { signature_alg: signatureAlg } : {}),
+    ...(verifiedKeyId ? { key_id: verifiedKeyId } : {}),
   };
 }
 
-export function signEnvelope(msg: UICPMessage): UICPMessage {
-  const unsigned = {
-    protocol: msg.protocol,
-    protocol_version: msg.protocol_version,
-    message_id: msg.message_id,
-    message_type: msg.message_type,
-    timestamp: msg.timestamp,
-    source_node_id: msg.source_node_id,
-    target_node_id: msg.target_node_id ?? null,
-    payload: msg.payload ?? {},
-  };
+export function signEnvelope(
+  msg: UICPMessage,
+  options?: {
+    algorithm?: 'HMAC-SHA256' | 'Ed25519';
+    key_id?: string;
+    private_key_pem?: string;
+    tenant_id?: string;
+  }
+): UICPMessage {
+  const alg = options?.algorithm || 'HMAC-SHA256';
+  if (alg === 'Ed25519') {
+    const upgradedMsg: UICPMessage = {
+      ...msg,
+      protocol_version: '0.2',
+      timestamp: msg.timestamp || new Date().toISOString(),
+    };
+    const unsigned = buildUnsignedEnvelope(upgradedMsg);
+    const canonical = canonicalStringify(unsigned);
+
+    let privatePem = options?.private_key_pem;
+    let keyId = options?.key_id;
+    if (!privatePem) {
+      const material = getActiveNodeSigningMaterial(
+        upgradedMsg.source_node_id,
+        options?.tenant_id || 'default',
+        keyId
+      );
+      if (!material || !material.private_key_pem) {
+        throw new Error(
+          `No managed Ed25519 private key available for node '${upgradedMsg.source_node_id}'; supply private_key_pem or provision a node key first.`
+        );
+      }
+      privatePem = material.private_key_pem;
+      keyId = material.key.key_id;
+    }
+
+    const signature = signCanonicalWithEd25519(canonical, privatePem);
+    return {
+      ...upgradedMsg,
+      security_context: {
+        ...upgradedMsg.security_context,
+        signature,
+        signature_alg: 'Ed25519',
+        ...(keyId ? { key_id: keyId } : {}),
+      } as any,
+    };
+  }
+
+  const unsigned = buildUnsignedEnvelope(msg);
   return {
     ...msg,
     security_context: {

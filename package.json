@@ -11,6 +11,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "test:chaos": "tsx scripts/load-chaos.ts",
+    "test:failover": "tsx scripts/load-failover-verify.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

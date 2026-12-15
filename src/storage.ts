@@ -404,6 +404,71 @@ function runMigrations(db: DatabaseSync): void {
         `);
       },
     },
+    {
+      version: 7,
+      name: 'evolution_e4_uicp_ed25519_multi_nli_retention',
+      run: (d) => {
+        d.exec(`
+          CREATE TABLE IF NOT EXISTS node_signing_keys (
+            key_id TEXT PRIMARY KEY,
+            node_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            algorithm TEXT NOT NULL DEFAULT 'Ed25519',
+            public_key_pem TEXT NOT NULL,
+            private_key_wrapped TEXT,
+            fingerprint_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            version INTEGER NOT NULL DEFAULT 1,
+            expires_at TEXT,
+            rotated_from_key_id TEXT,
+            created_at TEXT NOT NULL,
+            revoked_at TEXT
+          );
+          CREATE INDEX IF NOT EXISTS idx_node_signing_keys_node ON node_signing_keys(node_id, tenant_id, status);
+
+          CREATE TABLE IF NOT EXISTS nli_multi_verifications (
+            multi_id TEXT PRIMARY KEY,
+            claim_id TEXT,
+            record_id TEXT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            claim_text TEXT NOT NULL,
+            consensus_label TEXT NOT NULL,
+            aggregate_confidence REAL NOT NULL DEFAULT 0.0,
+            average_citation_quality REAL NOT NULL DEFAULT 0.0,
+            has_conflict INTEGER NOT NULL DEFAULT 0,
+            recommended_status TEXT NOT NULL,
+            sources_count INTEGER NOT NULL DEFAULT 0,
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_nli_multi_tenant ON nli_multi_verifications(tenant_id, created_at DESC);
+
+          CREATE TABLE IF NOT EXISTS retention_policies (
+            policy_id TEXT PRIMARY KEY,
+            tenant_id TEXT UNIQUE NOT NULL,
+            tasks_ttl_days INTEGER NOT NULL DEFAULT 90,
+            audit_ttl_days INTEGER NOT NULL DEFAULT 365,
+            nli_ttl_days INTEGER NOT NULL DEFAULT 180,
+            memory_ttl_days INTEGER NOT NULL DEFAULT 30,
+            artifacts_ttl_days INTEGER NOT NULL DEFAULT 90,
+            sandbox_ttl_days INTEGER NOT NULL DEFAULT 30,
+            auto_purge_enabled INTEGER NOT NULL DEFAULT 1,
+            last_run_at TEXT,
+            updated_at TEXT NOT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS retention_runs (
+            run_id TEXT PRIMARY KEY,
+            tenant_id TEXT,
+            actor_id TEXT NOT NULL,
+            dry_run INTEGER NOT NULL DEFAULT 0,
+            deleted_counts_json TEXT NOT NULL DEFAULT '{}',
+            started_at TEXT NOT NULL,
+            completed_at TEXT NOT NULL
+          );
+        `);
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -449,6 +514,7 @@ export function getStorageStatus() {
       knowledge_records: count('knowledge_records'),
       evidence_records: count('evidence_records'),
       nli_verifications: count('nli_verifications'),
+      nli_multi_verifications: count('nli_multi_verifications'),
       artifacts: count('artifacts'),
       audit_events: count('audit_events'),
       workflows: count('workflows'),
@@ -459,6 +525,8 @@ export function getStorageStatus() {
       worker_executions: count('worker_executions'),
       worker_dlq: count('worker_dlq'),
       plugin_executions: count('plugin_executions'),
+      node_signing_keys: count('node_signing_keys'),
+      retention_policies: count('retention_policies'),
       organizations: count('organizations'),
       users: count('users'),
     },
@@ -474,7 +542,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
 
   return {
     exported_at: new Date().toISOString(),
-    schema_version: 6,
+    schema_version: 7,
     storage_engine: 'sqlite-wal',
     tasks: dumpJsonTable('tasks', 'report_json'),
     nodes: dumpJsonTable('nodes'),
@@ -482,6 +550,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
     knowledge_records: dumpJsonTable('knowledge_records'),
     evidence_records: dumpJsonTable('evidence_records'),
     nli_verifications: db.prepare('SELECT * FROM nli_verifications ORDER BY created_at DESC LIMIT 500').all(),
+    nli_multi_verifications: db.prepare('SELECT * FROM nli_multi_verifications ORDER BY created_at DESC LIMIT 500').all(),
     artifacts: db.prepare('SELECT * FROM artifacts ORDER BY created_at DESC LIMIT 500').all(),
     reproducibility_records: dumpJsonTable('reproducibility_records'),
     workflows: dumpJsonTable('workflows'),
@@ -491,6 +560,12 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
     marketplace_listings: dumpJsonTable('marketplace_listings'),
     worker_executions: dumpJsonTable('worker_executions'),
     worker_dlq: dumpJsonTable('worker_dlq', 'payload_json'),
+    node_signing_keys: db
+      .prepare(
+        'SELECT key_id, node_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, version, expires_at, rotated_from_key_id, created_at, revoked_at FROM node_signing_keys ORDER BY created_at DESC'
+      )
+      .all(),
+    retention_policies: db.prepare('SELECT * FROM retention_policies ORDER BY updated_at DESC').all(),
     audit_events_count: (db.prepare('SELECT COUNT(*) as c FROM audit_events').get() as { c: number }).c,
   };
 }

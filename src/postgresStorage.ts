@@ -49,6 +49,7 @@ export class PostgresStorageAdapter {
           '003_auth_tenants_dlq_sandbox.sql',
           '004_neural_rag_s3_neo4j.sql',
           '005_evolution_e1_e2_e3.sql',
+          '006_evolution_e4_e5.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -666,6 +667,158 @@ export class PostgresStorageAdapter {
         rec.success,
         rec.error || null,
         rec.created_at,
+      ]
+    );
+  }
+
+  // ---------- Stage E4: Federated UICP Keys, Multi-Source NLI & Retention ----------
+
+  async upsertNodeSigningKey(row: {
+    key_id: string;
+    node_id: string;
+    tenant_id: string;
+    algorithm: string;
+    public_key_pem: string;
+    private_key_wrapped: string | null;
+    fingerprint_sha256: string;
+    status: string;
+    version: number;
+    expires_at: string | null;
+    rotated_from_key_id: string | null;
+    created_at: string;
+    revoked_at: string | null;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO node_signing_keys
+        (key_id, node_id, tenant_id, algorithm, public_key_pem, private_key_wrapped, fingerprint_sha256, status, version, expires_at, rotated_from_key_id, created_at, revoked_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11, $12::timestamptz, $13::timestamptz)
+       ON CONFLICT (key_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        expires_at = EXCLUDED.expires_at,
+        revoked_at = EXCLUDED.revoked_at`,
+      [
+        row.key_id,
+        row.node_id,
+        row.tenant_id,
+        row.algorithm,
+        row.public_key_pem,
+        row.private_key_wrapped,
+        row.fingerprint_sha256,
+        row.status,
+        row.version,
+        row.expires_at,
+        row.rotated_from_key_id,
+        row.created_at,
+        row.revoked_at,
+      ]
+    );
+  }
+
+  async insertNliMultiVerification(rec: {
+    multi_id: string;
+    claim_id?: string | null;
+    record_id?: string | null;
+    tenant_id: string;
+    claim_text: string;
+    consensus_label: string;
+    aggregate_confidence: number;
+    average_citation_quality: number;
+    has_conflict: boolean;
+    recommended_status: string;
+    sources: any[];
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO nli_multi_verifications
+        (multi_id, claim_id, record_id, tenant_id, claim_text, consensus_label, aggregate_confidence, average_citation_quality, has_conflict, recommended_status, sources_count, sources_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::timestamptz)
+       ON CONFLICT (multi_id) DO NOTHING`,
+      [
+        rec.multi_id,
+        rec.claim_id || null,
+        rec.record_id || null,
+        rec.tenant_id,
+        rec.claim_text,
+        rec.consensus_label,
+        rec.aggregate_confidence,
+        rec.average_citation_quality,
+        rec.has_conflict,
+        rec.recommended_status,
+        rec.sources.length,
+        JSON.stringify(rec.sources),
+        rec.created_at,
+      ]
+    );
+  }
+
+  async upsertRetentionPolicy(policy: {
+    policy_id: string;
+    tenant_id: string;
+    tasks_ttl_days: number;
+    audit_ttl_days: number;
+    nli_ttl_days: number;
+    memory_ttl_days: number;
+    artifacts_ttl_days: number;
+    sandbox_ttl_days: number;
+    auto_purge_enabled: boolean;
+    last_run_at: string | null;
+    updated_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO retention_policies
+        (policy_id, tenant_id, tasks_ttl_days, audit_ttl_days, nli_ttl_days, memory_ttl_days, artifacts_ttl_days, sandbox_ttl_days, auto_purge_enabled, last_run_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+       ON CONFLICT (tenant_id) DO UPDATE SET
+        tasks_ttl_days = EXCLUDED.tasks_ttl_days,
+        audit_ttl_days = EXCLUDED.audit_ttl_days,
+        nli_ttl_days = EXCLUDED.nli_ttl_days,
+        memory_ttl_days = EXCLUDED.memory_ttl_days,
+        artifacts_ttl_days = EXCLUDED.artifacts_ttl_days,
+        sandbox_ttl_days = EXCLUDED.sandbox_ttl_days,
+        auto_purge_enabled = EXCLUDED.auto_purge_enabled,
+        last_run_at = EXCLUDED.last_run_at,
+        updated_at = EXCLUDED.updated_at`,
+      [
+        policy.policy_id,
+        policy.tenant_id,
+        policy.tasks_ttl_days,
+        policy.audit_ttl_days,
+        policy.nli_ttl_days,
+        policy.memory_ttl_days,
+        policy.artifacts_ttl_days,
+        policy.sandbox_ttl_days,
+        policy.auto_purge_enabled,
+        policy.last_run_at,
+        policy.updated_at,
+      ]
+    );
+  }
+
+  async insertRetentionRun(run: {
+    run_id: string;
+    tenant_id: string | null;
+    actor_id: string;
+    dry_run: boolean;
+    deleted_counts: Record<string, number>;
+    started_at: string;
+    completed_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO retention_runs (run_id, tenant_id, actor_id, dry_run, deleted_counts_json, started_at, completed_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::timestamptz, $7::timestamptz)
+       ON CONFLICT (run_id) DO NOTHING`,
+      [
+        run.run_id,
+        run.tenant_id,
+        run.actor_id,
+        run.dry_run,
+        JSON.stringify(run.deleted_counts),
+        run.started_at,
+        run.completed_at,
       ]
     );
   }

@@ -39,6 +39,10 @@ autoscaling:
   maxReplicas: 10
   targetCPUUtilizationPercentage: 75
 
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
 serviceMonitor:
   enabled: true
   interval: 15s

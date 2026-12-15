@@ -21,3 +21,5 @@
 | Stage E1 | Authoritative PostgreSQL async reads, `202` async task mode + `?task_id=` SSE stream, SHA-256 audit chain (`/v1/audit/verify`) | Implemented |
 | Stage E2 | Persistent `model_telemetry` (p50/p95 latency, tokens, USD cost) & `selection_strategy` + fallback routing | Implemented |
 | Stage E3 | Agent `execute-with-tools` RBAC enforcement, human-gated `delegateChain`, & `node:vm` / `STRICT_WASM_SANDBOX` hardening | Implemented |
+| Stage E4 | Federated UICP 0.2 per-node Ed25519 signature verification & key rotation, multi-source NLI + citation quality scoring, automated retention & tenant purge | Implemented |
+| Stage E5 | 15-section IUIN Control Center (visual DAG Workflow Builder, interactive Knowledge Graph & Node Mesh), TS/Python SSE streaming SDK parity, & Helm/Docker failover verification | Implemented |

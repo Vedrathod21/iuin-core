@@ -198,10 +198,15 @@ export function buildExecutiveSummary(
 
 export {
   verifyClaimNli,
+  verifyMultiSourceNli,
   verifyCitationUrl,
+  computeCitationQualityScore,
   listNliVerifications,
+  listMultiSourceNliVerifications,
   getNliMetrics,
   type NliVerificationRecord,
+  type MultiSourceNliRecord,
+  type CitationQualityScore,
   type NliLabel,
 } from './nli.js';
 

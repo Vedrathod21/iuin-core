@@ -81,7 +81,21 @@ import { observabilityMiddleware, getMetricsSnapshot, renderPrometheusMetrics } 
 import { getRecentSpans, getOtelStatus, flushOtelSpans } from './otel.js';
 import { embedTextAsync, getEmbeddingProviderStatus } from './embeddings.js';
 import { getNeo4jSync } from './neo4j.js';
-import { verifyClaimNli, verifyCitationUrl, listNliVerifications, verifyKnowledgeRecordWithNli } from './verification.js';
+import { verifyClaimNli, verifyCitationUrl, listNliVerifications, verifyKnowledgeRecordWithNli, verifyMultiSourceNli, listMultiSourceNliVerifications } from './verification.js';
+import {
+  provisionNodeEd25519Key,
+  rotateNodeEd25519Key,
+  revokeNodeEd25519Key,
+  listNodeEd25519Keys,
+} from './uicpKeys.js';
+import {
+  getRetentionPolicy,
+  listRetentionPolicies,
+  upsertRetentionPolicy,
+  runRetentionSweep,
+  listRetentionRuns,
+  purgeTenantData,
+} from './retention.js';
 import { putArtifact, getArtifactMetadata, listArtifacts, downloadArtifactBuffer, getS3Status } from './s3.js';
 import { NodeType, NodeStatus, ListingType, VerificationStatus } from './types.js';
 
@@ -182,6 +196,21 @@ function buildOpenApiSpec(version: string) {
         get: { summary: 'List NLI claim-evidence verifications', responses: { '200': { description: 'NLI records' } } },
         post: { summary: 'Run NLI entailment/contradiction & SSRF-safe citation check', responses: { '200': { description: 'NLI verdict' } } },
       },
+      '/v1/verification/nli/multi': {
+        get: { summary: 'List multi-source NLI consensus runs', responses: { '200': { description: 'Multi-source NLI records' } } },
+        post: { summary: 'Run multi-source NLI entailment pipeline with citation quality scoring', responses: { '200': { description: 'Consensus verdict' } } },
+      },
+      '/v1/uicp/keys': { get: { summary: 'List per-node Ed25519 signing keys', responses: { '200': { description: 'Signing keys' } } } },
+      '/v1/uicp/keys/provision': { post: { summary: 'Provision per-node Ed25519 keypair or register public key', responses: { '201': { description: 'Provisioned key' } } } },
+      '/v1/uicp/keys/{node_id}/rotate': { post: { summary: 'Rotate node Ed25519 signing key with configurable grace window', responses: { '200': { description: 'Rotated key' } } } },
+      '/v1/uicp/keys/{key_id}': { delete: { summary: 'Revoke a node Ed25519 signing key', responses: { '200': { description: 'Revoked' } } } },
+      '/v1/admin/retention/policies': {
+        get: { summary: 'List tenant data retention TTL policies', responses: { '200': { description: 'Policies' } } },
+        put: { summary: 'Create or update tenant data retention policy', responses: { '200': { description: 'Policy' } } },
+      },
+      '/v1/admin/retention/sweep': { post: { summary: 'Execute or dry-run automated TTL retention sweep', responses: { '200': { description: 'Sweep report' } } } },
+      '/v1/admin/retention/runs': { get: { summary: 'List retention sweep execution history', responses: { '200': { description: 'Runs' } } } },
+      '/v1/admin/tenants/{tenant_id}/purge': { post: { summary: 'GDPR/Offboarding full tenant data purge with explicit confirmation', responses: { '200': { description: 'Purge summary' } } } },
       '/v1/artifacts': {
         get: { summary: 'List persisted S3/local task deliverables & artifacts', responses: { '200': { description: 'Artifacts' } } },
         post: { summary: 'Persist artifact payload to S3 or local object storage', responses: { '201': { description: 'Artifact metadata' } } },
@@ -190,8 +219,9 @@ function buildOpenApiSpec(version: string) {
   };
 }
 
-export function createApp() {
+export function createApp(options?: { regionId?: string }) {
   const settings = getSettings();
+  const capturedRegionId = options?.regionId || process.env.MULTI_REGION_ID?.trim() || 'us-central1';
   const app = express();
   app.set('trust proxy', 1);
 
@@ -280,7 +310,10 @@ export function createApp() {
         '21-rbac-signing',
         '22-observability-backup',
         'uamie-1.0',
+        'e4-federated-uicp-nli-retention',
+        'e5-15section-ui-sdk-failover',
       ],
+      region: capturedRegionId,
       timestamp: new Date().toISOString(),
     });
   });
@@ -474,13 +507,29 @@ export function createApp() {
     };
     res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`);
 
-    const onEvent = (evt: IUINStreamEvent) => {
+    const seenIds = new Set<string>();
+    const writeEvent = (evt: IUINStreamEvent) => {
       if (taskIdFilter && evt.target_id !== taskIdFilter) {
         return;
       }
+      if (seenIds.has(evt.event_id)) {
+        return;
+      }
+      seenIds.add(evt.event_id);
       if (!res.writableEnded) {
         res.write(`id: ${evt.event_id}\nevent: iuin_event\ndata: ${JSON.stringify(evt)}\n\n`);
       }
+    };
+
+    if (taskIdFilter || req.query.replay === 'true') {
+      const recentChronological = bus.getRecent(250).slice().reverse();
+      for (const evt of recentChronological) {
+        writeEvent(evt);
+      }
+    }
+
+    const onEvent = (evt: IUINStreamEvent) => {
+      writeEvent(evt);
     };
 
     bus.on('iuin_event', onEvent);
@@ -506,6 +555,79 @@ export function createApp() {
     const snapshot = exportDatabaseBackupSnapshot();
     getAuditLog().record(req.auth?.actor_id || 'admin', 'BACKUP_EXPORTED', 'sqlite', 'Exported system backup snapshot');
     res.json(snapshot);
+  });
+
+  // Stage E4: Automated Retention Policies & Tenant Purge
+  app.get('/v1/admin/retention/policies', rbacGuard('admin'), (req: Request, res: Response) => {
+    const tenantFilter = typeof req.query.tenant_id === 'string' ? req.query.tenant_id.trim() : '';
+    if (tenantFilter) {
+      return res.json([getRetentionPolicy(tenantFilter)]);
+    }
+    res.json(listRetentionPolicies());
+  });
+
+  app.put('/v1/admin/retention/policies', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      tenant_id: z.string().min(1).max(64).optional(),
+      tasks_ttl_days: z.number().int().min(0).max(3650).optional(),
+      audit_ttl_days: z.number().int().min(0).max(3650).optional(),
+      nli_ttl_days: z.number().int().min(0).max(3650).optional(),
+      memory_ttl_days: z.number().int().min(0).max(3650).optional(),
+      artifacts_ttl_days: z.number().int().min(0).max(3650).optional(),
+      sandbox_ttl_days: z.number().int().min(0).max(3650).optional(),
+      auto_purge_enabled: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const policy = upsertRetentionPolicy({
+      ...parsed.data,
+      tenant_id: parsed.data.tenant_id || tenantIdOf(req),
+      actor_id: req.auth?.actor_id || 'admin',
+    });
+    res.json(policy);
+  });
+
+  app.post('/v1/admin/retention/sweep', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      tenant_id: z.string().min(1).max(64).optional(),
+      dry_run: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const result = runRetentionSweep({
+      tenant_id: parsed.data.tenant_id,
+      dry_run: parsed.data.dry_run === true,
+      actor_id: req.auth?.actor_id || 'admin',
+    });
+    res.json(result);
+  });
+
+  app.get('/v1/admin/retention/runs', rbacGuard('admin'), (req: Request, res: Response) => {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+    res.json(listRetentionRuns(limit));
+  });
+
+  app.post('/v1/admin/tenants/:tenant_id/purge', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      confirm_tenant_id: z.string().min(1).max(64),
+      dry_run: z.boolean().optional(),
+      include_users: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'confirm_tenant_id is required to execute tenant purge' });
+    if (parsed.data.confirm_tenant_id !== req.params.tenant_id) {
+      return res.status(400).json({ detail: 'confirm_tenant_id must match :tenant_id exactly' });
+    }
+    try {
+      const result = purgeTenantData(req.params.tenant_id, {
+        actor_id: req.auth?.actor_id || 'admin',
+        dry_run: parsed.data.dry_run === true,
+        include_users: parsed.data.include_users === true,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'Tenant purge failed' });
+    }
   });
 
   // ---------- Track 1 (Phase 21.2): OIDC / JWT User & Organization Authentication ----------
@@ -1265,15 +1387,83 @@ export function createApp() {
       validateEnvelope(message, {
         checkReplay: body.check_replay === true,
         verifySignature: body.verify_signature === true,
+        verifyTimestamp: body.verify_timestamp === true,
+        maxAgeSeconds: typeof body.max_age_seconds === 'number' ? body.max_age_seconds : undefined,
+        requireEd25519: body.require_ed25519 === true,
       })
     );
   });
 
   app.post('/v1/uicp/sign', rbacGuard('operator'), (req: Request, res: Response) => {
-    const msg = req.body?.message || req.body;
+    const body = req.body || {};
+    const msg = body.message || body;
     const baseCheck = validateEnvelope(msg);
     if (!baseCheck.valid) return res.status(400).json(baseCheck);
-    res.json(signEnvelope(msg));
+    try {
+      const alg = body.algorithm === 'Ed25519' ? 'Ed25519' : 'HMAC-SHA256';
+      res.json(
+        signEnvelope(msg, {
+          algorithm: alg,
+          key_id: typeof body.key_id === 'string' ? body.key_id : undefined,
+          private_key_pem: typeof body.private_key_pem === 'string' ? body.private_key_pem : undefined,
+          tenant_id: tenantIdOf(req),
+        })
+      );
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'UICP signing failed' });
+    }
+  });
+
+  app.get('/v1/uicp/keys', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const nodeId = typeof req.query.node_id === 'string' ? req.query.node_id : undefined;
+    res.json(listNodeEd25519Keys({ node_id: nodeId, tenant_id: tenantIdOf(req) }));
+  });
+
+  app.post('/v1/uicp/keys/provision', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      node_id: z.string().min(2).max(120),
+      public_key_pem: z.string().max(4000).optional(),
+      expires_in_days: z.number().int().min(1).max(3650).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    try {
+      const created = provisionNodeEd25519Key(parsed.data.node_id, {
+        tenant_id: tenantIdOf(req),
+        public_key_pem: parsed.data.public_key_pem,
+        expires_in_days: parsed.data.expires_in_days,
+        actor_id: req.auth?.actor_id || 'operator',
+      });
+      res.status(201).json(created);
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'Failed to provision Ed25519 key' });
+    }
+  });
+
+  app.post('/v1/uicp/keys/:node_id/rotate', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      public_key_pem: z.string().max(4000).optional(),
+      grace_period_seconds: z.number().int().min(0).max(86400 * 30).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    try {
+      const rotated = rotateNodeEd25519Key(req.params.node_id, {
+        tenant_id: tenantIdOf(req),
+        public_key_pem: parsed.data.public_key_pem,
+        grace_period_seconds: parsed.data.grace_period_seconds,
+        actor_id: req.auth?.actor_id || 'operator',
+      });
+      res.json(rotated);
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'Failed to rotate Ed25519 key' });
+    }
+  });
+
+  app.delete('/v1/uicp/keys/:key_id', rbacGuard('admin'), (req: Request, res: Response) => {
+    const ok = revokeNodeEd25519Key(req.params.key_id, tenantIdOf(req), req.auth?.actor_id || 'admin');
+    if (!ok) return res.status(404).json({ detail: 'Node Ed25519 key not found' });
+    res.json({ revoked: true, key_id: req.params.key_id });
   });
 
   app.post('/v1/uicp/task-request', rbacGuard('operator'), (req: Request, res: Response) => {
@@ -1696,6 +1886,40 @@ export function createApp() {
       tenant_id: tenantIdOf(req),
     });
     res.json(verdict);
+  });
+
+  app.get('/v1/verification/nli/multi', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const recordId = typeof req.query.record_id === 'string' ? req.query.record_id : undefined;
+    res.json(listMultiSourceNliVerifications({ record_id: recordId, tenant_id: tenantIdOf(req) }));
+  });
+
+  app.post('/v1/verification/nli/multi', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      claim_text: z.string().min(3).max(4000),
+      sources: z
+        .array(
+          z.object({
+            source_id: z.string().max(80).optional(),
+            source_uri: z.string().url().max(500).optional().nullable(),
+            source_title: z.string().max(240).optional().nullable(),
+            evidence_text: z.string().max(8000).optional(),
+            published_at: z.string().max(60).optional().nullable(),
+          })
+        )
+        .min(1)
+        .max(10),
+      claim_id: z.string().max(120).optional(),
+      record_id: z.string().max(120).optional(),
+      use_llm: z.boolean().optional(),
+      verify_citations: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const result = await verifyMultiSourceNli({
+      ...parsed.data,
+      tenant_id: tenantIdOf(req),
+    });
+    res.json(result);
   });
 
   app.post('/v1/verification/citation', rbacGuard('operator'), async (req: Request, res: Response) => {

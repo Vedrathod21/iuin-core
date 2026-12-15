@@ -19,9 +19,188 @@ export interface NliVerificationRecord {
   confidence: number;
   citation_reachable?: boolean | null;
   citation_status_code?: number | null;
+  citation_quality?: CitationQualityScore;
   method: 'gemini_nli' | 'deterministic_nli';
   rationale: string;
   created_at: string;
+}
+
+export interface CitationQualityScore {
+  overall_score: number;
+  tier: 'authoritative' | 'credible' | 'moderate' | 'low' | 'unverifiable';
+  reachability: number;
+  domain_authority: number;
+  lexical_grounding: number;
+  freshness: number;
+  breakdown: {
+    reachability_score: number;
+    domain_authority_score: number;
+    lexical_grounding_score: number;
+    freshness_score: number;
+  };
+  notes: string[];
+}
+
+export interface MultiSourceNliInput {
+  source_id?: string;
+  source_uri?: string | null;
+  source_title?: string | null;
+  evidence_text?: string;
+  published_at?: string | null;
+}
+
+export interface MultiSourceNliSourceVerdict {
+  source_id: string;
+  source_uri: string | null;
+  source_title: string | null;
+  verification_id: string;
+  label: NliLabel;
+  confidence: number;
+  method: 'gemini_nli' | 'deterministic_nli';
+  citation_reachable: boolean | null;
+  citation_status_code: number | null;
+  citation_quality: CitationQualityScore;
+  weighted_vote: number;
+  rationale: string;
+}
+
+export interface MultiSourceNliRecord {
+  multi_id: string;
+  claim_id?: string | null;
+  record_id?: string | null;
+  tenant_id: string;
+  claim_text: string;
+  consensus_label: 'entailed' | 'contradicted' | 'contested' | 'neutral';
+  aggregate_confidence: number;
+  average_citation_quality: number;
+  has_conflict: boolean;
+  recommended_status: 'SUPPORTED' | 'PARTIALLY_SUPPORTED' | 'CONTRADICTED' | 'INSUFFICIENT_EVIDENCE';
+  sources: MultiSourceNliSourceVerdict[];
+  source_verdicts: MultiSourceNliSourceVerdict[];
+  created_at: string;
+}
+
+const AUTHORITATIVE_TLDS = ['.gov', '.edu', '.mil', '.int'];
+const AUTHORITATIVE_DOMAINS = [
+  'arxiv.org',
+  'nature.com',
+  'science.org',
+  'ieee.org',
+  'acm.org',
+  'nih.gov',
+  'ncbi.nlm.nih.gov',
+  'who.int',
+  'nist.gov',
+  'ietf.org',
+  'w3.org',
+  'iso.org',
+  'europa.eu',
+];
+const CREDIBLE_DOMAINS = ['github.com', 'wikipedia.org', 'mozilla.org', 'kernel.org', 'python.org', 'nodejs.org'];
+
+export async function computeCitationQualityScore(params: {
+  claim_text: string;
+  evidence_text: string;
+  source_uri?: string | null;
+  citation_reachable?: boolean | null;
+  citation_status_code?: number | null;
+  published_at?: string | null;
+}): Promise<CitationQualityScore> {
+  const notes: string[] = [];
+
+  // 1. Reachability
+  let reachability = 0.5;
+  if (params.source_uri) {
+    if (params.citation_reachable === true && (params.citation_status_code ?? 200) < 400) {
+      reachability = 1.0;
+      notes.push(`Citation URL reachable (HTTP ${params.citation_status_code ?? 200}).`);
+    } else if (params.citation_reachable === false) {
+      reachability = params.evidence_text.trim().length > 20 ? 0.3 : 0.05;
+      notes.push('Citation URL unreachable or blocked; relying on supplied excerpt if any.');
+    } else {
+      reachability = 0.6;
+    }
+  } else if (params.evidence_text.trim().length >= 30) {
+    reachability = 0.65;
+    notes.push('Inline evidence supplied without external source_uri.');
+  } else {
+    reachability = 0.1;
+    notes.push('No external URI or substantial evidence text.');
+  }
+
+  // 2. Domain authority
+  let domainAuthority = 0.35;
+  if (params.source_uri) {
+    try {
+      const parsed = new URL(params.source_uri);
+      const host = parsed.hostname.toLowerCase();
+      const isHttps = parsed.protocol === 'https:';
+      if (AUTHORITATIVE_TLDS.some((tld) => host.endsWith(tld)) || AUTHORITATIVE_DOMAINS.some((d) => host === d || host.endsWith('.' + d))) {
+        domainAuthority = isHttps ? 0.96 : 0.78;
+        notes.push(`High-authority domain (${host}).`);
+      } else if (CREDIBLE_DOMAINS.some((d) => host === d || host.endsWith('.' + d)) || host.endsWith('.org')) {
+        domainAuthority = isHttps ? 0.78 : 0.62;
+        notes.push(`Recognized technical/organization domain (${host}).`);
+      } else {
+        domainAuthority = isHttps ? 0.58 : 0.42;
+      }
+    } catch {
+      domainAuthority = 0.15;
+    }
+  }
+
+  // 3. Lexical & semantic grounding
+  let grounding = 0.15;
+  if (params.evidence_text.trim().length > 0) {
+    const [vc, ve] = await Promise.all([
+      embedTextAsync(params.claim_text, { provider: 'local_hash' }),
+      embedTextAsync(params.evidence_text, { provider: 'local_hash' }),
+    ]);
+    const sim = cosineSimilarity(vc.vector, ve.vector);
+    const claimTerms = tokenizeContent(params.claim_text);
+    const evTerms = tokenizeContent(params.evidence_text);
+    const overlap = Array.from(claimTerms).filter((t) => evTerms.has(t)).length / Math.max(1, claimTerms.size);
+    grounding = Math.min(1, Math.max(0.1, sim * 0.55 + overlap * 0.45 + Math.min(0.15, params.evidence_text.length / 2000)));
+  }
+
+  // 4. Freshness
+  let freshness = 0.55;
+  if (params.published_at && !Number.isNaN(Date.parse(params.published_at))) {
+    const ageDays = Math.max(0, (Date.now() - Date.parse(params.published_at)) / 86_400_000);
+    if (ageDays <= 365) freshness = 0.95;
+    else if (ageDays <= 1095) freshness = 0.78;
+    else freshness = 0.58;
+  } else if (params.citation_reachable === true) {
+    freshness = 0.8;
+  }
+
+  const overall = Math.round((reachability * 0.3 + domainAuthority * 0.3 + grounding * 0.3 + freshness * 0.1) * 1000) / 1000;
+  let tier: CitationQualityScore['tier'] = 'unverifiable';
+  if (overall >= 0.8) tier = 'authoritative';
+  else if (overall >= 0.65) tier = 'credible';
+  else if (overall >= 0.48) tier = 'moderate';
+  else if (overall >= 0.25) tier = 'low';
+
+  const reachabilityScore = Math.round(reachability * 1000) / 1000;
+  const domainAuthorityScore = Math.round(domainAuthority * 1000) / 1000;
+  const lexicalGroundingScore = Math.round(grounding * 1000) / 1000;
+  const freshnessScore = Math.round(freshness * 1000) / 1000;
+
+  return {
+    overall_score: overall,
+    tier,
+    reachability: reachabilityScore,
+    domain_authority: domainAuthorityScore,
+    lexical_grounding: lexicalGroundingScore,
+    freshness: freshnessScore,
+    breakdown: {
+      reachability_score: reachabilityScore,
+      domain_authority_score: domainAuthorityScore,
+      lexical_grounding_score: lexicalGroundingScore,
+      freshness_score: freshnessScore,
+    },
+    notes,
+  };
 }
 
 let geminiClient: GoogleGenAI | null = null;
@@ -31,6 +210,7 @@ let nliStats = {
   neutral: 0,
   contradicted: 0,
   citation_checks: 0,
+  multi_source_runs: 0,
 };
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -241,6 +421,7 @@ export async function verifyClaimNli(params: {
   claim_text: string;
   evidence_text?: string;
   source_uri?: string | null;
+  published_at?: string | null;
   claim_id?: string | null;
   record_id?: string | null;
   tenant_id?: string;
@@ -288,6 +469,15 @@ export async function verifyClaimNli(params: {
     verdict = await runDeterministicNli(params.claim_text, evidenceText);
   }
 
+  const citationQuality = await computeCitationQualityScore({
+    claim_text: params.claim_text,
+    evidence_text: evidenceText,
+    source_uri: params.source_uri,
+    citation_reachable: citationReachable,
+    citation_status_code: citationStatusCode,
+    published_at: params.published_at,
+  });
+
   nliStats.total += 1;
   nliStats[verdict.label] += 1;
 
@@ -303,6 +493,7 @@ export async function verifyClaimNli(params: {
     confidence: verdict.confidence,
     citation_reachable: citationReachable,
     citation_status_code: citationStatusCode,
+    citation_quality: citationQuality,
     method,
     rationale: verdict.rationale,
     created_at: new Date().toISOString(),
@@ -336,6 +527,172 @@ export async function verifyClaimNli(params: {
   }
 
   return rec;
+}
+
+export async function verifyMultiSourceNli(params: {
+  claim_text: string;
+  sources: MultiSourceNliInput[];
+  claim_id?: string | null;
+  record_id?: string | null;
+  tenant_id?: string;
+  use_llm?: boolean;
+  verify_citations?: boolean;
+}): Promise<MultiSourceNliRecord> {
+  const tenantId = params.tenant_id || 'default';
+  const cappedSources = params.sources.slice(0, 10);
+
+  const sourceVerdicts: MultiSourceNliSourceVerdict[] = await Promise.all(
+    cappedSources.map(async (src, idx) => {
+      const res = await verifyClaimNli({
+        claim_text: params.claim_text,
+        evidence_text: src.evidence_text,
+        source_uri: src.source_uri || null,
+        published_at: src.published_at || null,
+        claim_id: params.claim_id || null,
+        record_id: params.record_id || null,
+        tenant_id: tenantId,
+        use_llm: params.use_llm,
+        verify_citation: params.verify_citations,
+      });
+      const cq = res.citation_quality!;
+      const weight = Math.round(res.confidence * (0.4 + 0.6 * cq.overall_score) * 1000) / 1000;
+      return {
+        source_id: src.source_id || `src-${idx + 1}`,
+        source_uri: src.source_uri || null,
+        source_title: src.source_title || null,
+        verification_id: res.verification_id,
+        label: res.label,
+        confidence: res.confidence,
+        method: res.method,
+        citation_reachable: res.citation_reachable ?? null,
+        citation_status_code: res.citation_status_code ?? null,
+        citation_quality: cq,
+        weighted_vote: weight,
+        rationale: res.rationale,
+      };
+    })
+  );
+
+  let entailedWeight = 0;
+  let contradictedWeight = 0;
+  let neutralWeight = 0;
+  for (const v of sourceVerdicts) {
+    if (v.label === 'entailed') entailedWeight += v.weighted_vote;
+    else if (v.label === 'contradicted') contradictedWeight += v.weighted_vote;
+    else neutralWeight += v.weighted_vote;
+  }
+
+  const totalWeight = entailedWeight + contradictedWeight + neutralWeight || 1;
+  const hasConflict = entailedWeight > 0.25 && contradictedWeight > 0.25;
+  const avgCitationQuality =
+    sourceVerdicts.length > 0
+      ? Math.round(
+          (sourceVerdicts.reduce((s, v) => s + v.citation_quality.overall_score, 0) / sourceVerdicts.length) * 1000
+        ) / 1000
+      : 0;
+
+  let consensusLabel: MultiSourceNliRecord['consensus_label'] = 'neutral';
+  let recommendedStatus: MultiSourceNliRecord['recommended_status'] = 'INSUFFICIENT_EVIDENCE';
+  let aggregateConfidence = Math.round((neutralWeight / totalWeight) * 1000) / 1000;
+
+  if (hasConflict) {
+    consensusLabel = 'contested';
+    recommendedStatus = 'PARTIALLY_SUPPORTED';
+    aggregateConfidence = Math.round((Math.abs(entailedWeight - contradictedWeight) / totalWeight) * 1000) / 1000;
+  } else if (entailedWeight > contradictedWeight && entailedWeight >= neutralWeight * 0.85) {
+    consensusLabel = 'entailed';
+    recommendedStatus = avgCitationQuality >= 0.48 ? 'SUPPORTED' : 'PARTIALLY_SUPPORTED';
+    aggregateConfidence = Math.round((entailedWeight / totalWeight) * 1000) / 1000;
+  } else if (contradictedWeight > entailedWeight && contradictedWeight >= neutralWeight * 0.85) {
+    consensusLabel = 'contradicted';
+    recommendedStatus = 'CONTRADICTED';
+    aggregateConfidence = Math.round((contradictedWeight / totalWeight) * 1000) / 1000;
+  }
+
+  nliStats.multi_source_runs += 1;
+
+  const multiRec: MultiSourceNliRecord = {
+    multi_id: secureId('nlim'),
+    claim_id: params.claim_id || null,
+    record_id: params.record_id || null,
+    tenant_id: tenantId,
+    claim_text: params.claim_text,
+    consensus_label: consensusLabel,
+    aggregate_confidence: aggregateConfidence,
+    average_citation_quality: avgCitationQuality,
+    has_conflict: hasConflict,
+    recommended_status: recommendedStatus,
+    sources: sourceVerdicts,
+    source_verdicts: sourceVerdicts,
+    created_at: new Date().toISOString(),
+  };
+
+  getDb()
+    .prepare(
+      `INSERT INTO nli_multi_verifications
+        (multi_id, claim_id, record_id, tenant_id, claim_text, consensus_label, aggregate_confidence, average_citation_quality, has_conflict, recommended_status, sources_count, sources_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      multiRec.multi_id,
+      multiRec.claim_id || null,
+      multiRec.record_id || null,
+      multiRec.tenant_id,
+      multiRec.claim_text,
+      multiRec.consensus_label,
+      multiRec.aggregate_confidence,
+      multiRec.average_citation_quality,
+      multiRec.has_conflict ? 1 : 0,
+      multiRec.recommended_status,
+      multiRec.sources.length,
+      JSON.stringify(multiRec.sources),
+      multiRec.created_at
+    );
+
+  if (isPostgresActive()) {
+    getPostgresAdapter().insertNliMultiVerification(multiRec).catch(() => {});
+  }
+
+  return multiRec;
+}
+
+export function listMultiSourceNliVerifications(options?: {
+  record_id?: string;
+  tenant_id?: string;
+  limit?: number;
+}): MultiSourceNliRecord[] {
+  const limit = Math.max(1, Math.min(200, options?.limit || 50));
+  const db = getDb();
+  const rows = options?.record_id
+    ? (db
+        .prepare(
+          'SELECT * FROM nli_multi_verifications WHERE record_id = ? AND (? IS NULL OR tenant_id = ?) ORDER BY created_at DESC LIMIT ?'
+        )
+        .all(options.record_id, options?.tenant_id || null, options?.tenant_id || null, limit) as unknown as any[])
+    : (db
+        .prepare(
+          'SELECT * FROM nli_multi_verifications WHERE (? IS NULL OR tenant_id = ?) ORDER BY created_at DESC LIMIT ?'
+        )
+        .all(options?.tenant_id || null, options?.tenant_id || null, limit) as unknown as any[]);
+
+  return rows.map((r) => {
+    const parsedSources = JSON.parse(r.sources_json || '[]');
+    return {
+      multi_id: r.multi_id,
+      claim_id: r.claim_id,
+      record_id: r.record_id,
+      tenant_id: r.tenant_id,
+      claim_text: r.claim_text,
+      consensus_label: r.consensus_label,
+      aggregate_confidence: Number(r.aggregate_confidence),
+      average_citation_quality: Number(r.average_citation_quality),
+      has_conflict: Boolean(r.has_conflict),
+      recommended_status: r.recommended_status,
+      sources: parsedSources,
+      source_verdicts: parsedSources,
+      created_at: r.created_at,
+    };
+  });
 }
 
 export function listNliVerifications(options?: {

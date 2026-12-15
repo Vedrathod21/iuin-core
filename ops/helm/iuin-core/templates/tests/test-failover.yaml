@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "iuin-core.fullname" . }}-failover-test"
+  labels:
+    {{- include "iuin-core.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: failover-probe
+      image: curlimages/curl:8.10.1
+      command:
+        - sh
+        - -ec
+        - |
+          BASE="http://{{ include "iuin-core.fullname" . }}:{{ .Values.service.port }}"
+          curl -fsS "${BASE}/health" | grep -q '"status":"healthy"'
+          curl -fsS "${BASE}/ready" | grep -q '"status":"ready"'
+          echo "Helm failover readiness probe succeeded for region {{ .Values.config.multiRegionId }}"

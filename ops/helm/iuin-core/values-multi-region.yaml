@@ -11,6 +11,10 @@ autoscaling:
   maxReplicas: 20
   targetCPUUtilizationPercentage: 70
 
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
 config:
   environment: production
   multiRegionId: eu-west1
