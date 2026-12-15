@@ -358,6 +358,42 @@ export async function generateReportDocx(report: CombinedReport): Promise<Buffer
         )
       );
     }
+
+    if (u.methodologies_selected.length > 0) {
+      children.push(heading2('6.5 Selected Engineering Methodologies'));
+      children.push(
+        makeDocxTable(
+          ['Methodology', 'Selection Rationale'],
+          u.methodologies_selected.map((m) => [m.name, m.rationale])
+        )
+      );
+    }
+
+    if (u.meta_review) {
+      children.push(heading2('6.6 Meta-Intelligence Review & Improvement Plan'));
+      children.push(bodyPara(`Workflow Efficiency: ${u.meta_review.workflow_efficiency}`));
+      children.push(bodyPara(`Output Compatibility: ${u.meta_review.output_compatibility}`));
+      for (const imp of u.meta_review.justified_improvements) {
+        children.push(bulletPara(`Justified Improvement: ${imp}`));
+      }
+    }
+
+    if (u.scenarios.length > 0) {
+      children.push(heading2('6.7 Collaborative Architecture & Analytical Scenario Chart (Estimated)'));
+      children.push(
+        bodyPara(
+          'Flow: [User Request] -> [UICP Gateway] -> [Planning & Research Agents] -> [3 Model Nodes + Domain Nodes (Parallel)] -> [Verification & Audit] -> [Human Review Gate] -> [DOCX/PDF]'
+        )
+      );
+      for (const s of u.scenarios) {
+        const bar = (val: number) => '█'.repeat(Math.max(1, Math.round(val / 10))).padEnd(10, '░');
+        children.push(
+          bulletPara(
+            `${s.tier}: Feasibility [${bar(s.feasibility_score)} ${s.feasibility_score}%] | Perf [${bar(s.performance_score)} ${s.performance_score}%] | Cost Eff [${bar(s.cost_efficiency_score)} ${s.cost_efficiency_score}%] | Energy [${bar(s.energy_efficiency_score)} ${s.energy_efficiency_score}%]`
+          )
+        );
+      }
+    }
   }
 
   // 7. Reproducibility & Limitations
@@ -480,12 +516,28 @@ export async function generateReportPdf(report: CombinedReport): Promise<Buffer>
         );
       }
 
-      addSectionTitle('6. Audit Findings, Knowledge Graph & Quality Gate');
+      addSectionTitle('6. Audit Findings, Meta-Review & Quality Gate');
       for (const a of u.audit_report) {
         addBullet(`[${a.severity}] ${a.perspective}: ${a.finding} -> ${a.recommended_correction}`);
       }
       for (const q of u.quality_control_gate) {
         addBullet(`${q.deliverable}: ${q.status} (${q.owner_role})`);
+      }
+      if (u.methodologies_selected.length > 0) {
+        doc.moveDown(0.3);
+        doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A').text('Methodologies Selected:');
+        for (const m of u.methodologies_selected) {
+          addBullet(`${m.name}: ${m.rationale}`);
+        }
+      }
+      if (u.meta_review) {
+        doc.moveDown(0.3);
+        doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A').text('Meta-Intelligence Review & Architecture Flow:');
+        addBody('Flow: User -> UICP -> Agents -> [3 Models + Domains Parallel] -> Verification/Audit -> Human Gate -> Deliverables');
+        addBody(`Efficiency: ${u.meta_review.workflow_efficiency}`);
+        for (const imp of u.meta_review.justified_improvements) {
+          addBullet(`Improvement: ${imp}`);
+        }
       }
     }
 
