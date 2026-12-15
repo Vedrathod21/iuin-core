@@ -235,6 +235,102 @@ function runMigrations(db: DatabaseSync): void {
         }
       },
     },
+    {
+      version: 4,
+      name: 'track1_track2_auth_tenants_dlq_sandbox',
+      run: (d) => {
+        ensureColumn(d, 'tasks', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'nodes', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'connections', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'workflows', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'audit_events', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'worker_jobs', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'api_keys', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+        ensureColumn(d, 'marketplace_listings', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+
+        d.exec(`
+          CREATE INDEX IF NOT EXISTS idx_tasks_tenant ON tasks(tenant_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_nodes_tenant ON nodes(tenant_id);
+          CREATE INDEX IF NOT EXISTS idx_workflows_tenant ON workflows(tenant_id, updated_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_events(tenant_id, id DESC);
+          CREATE INDEX IF NOT EXISTS idx_worker_jobs_tenant ON worker_jobs(tenant_id, status);
+
+          CREATE TABLE IF NOT EXISTS organizations (
+            org_id TEXT PRIMARY KEY,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            plan TEXT NOT NULL DEFAULT 'community',
+            created_at TEXT NOT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS users (
+            user_id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            display_name TEXT NOT NULL,
+            password_hash TEXT,
+            role TEXT NOT NULL DEFAULT 'readonly',
+            org_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL,
+            oidc_subject TEXT,
+            oidc_provider TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
+          CREATE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_provider, oidc_subject);
+
+          CREATE TABLE IF NOT EXISTS oidc_providers (
+            provider_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            issuer_url TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            authorization_endpoint TEXT,
+            token_endpoint TEXT,
+            jwks_uri TEXT,
+            public_jwks_json TEXT NOT NULL DEFAULT '[]',
+            default_role TEXT NOT NULL DEFAULT 'operator',
+            org_id TEXT NOT NULL DEFAULT 'org-default',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS revoked_tokens (
+            jti TEXT PRIMARY KEY,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT NOT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS worker_dlq (
+            dlq_id TEXT PRIMARY KEY,
+            job_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            reason TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            payload_json TEXT NOT NULL,
+            failed_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_worker_dlq_tenant ON worker_dlq(tenant_id, failed_at DESC);
+
+          CREATE TABLE IF NOT EXISTS plugin_executions (
+            exec_id TEXT PRIMARY KEY,
+            listing_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            actor_id TEXT NOT NULL,
+            sandbox_mode TEXT NOT NULL,
+            status TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            result_json TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_plugin_exec_tenant ON plugin_executions(tenant_id, created_at DESC);
+
+          INSERT OR IGNORE INTO organizations (org_id, slug, name, plan, created_at)
+          VALUES ('org-default', 'default', 'Cloud Dynasty Core', 'enterprise', '${new Date().toISOString()}');
+        `);
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -283,6 +379,10 @@ export function getStorageStatus() {
       models: count('models'),
       marketplace_listings: count('marketplace_listings'),
       worker_executions: count('worker_executions'),
+      worker_dlq: count('worker_dlq'),
+      plugin_executions: count('plugin_executions'),
+      organizations: count('organizations'),
+      users: count('users'),
     },
   };
 }
@@ -296,7 +396,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
 
   return {
     exported_at: new Date().toISOString(),
-    schema_version: 3,
+    schema_version: 4,
     storage_engine: 'sqlite-wal',
     tasks: dumpJsonTable('tasks', 'report_json'),
     nodes: dumpJsonTable('nodes'),
@@ -309,6 +409,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
     models: dumpJsonTable('models'),
     marketplace_listings: dumpJsonTable('marketplace_listings'),
     worker_executions: dumpJsonTable('worker_executions'),
+    worker_dlq: dumpJsonTable('worker_dlq', 'payload_json'),
     audit_events_count: (db.prepare('SELECT COUNT(*) as c FROM audit_events').get() as { c: number }).c,
   };
 }

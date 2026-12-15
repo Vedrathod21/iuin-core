@@ -31,6 +31,8 @@ import { runUamiePipeline } from './uamie.js';
 import { compareResults, generateVerificationNotes, buildExecutiveSummary } from './verification.js';
 import { createTaskRequest, createResultMessage, signEnvelope } from './uicp.js';
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { taskRepository } from './repositories.js';
 import { secureId, detectPromptInjection, sanitizeUntrustedText } from './security.js';
 
 function makeEnvelope(
@@ -57,10 +59,10 @@ function makeEnvelope(
   };
 }
 
-function saveTaskReport(report: CombinedReport, idempotencyKey?: string | null) {
+function saveTaskReport(report: CombinedReport, idempotencyKey?: string | null, tenantId: string = 'default') {
   getDb()
     .prepare(
-      'INSERT OR REPLACE INTO tasks (task_id, idempotency_key, title, status, report_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO tasks (task_id, idempotency_key, title, status, report_json, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       report.task_id,
@@ -68,11 +70,15 @@ function saveTaskReport(report: CombinedReport, idempotencyKey?: string | null) 
       report.title,
       report.status,
       JSON.stringify(report),
-      report.created_at
+      report.created_at,
+      tenantId
     );
+  if (isPostgresActive()) {
+    getPostgresAdapter().upsertTask(report, tenantId, idempotencyKey).catch(() => {});
+  }
 }
 
-export function listTasks(): Array<{
+export function listTasks(tenantId?: string): Array<{
   task_id: string;
   title: string;
   status: TaskStatus;
@@ -84,9 +90,13 @@ export function listTasks(): Array<{
   domains_count: number;
   execution_mode?: string;
 }> {
-  const rows = getDb()
-    .prepare('SELECT report_json FROM tasks ORDER BY created_at DESC LIMIT 100')
-    .all() as Array<{ report_json: string }>;
+  const rows = tenantId
+    ? (getDb()
+        .prepare('SELECT report_json FROM tasks WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 100')
+        .all(tenantId) as Array<{ report_json: string }>)
+    : (getDb()
+        .prepare('SELECT report_json FROM tasks ORDER BY created_at DESC LIMIT 100')
+        .all() as Array<{ report_json: string }>);
   return rows.map((row) => {
     const r = JSON.parse(row.report_json) as CombinedReport;
     return {
@@ -104,37 +114,60 @@ export function listTasks(): Array<{
   });
 }
 
-export function getTask(taskId: string): CombinedReport | undefined {
-  const row = getDb()
-    .prepare('SELECT report_json FROM tasks WHERE task_id = ?')
-    .get(taskId) as { report_json: string } | undefined;
+export async function listTasksAsync(tenantId?: string) {
+  const reports = await taskRepository.listAsync(tenantId, 100);
+  return reports.map((r) => ({
+    task_id: r.task_id,
+    title: r.title,
+    status: r.status,
+    created_at: r.created_at,
+    completed_at: r.completed_at,
+    agreement_score: r.comparison?.agreement_score ?? 0,
+    human_review_status: r.human_review_status || 'UNVERIFIED',
+    models_count: r.model_results.length,
+    domains_count: r.domain_results.length,
+    execution_mode: r.execution_mode,
+  }));
+}
+
+export function getTask(taskId: string, tenantId?: string): CombinedReport | undefined {
+  const row = tenantId
+    ? (getDb()
+        .prepare('SELECT report_json FROM tasks WHERE task_id = ? AND tenant_id = ?')
+        .get(taskId, tenantId) as { report_json: string } | undefined)
+    : (getDb()
+        .prepare('SELECT report_json FROM tasks WHERE task_id = ?')
+        .get(taskId) as { report_json: string } | undefined);
   return row ? (JSON.parse(row.report_json) as CombinedReport) : undefined;
 }
 
-export function updateTaskReport(report: CombinedReport) {
-  saveTaskReport(report);
+export async function getTaskAsync(taskId: string, tenantId?: string): Promise<CombinedReport | undefined> {
+  return taskRepository.getAsync(taskId, tenantId);
 }
 
-export function cancelTask(taskId: string): CombinedReport | null {
-  const report = getTask(taskId);
+export function updateTaskReport(report: CombinedReport, tenantId: string = 'default') {
+  saveTaskReport(report, null, tenantId);
+}
+
+export function cancelTask(taskId: string, tenantId?: string): CombinedReport | null {
+  const report = getTask(taskId, tenantId);
   if (!report) return null;
   report.status = TaskStatus.CANCELLED;
   report.completed_at = new Date().toISOString();
-  saveTaskReport(report);
-  getAuditLog().record('node-user-001', 'TASK_CANCELLED', taskId, `Task '${report.title}' cancelled`);
+  saveTaskReport(report, null, tenantId || 'default');
+  getAuditLog().record('node-user-001', 'TASK_CANCELLED', taskId, `Task '${report.title}' cancelled`, 'public', tenantId || 'default');
   return report;
 }
 
 export async function runCollaborativeTask(
   request: TaskRequest,
-  idempotencyKey?: string | null
+  idempotencyKey?: string | null,
+  tenantId: string = 'default'
 ): Promise<{ report: CombinedReport; deduplicated: boolean }> {
   if (idempotencyKey) {
-    const existingRow = getDb()
-      .prepare('SELECT report_json FROM tasks WHERE idempotency_key = ?')
-      .get(idempotencyKey) as { report_json: string } | undefined;
-    if (existingRow) {
-      return { report: JSON.parse(existingRow.report_json) as CombinedReport, deduplicated: true };
+    const existing = await taskRepository.getByIdempotencyKeyAsync(idempotencyKey, tenantId);
+    if (existing) {
+      return { report: existing, deduplicated: true };
     }
   }
 
@@ -802,7 +835,9 @@ export async function runCollaborativeTask(
     'node-user-001',
     'TASK_EXECUTED',
     taskId,
-    `Executed '${cleanTitle}' (${executionMode}) across ${results.length} models, ${domainResults.length} domains, ${uamieAnalysis?.professional_team.length || 0} professions (SHA-256: ${inputHash})`
+    `Executed '${cleanTitle}' (${executionMode}) across ${results.length} models, ${domainResults.length} domains, ${uamieAnalysis?.professional_team.length || 0} professions (SHA-256: ${inputHash})`,
+    'public',
+    tenantId
   );
 
   const marketplaceHints: string[] = [];
@@ -844,7 +879,7 @@ export async function runCollaborativeTask(
     uamie: uamieAnalysis,
   };
 
-  saveTaskReport(report, idempotencyKey);
+  await taskRepository.saveAsync(report, tenantId, idempotencyKey);
 
   return { report, deduplicated: false };
 }
@@ -853,9 +888,10 @@ export function finalizeTaskOutcomeFromVerification(
   taskId: string,
   status: VerificationStatus,
   reviewerNodeId: string,
-  reviewNotes: string = ''
+  reviewNotes: string = '',
+  tenantId?: string
 ): CombinedReport | null {
-  const taskRep = getTask(taskId);
+  const taskRep = getTask(taskId, tenantId);
   if (!taskRep) return null;
 
   taskRep.human_review_status = status;
@@ -936,7 +972,7 @@ export function finalizeTaskOutcomeFromVerification(
     taskRep.reproducibility.connections_traversed = Array.from(edges);
   }
 
-  saveTaskReport(taskRep);
+  saveTaskReport(taskRep, null, tenantId || 'default');
   getEventBus().publish(
     'outcome.verified',
     reviewerNodeId,

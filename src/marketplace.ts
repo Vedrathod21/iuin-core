@@ -3,6 +3,17 @@ import { MarketplaceListing, ListingType, ListingStatus, NodeType } from './type
 import { getDb } from './storage.js';
 import { secureId } from './security.js';
 import { getAuditLog, getNodeRegistry } from './registry.js';
+import { getPluginSandbox, validatePluginSource, SandboxExecutionResult } from './sandbox.js';
+
+export interface MarketplacePluginBundle {
+  runtime: 'wasm' | 'isolated_js';
+  wasm_base64?: string;
+  code?: string;
+  export_fn?: string;
+  permissions?: string[];
+  timeout_ms?: number;
+  max_memory_mb?: number;
+}
 
 export interface MarketplaceReview {
   review_id: string;
@@ -181,10 +192,26 @@ export class MarketplaceCatalog {
     return row ? (JSON.parse(row.data_json) as MarketplaceListing) : undefined;
   }
 
-  publish(listing: Partial<MarketplaceListing> & { name: string; listing_type: ListingType }): MarketplaceListing {
+  publish(
+    listing: Partial<MarketplaceListing> & { name: string; listing_type: ListingType; plugin_bundle?: MarketplacePluginBundle }
+  ): MarketplaceListing {
     const lid = listing.listing_id || secureId('mkt');
     const version = listing.version || '0.1.0';
     const capabilities = listing.capabilities || [];
+    const pluginBundle = listing.plugin_bundle || (listing.metadata?.plugin_bundle as MarketplacePluginBundle | undefined);
+
+    let staticScan: { clean: boolean; findings: string[] } | null = null;
+    let securityReview = listing.security_review || 'pending';
+    let status = ListingStatus.PUBLISHED;
+
+    if (pluginBundle?.runtime === 'isolated_js' && pluginBundle.code) {
+      staticScan = validatePluginSource(pluginBundle.code);
+      if (!staticScan.clean) {
+        securityReview = 'rejected';
+        status = ListingStatus.SUSPENDED;
+      }
+    }
+
     const record: MarketplaceListing = {
       listing_id: lid,
       listing_type: listing.listing_type,
@@ -194,15 +221,17 @@ export class MarketplaceCatalog {
       capabilities,
       license: listing.license || 'Apache-2.0',
       publisher: listing.publisher || 'community',
-      security_review: listing.security_review || 'pending',
+      security_review: securityReview,
       resource_requirements: listing.resource_requirements || {},
       documentation_url: listing.documentation_url || null,
-      status: ListingStatus.PUBLISHED,
+      status,
       downloads: 0,
       rating: 0.0,
       created_at: new Date().toISOString(),
       metadata: {
         ...(listing.metadata || {}),
+        ...(pluginBundle ? { plugin_bundle: pluginBundle } : {}),
+        ...(staticScan ? { static_scan: staticScan } : {}),
         manifest_sha256: computeManifestDigest({ name: listing.name, version, capabilities }),
         dependencies: listing.metadata?.dependencies || [],
       },
@@ -298,6 +327,66 @@ export class MarketplaceCatalog {
       .prepare('SELECT data_json FROM marketplace_installs ORDER BY installed_at DESC')
       .all() as Array<{ data_json: string }>;
     return rows.map((r) => JSON.parse(r.data_json) as MarketplaceInstall);
+  }
+
+  async executeInstalledPlugin(
+    listingId: string,
+    input: Record<string, any> = {},
+    opts?: { actorId?: string; tenantId?: string; args?: number[]; export_fn?: string }
+  ): Promise<SandboxExecutionResult> {
+    const item = this.get(listingId);
+    if (!item) {
+      throw new Error(`Listing not found: ${listingId}`);
+    }
+    if (item.security_review !== 'passed') {
+      throw new Error(`Security Policy Blocked Execution: listing '${item.name}' has security_review='${item.security_review}'`);
+    }
+    const installed = getDb()
+      .prepare('SELECT listing_id FROM marketplace_installs WHERE listing_id = ?')
+      .get(listingId);
+    if (!installed) {
+      throw new Error(`Plugin '${item.name}' must be installed before sandboxed execution`);
+    }
+
+    const bundle = item.metadata?.plugin_bundle as MarketplacePluginBundle | undefined;
+    if (!bundle || !bundle.runtime) {
+      throw new Error(`Listing '${item.name}' has no executable plugin_bundle`);
+    }
+
+    const actorId = opts?.actorId || 'plugin-runner';
+    const tenantId = opts?.tenantId || 'default';
+    const sandbox = getPluginSandbox();
+
+    const result =
+      bundle.runtime === 'wasm'
+        ? await sandbox.executeWasm({
+            wasm_base64: bundle.wasm_base64 || '',
+            export_fn: opts?.export_fn || bundle.export_fn || 'run',
+            args: opts?.args || (Array.isArray(input.args) ? input.args.map(Number) : []),
+            timeout_ms: bundle.timeout_ms || 1000,
+            listing_id: listingId,
+            tenant_id: tenantId,
+            actor_id: actorId,
+          })
+        : await sandbox.executeIsolatedJs({
+            code: bundle.code || '',
+            input,
+            timeout_ms: bundle.timeout_ms || 1000,
+            max_memory_mb: bundle.max_memory_mb || 32,
+            listing_id: listingId,
+            tenant_id: tenantId,
+            actor_id: actorId,
+          });
+
+    getAuditLog().record(
+      actorId,
+      'MARKETPLACE_PLUGIN_EXECUTED',
+      listingId,
+      `Executed ${bundle.runtime} plugin (${result.status}, ${result.duration_ms}ms)`,
+      'public',
+      tenantId
+    );
+    return result;
   }
 
   addReview(listingId: string, rating: number, comment: string, author: string = 'community-user'): MarketplaceReview {

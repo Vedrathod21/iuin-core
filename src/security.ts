@@ -265,15 +265,17 @@ export interface ApiKeyRecord {
   key_id: string;
   role: RbacRole;
   label: string;
+  tenant_id: string;
   active: boolean;
   created_at: string;
 }
 
-export function issueApiKey(role: RbacRole, label: string): {
+export function issueApiKey(role: RbacRole, label: string, tenantId: string = 'default'): {
   key_id: string;
   raw_key: string;
   role: RbacRole;
   label: string;
+  tenant_id: string;
   created_at: string;
 } {
   const db = getDb();
@@ -281,58 +283,73 @@ export function issueApiKey(role: RbacRole, label: string): {
   const rawKey = `iuin_${role}_${keyId}_${crypto.randomBytes(20).toString('hex')}`;
   const keyHash = hashSecretWithSalt(rawKey);
   const createdAt = new Date().toISOString();
+  const cleanTenant = sanitizeUntrustedText(tenantId, 64) || 'default';
 
   db.prepare(
-    'INSERT INTO api_keys (key_id, key_hash, role, label, active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
-  ).run(keyId, keyHash, role, sanitizeUntrustedText(label, 80), createdAt);
+    'INSERT INTO api_keys (key_id, key_hash, role, label, active, created_at, tenant_id) VALUES (?, ?, ?, ?, 1, ?, ?)'
+  ).run(keyId, keyHash, role, sanitizeUntrustedText(label, 80), createdAt, cleanTenant);
 
-  return { key_id: keyId, raw_key: rawKey, role, label, created_at: createdAt };
+  return { key_id: keyId, raw_key: rawKey, role, label, tenant_id: cleanTenant, created_at: createdAt };
 }
 
-export function listApiKeys(): ApiKeyRecord[] {
+export function listApiKeys(tenantId?: string): ApiKeyRecord[] {
   const db = getDb();
-  const rows = db
-    .prepare('SELECT key_id, role, label, active, created_at FROM api_keys ORDER BY created_at DESC')
-    .all() as Array<{ key_id: string; role: RbacRole; label: string; active: number; created_at: string }>;
+  const rows = tenantId
+    ? (db
+        .prepare('SELECT key_id, role, label, tenant_id, active, created_at FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC')
+        .all(tenantId) as Array<{ key_id: string; role: RbacRole; label: string; tenant_id: string; active: number; created_at: string }>)
+    : (db
+        .prepare('SELECT key_id, role, label, tenant_id, active, created_at FROM api_keys ORDER BY created_at DESC')
+        .all() as Array<{ key_id: string; role: RbacRole; label: string; tenant_id: string; active: number; created_at: string }>);
   return rows.map((r) => ({
     key_id: r.key_id,
     role: r.role,
     label: r.label,
+    tenant_id: r.tenant_id || 'default',
     active: r.active === 1,
     created_at: r.created_at,
   }));
 }
 
-export function revokeApiKey(keyId: string): boolean {
+export function revokeApiKey(keyId: string, tenantId?: string): boolean {
   const db = getDb();
-  const res = db.prepare('UPDATE api_keys SET active = 0 WHERE key_id = ?').run(keyId);
+  const res = tenantId
+    ? db.prepare('UPDATE api_keys SET active = 0 WHERE key_id = ? AND tenant_id = ?').run(keyId, tenantId)
+    : db.prepare('UPDATE api_keys SET active = 0 WHERE key_id = ?').run(keyId);
   return res.changes > 0;
 }
 
-export function verifyApiKeyCredential(rawKey: string): { valid: boolean; role?: RbacRole; key_id?: string } {
+export function verifyApiKeyCredential(rawKey: string): {
+  valid: boolean;
+  role?: RbacRole;
+  key_id?: string;
+  tenant_id?: string;
+} {
   const settings = getSettings();
   if (settings.api_key && constantTimeEqual(rawKey, settings.api_key)) {
-    return { valid: true, role: 'admin', key_id: 'env-master-key' };
+    return { valid: true, role: 'admin', key_id: 'env-master-key', tenant_id: 'default' };
   }
 
   const db = getDb();
   const embeddedMatch = rawKey.match(/^iuin_(?:admin|operator|reviewer|node|readonly)_(key-[a-f0-9]+)_/);
   if (embeddedMatch) {
     const row = db
-      .prepare('SELECT key_id, key_hash, role, active FROM api_keys WHERE key_id = ?')
-      .get(embeddedMatch[1]) as { key_id: string; key_hash: string; role: RbacRole; active: number } | undefined;
+      .prepare('SELECT key_id, key_hash, role, tenant_id, active FROM api_keys WHERE key_id = ?')
+      .get(embeddedMatch[1]) as
+      | { key_id: string; key_hash: string; role: RbacRole; tenant_id: string; active: number }
+      | undefined;
     if (row && row.active === 1 && verifySaltedSecret(rawKey, row.key_hash)) {
-      return { valid: true, role: row.role, key_id: row.key_id };
+      return { valid: true, role: row.role, key_id: row.key_id, tenant_id: row.tenant_id || 'default' };
     }
     return { valid: false };
   }
 
   const rows = db
-    .prepare('SELECT key_id, key_hash, role FROM api_keys WHERE active = 1')
-    .all() as Array<{ key_id: string; key_hash: string; role: RbacRole }>;
+    .prepare('SELECT key_id, key_hash, role, tenant_id FROM api_keys WHERE active = 1')
+    .all() as Array<{ key_id: string; key_hash: string; role: RbacRole; tenant_id: string }>;
   for (const row of rows) {
     if (verifySaltedSecret(rawKey, row.key_hash)) {
-      return { valid: true, role: row.role, key_id: row.key_id };
+      return { valid: true, role: row.role, key_id: row.key_id, tenant_id: row.tenant_id || 'default' };
     }
   }
   return { valid: false };
@@ -342,6 +359,24 @@ export interface AuthContext {
   authenticated: boolean;
   role: RbacRole;
   actor_id: string;
+  tenant_id: string;
+  org_id?: string;
+  user_id?: string;
+  auth_method?: 'api_key' | 'jwt' | 'local_dev';
+  jti?: string;
+}
+
+export type JwtVerifierFn = (token: string) => {
+  sub: string;
+  role: RbacRole;
+  org_id: string;
+  tenant_id: string;
+  jti: string;
+} | null;
+
+let registeredJwtVerifier: JwtVerifierFn | null = null;
+export function registerJwtVerifier(fn: JwtVerifierFn) {
+  registeredJwtVerifier = fn;
 }
 
 declare global {
@@ -369,28 +404,54 @@ export function rbacGuard(minRole?: RbacRole) {
     const authRequired = isAuthRequired();
     const rawToken = extractRawToken(req);
 
-    if (authRequired && !settings.api_key && listApiKeys().filter((k) => k.active).length === 0) {
-      return res.status(503).json({ detail: 'API authentication is required but no API key is configured' });
-    }
+    const isJwtCandidate = Boolean(rawToken && rawToken.split('.').length === 3 && !rawToken.startsWith('iuin_'));
 
     if (rawToken !== undefined) {
-      const verified = verifyApiKeyCredential(rawToken);
-      if (!verified.valid || !verified.role) {
-        return res.status(401).json({ detail: 'Invalid or revoked API key' });
+      if (isJwtCandidate && registeredJwtVerifier) {
+        const claims = registeredJwtVerifier(rawToken);
+        if (!claims) {
+          return res.status(401).json({ detail: 'Invalid, expired, or revoked Bearer JWT' });
+        }
+        req.auth = {
+          authenticated: true,
+          role: claims.role,
+          actor_id: claims.sub,
+          user_id: claims.sub,
+          org_id: claims.org_id,
+          tenant_id: claims.tenant_id,
+          auth_method: 'jwt',
+          jti: claims.jti,
+        };
+      } else {
+        const verified = verifyApiKeyCredential(rawToken);
+        if (!verified.valid || !verified.role) {
+          return res.status(401).json({ detail: 'Invalid or revoked API key' });
+        }
+        req.auth = {
+          authenticated: true,
+          role: verified.role,
+          actor_id: verified.key_id || 'api-user',
+          tenant_id: verified.tenant_id || 'default',
+          auth_method: 'api_key',
+        };
       }
-      req.auth = {
-        authenticated: true,
-        role: verified.role,
-        actor_id: verified.key_id || 'api-user',
-      };
     } else if (authRequired) {
+      if (!settings.api_key && listApiKeys().filter((k) => k.active).length === 0) {
+        return res.status(503).json({ detail: 'API authentication is required but no API key is configured' });
+      }
       return res.status(401).json({ detail: 'Authentication required (x-api-key or Bearer token)' });
     } else {
-      // Local dev mode when auth enforcement is disabled
+      const devTenantHeader = req.headers['x-tenant-id'];
+      const devTenant =
+        typeof devTenantHeader === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(devTenantHeader.trim())
+          ? devTenantHeader.trim()
+          : 'default';
       req.auth = {
         authenticated: false,
         role: 'admin',
         actor_id: 'local-dev-session',
+        tenant_id: devTenant,
+        auth_method: 'local_dev',
       };
     }
 

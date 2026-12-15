@@ -1,4 +1,6 @@
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { workflowRepository } from './repositories.js';
 import { secureId } from './security.js';
 import { getAgentRouter } from './agents.js';
 import { getAuditLog } from './registry.js';
@@ -37,6 +39,7 @@ export interface WorkflowStep {
 
 export interface WorkflowRecord {
   workflow_id: string;
+  tenant_id?: string;
   title: string;
   objective: string;
   status: WorkflowStatus;
@@ -48,30 +51,52 @@ export interface WorkflowRecord {
 }
 
 export class WorkflowEngine {
-  private save(wf: WorkflowRecord) {
+  private save(wf: WorkflowRecord, tenantId?: string) {
+    const resolvedTenant = tenantId || wf.tenant_id || 'default';
+    wf.tenant_id = resolvedTenant;
     wf.updated_at = new Date().toISOString();
     getDb()
-      .prepare('INSERT OR REPLACE INTO workflows (workflow_id, data_json, updated_at) VALUES (?, ?, ?)')
-      .run(wf.workflow_id, JSON.stringify(wf), wf.updated_at);
+      .prepare('INSERT OR REPLACE INTO workflows (workflow_id, data_json, updated_at, tenant_id) VALUES (?, ?, ?, ?)')
+      .run(wf.workflow_id, JSON.stringify(wf), wf.updated_at, resolvedTenant);
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertWorkflow(wf, resolvedTenant).catch(() => {});
+    }
   }
 
-  list(): WorkflowRecord[] {
-    const rows = getDb()
-      .prepare('SELECT data_json FROM workflows ORDER BY updated_at DESC')
-      .all() as Array<{ data_json: string }>;
+  list(tenantId?: string): WorkflowRecord[] {
+    const rows = tenantId
+      ? (getDb()
+          .prepare('SELECT data_json FROM workflows WHERE tenant_id = ? ORDER BY updated_at DESC')
+          .all(tenantId) as Array<{ data_json: string }>)
+      : (getDb()
+          .prepare('SELECT data_json FROM workflows ORDER BY updated_at DESC')
+          .all() as Array<{ data_json: string }>);
     return rows.map((r) => JSON.parse(r.data_json) as WorkflowRecord);
   }
 
-  get(workflowId: string): WorkflowRecord | undefined {
-    const row = getDb()
-      .prepare('SELECT data_json FROM workflows WHERE workflow_id = ?')
-      .get(workflowId) as { data_json: string } | undefined;
+  async listAsync(tenantId?: string): Promise<WorkflowRecord[]> {
+    return workflowRepository.listAsync(tenantId);
+  }
+
+  get(workflowId: string, tenantId?: string): WorkflowRecord | undefined {
+    const row = tenantId
+      ? (getDb()
+          .prepare('SELECT data_json FROM workflows WHERE workflow_id = ? AND tenant_id = ?')
+          .get(workflowId, tenantId) as { data_json: string } | undefined)
+      : (getDb()
+          .prepare('SELECT data_json FROM workflows WHERE workflow_id = ?')
+          .get(workflowId) as { data_json: string } | undefined);
     return row ? (JSON.parse(row.data_json) as WorkflowRecord) : undefined;
+  }
+
+  async getAsync(workflowId: string, tenantId?: string): Promise<WorkflowRecord | undefined> {
+    return workflowRepository.getAsync(workflowId, tenantId);
   }
 
   async createWorkflow(input: {
     title: string;
     objective: string;
+    tenant_id?: string;
     require_human_approval?: boolean;
     auto_run?: boolean;
     custom_steps?: Array<{
@@ -84,6 +109,7 @@ export class WorkflowEngine {
   }): Promise<WorkflowRecord> {
     const now = new Date().toISOString();
     const requireApproval = input.require_human_approval !== false;
+    const tenantId = input.tenant_id || 'default';
 
     let steps: WorkflowStep[];
     if (input.custom_steps && input.custom_steps.length > 0) {
@@ -154,6 +180,7 @@ export class WorkflowEngine {
 
     const wf: WorkflowRecord = {
       workflow_id: secureId('wf'),
+      tenant_id: tenantId,
       title: input.title,
       objective: input.objective,
       status: 'created',
@@ -164,19 +191,20 @@ export class WorkflowEngine {
       updated_at: now,
     };
 
-    this.save(wf);
-    getAuditLog().record('workflow-engine', 'WORKFLOW_CREATED', wf.workflow_id, `Created workflow '${wf.title}'`);
+    this.save(wf, tenantId);
+    getAuditLog().record('workflow-engine', 'WORKFLOW_CREATED', wf.workflow_id, `Created workflow '${wf.title}'`, 'public', tenantId);
 
     if (input.auto_run !== false) {
-      return this.executeReadyWaves(wf.workflow_id);
+      return this.executeReadyWaves(wf.workflow_id, tenantId);
     }
     return wf;
   }
 
-  async executeReadyWaves(workflowId: string): Promise<WorkflowRecord> {
-    const wf = this.get(workflowId);
+  async executeReadyWaves(workflowId: string, tenantId?: string): Promise<WorkflowRecord> {
+    const wf = this.get(workflowId, tenantId);
     if (!wf) throw new Error(`Workflow ${workflowId} not found`);
     if (wf.status === 'cancelled') return wf;
+    const resolvedTenant = wf.tenant_id || tenantId || 'default';
 
     wf.status = 'running';
     const router = getAgentRouter();
@@ -269,7 +297,7 @@ export class WorkflowEngine {
         event: 'WORKFLOW_COMPLETED',
         completed_steps: wf.steps.map((s) => s.step_id),
       });
-      getAuditLog().record('workflow-engine', 'WORKFLOW_COMPLETED', wf.workflow_id, `Completed all ${wf.steps.length} steps`);
+      getAuditLog().record('workflow-engine', 'WORKFLOW_COMPLETED', wf.workflow_id, `Completed all ${wf.steps.length} steps`, 'public', resolvedTenant);
       getEventBus().publish(
         'workflow.completed',
         'workflow-engine',
@@ -277,13 +305,19 @@ export class WorkflowEngine {
         `Workflow '${wf.title}' completed all ${wf.steps.length} steps`
       );
     }
-    this.save(wf);
+    this.save(wf, resolvedTenant);
     return wf;
   }
 
-  async approveStep(workflowId: string, stepId: string, reviewerId: string = 'human-expert-001'): Promise<WorkflowRecord> {
-    const wf = this.get(workflowId);
+  async approveStep(
+    workflowId: string,
+    stepId: string,
+    reviewerId: string = 'human-expert-001',
+    tenantId?: string
+  ): Promise<WorkflowRecord> {
+    const wf = this.get(workflowId, tenantId);
     if (!wf) throw new Error(`Workflow ${workflowId} not found`);
+    const resolvedTenant = wf.tenant_id || tenantId || 'default';
 
     const step = wf.steps.find((s) => s.step_id === stepId);
     if (!step) throw new Error(`Step ${stepId} not found in workflow ${workflowId}`);
@@ -303,10 +337,10 @@ export class WorkflowEngine {
     step.status = 'approved';
     step.completed_at = new Date().toISOString();
     wf.execution_logs.push(`[${step.completed_at}] Step '${stepId}' approved by ${reviewerId}`);
-    getAuditLog().record(reviewerId, 'WORKFLOW_STEP_APPROVED', `${workflowId}:${stepId}`, 'Human gate approved');
-    this.save(wf);
+    getAuditLog().record(reviewerId, 'WORKFLOW_STEP_APPROVED', `${workflowId}:${stepId}`, 'Human gate approved', 'public', resolvedTenant);
+    this.save(wf, resolvedTenant);
 
-    return this.executeReadyWaves(workflowId);
+    return this.executeReadyWaves(workflowId, resolvedTenant);
   }
 }
 

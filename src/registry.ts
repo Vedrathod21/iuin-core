@@ -8,6 +8,8 @@ import {
   AuditEvent,
 } from './types.js';
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { nodeRepository, auditRepository } from './repositories.js';
 import { secureId } from './security.js';
 import { getEventBus } from './events.js';
 
@@ -319,7 +321,8 @@ export class AuditLog {
     action: string,
     targetId: string,
     detail: string,
-    classification: string = 'public'
+    classification: string = 'public',
+    tenantId: string = 'default'
   ): AuditEvent {
     const evt: AuditEvent = {
       event_id: secureId('audit'),
@@ -332,18 +335,29 @@ export class AuditLog {
     };
     const db = getDb();
     db.prepare(
-      'INSERT INTO audit_events (event_id, data_json, timestamp) VALUES (?, ?, ?)'
-    ).run(evt.event_id, JSON.stringify(evt), evt.timestamp);
+      'INSERT INTO audit_events (event_id, data_json, timestamp, tenant_id) VALUES (?, ?, ?, ?)'
+    ).run(evt.event_id, JSON.stringify(evt), evt.timestamp, tenantId);
+    if (isPostgresActive()) {
+      getPostgresAdapter().insertAuditEvent(evt, tenantId).catch(() => {});
+    }
     getEventBus().publish(`audit.${action.toLowerCase()}`, actorNodeId, targetId, detail);
     return evt;
   }
 
-  list(limit: number = 100): AuditEvent[] {
+  list(limit: number = 100, tenantId?: string): AuditEvent[] {
     const db = getDb();
-    const rows = db
-      .prepare('SELECT data_json FROM audit_events ORDER BY id DESC LIMIT ?')
-      .all(limit) as Array<{ data_json: string }>;
+    const rows = tenantId
+      ? (db
+          .prepare("SELECT data_json FROM audit_events WHERE tenant_id = ? OR tenant_id = 'default' ORDER BY id DESC LIMIT ?")
+          .all(tenantId, limit) as Array<{ data_json: string }>)
+      : (db
+          .prepare('SELECT data_json FROM audit_events ORDER BY id DESC LIMIT ?')
+          .all(limit) as Array<{ data_json: string }>);
     return rows.map((r) => JSON.parse(r.data_json));
+  }
+
+  async listAsync(limit: number = 100, tenantId?: string): Promise<AuditEvent[]> {
+    return auditRepository.listAsync(limit, tenantId);
   }
 }
 
@@ -371,16 +385,23 @@ export class NodeRegistry {
     }
   }
 
-  private saveNode(node: NodeRecord) {
+  private saveNode(node: NodeRecord, tenantId?: string) {
+    const resolvedTenant = tenantId || (node.metadata?.tenant_id as string) || 'default';
     getDb()
-      .prepare('INSERT OR REPLACE INTO nodes (node_id, data_json, updated_at) VALUES (?, ?, ?)')
-      .run(node.node_id, JSON.stringify(node), node.updated_at);
+      .prepare('INSERT OR REPLACE INTO nodes (node_id, data_json, updated_at, tenant_id) VALUES (?, ?, ?, ?)')
+      .run(node.node_id, JSON.stringify(node), node.updated_at, resolvedTenant);
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertNode(node, resolvedTenant).catch(() => {});
+    }
   }
 
-  private saveConnection(conn: NodeConnection) {
+  private saveConnection(conn: NodeConnection, tenantId: string = 'default') {
     getDb()
-      .prepare('INSERT OR REPLACE INTO connections (connection_id, data_json, created_at) VALUES (?, ?, ?)')
-      .run(conn.connection_id, JSON.stringify(conn), conn.created_at);
+      .prepare('INSERT OR REPLACE INTO connections (connection_id, data_json, created_at, tenant_id) VALUES (?, ?, ?, ?)')
+      .run(conn.connection_id, JSON.stringify(conn), conn.created_at, tenantId);
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertConnection(conn, tenantId).catch(() => {});
+    }
   }
 
   private seedDefaultNodes() {
@@ -981,7 +1002,7 @@ export class NodeRegistry {
     return record;
   }
 
-  register(data: Partial<NodeRecord> & { name: string; node_type: NodeType }): NodeRecord {
+  register(data: Partial<NodeRecord> & { name: string; node_type: NodeType }, tenantId: string = 'default'): NodeRecord {
     const now = new Date().toISOString();
     const nodeId = data.node_id || secureId('iuin-node');
     const record: NodeRecord = {
@@ -1001,14 +1022,15 @@ export class NodeRegistry {
           security_reviewed: true,
           note: 'Operational trust signal only; never treated as proof of correctness',
         },
+        tenant_id: tenantId,
         ...(data.metadata || {}),
       },
       last_heartbeat: now,
       created_at: now,
       updated_at: now,
     };
-    this.saveNode(record);
-    getAuditLog().record(record.owner_id, 'NODE_REGISTERED', nodeId, `Registered ${record.node_type} node '${record.name}'`);
+    this.saveNode(record, tenantId);
+    getAuditLog().record(record.owner_id, 'NODE_REGISTERED', nodeId, `Registered ${record.node_type} node '${record.name}'`, 'public', tenantId);
 
     if (record.node_type === NodeType.DOMAIN) {
       this.connect('agent-planning-001', record.node_id, 'domain_handoff');
@@ -1018,11 +1040,19 @@ export class NodeRegistry {
     return record;
   }
 
-  get(nodeId: string): NodeRecord | undefined {
-    const row = getDb()
-      .prepare('SELECT data_json FROM nodes WHERE node_id = ?')
-      .get(nodeId) as { data_json: string } | undefined;
+  get(nodeId: string, tenantId?: string): NodeRecord | undefined {
+    const row = tenantId
+      ? (getDb()
+          .prepare("SELECT data_json FROM nodes WHERE node_id = ? AND (tenant_id = ? OR tenant_id = 'default')")
+          .get(nodeId, tenantId) as { data_json: string } | undefined)
+      : (getDb()
+          .prepare('SELECT data_json FROM nodes WHERE node_id = ?')
+          .get(nodeId) as { data_json: string } | undefined);
     return row ? (JSON.parse(row.data_json) as NodeRecord) : undefined;
+  }
+
+  async getAsync(nodeId: string, tenantId?: string): Promise<NodeRecord | undefined> {
+    return nodeRepository.getAsync(nodeId, tenantId);
   }
 
   list(filters?: {
@@ -1031,10 +1061,13 @@ export class NodeRegistry {
     capability?: string;
     domain?: string;
     protocol_version?: string;
+    tenant_id?: string;
   }): NodeRecord[] {
-    const rows = getDb()
-      .prepare('SELECT data_json FROM nodes')
-      .all() as Array<{ data_json: string }>;
+    const rows = filters?.tenant_id
+      ? (getDb()
+          .prepare("SELECT data_json FROM nodes WHERE tenant_id = ? OR tenant_id = 'default'")
+          .all(filters.tenant_id) as Array<{ data_json: string }>)
+      : (getDb().prepare('SELECT data_json FROM nodes').all() as Array<{ data_json: string }>);
     let result = rows.map((r) => JSON.parse(r.data_json) as NodeRecord);
     if (filters?.node_type) {
       result = result.filter((n) => n.node_type === filters.node_type);
@@ -1060,8 +1093,19 @@ export class NodeRegistry {
     return result;
   }
 
-  heartbeat(nodeId: string): NodeRecord | null {
-    const node = this.get(nodeId);
+  async listAsync(filters?: {
+    node_type?: NodeType;
+    status?: NodeStatus;
+    capability?: string;
+    domain?: string;
+    protocol_version?: string;
+    tenant_id?: string;
+  }): Promise<NodeRecord[]> {
+    return nodeRepository.listAsync(filters);
+  }
+
+  heartbeat(nodeId: string, tenantId?: string): NodeRecord | null {
+    const node = this.get(nodeId, tenantId);
     if (!node) return null;
     const now = new Date().toISOString();
     node.last_heartbeat = now;
@@ -1069,30 +1113,40 @@ export class NodeRegistry {
     if (node.status === NodeStatus.OFFLINE || node.status === NodeStatus.DEGRADED) {
       node.status = NodeStatus.ACTIVE;
     }
-    this.saveNode(node);
+    this.saveNode(node, (node.metadata?.tenant_id as string) || tenantId || 'default');
     return node;
   }
 
-  updateStatus(nodeId: string, status: NodeStatus, actorId: string = 'system'): NodeRecord | null {
-    const node = this.get(nodeId);
+  updateStatus(nodeId: string, status: NodeStatus, actorId: string = 'system', tenantId?: string): NodeRecord | null {
+    const node = this.get(nodeId, tenantId);
     if (!node) return null;
+    const nodeTenant = (node.metadata?.tenant_id as string) || 'default';
+    if (tenantId && nodeTenant !== 'default' && nodeTenant !== tenantId) return null;
     const prev = node.status;
     node.status = status;
     node.updated_at = new Date().toISOString();
-    this.saveNode(node);
-    getAuditLog().record(actorId, 'NODE_STATUS_UPDATED', nodeId, `Status changed from ${prev} to ${status}`);
+    this.saveNode(node, nodeTenant);
+    getAuditLog().record(actorId, 'NODE_STATUS_UPDATED', nodeId, `Status changed from ${prev} to ${status}`, 'public', nodeTenant);
     return node;
   }
 
-  remove(nodeId: string, actorId: string = 'system'): boolean {
-    const node = this.get(nodeId);
+  remove(nodeId: string, actorId: string = 'system', tenantId?: string): boolean {
+    const node = this.get(nodeId, tenantId);
     if (!node) return false;
+    const nodeTenant = (node.metadata?.tenant_id as string) || 'default';
+    if (tenantId && nodeTenant !== 'default' && nodeTenant !== tenantId) return false;
     const db = getDb();
     for (const c of this.listConnections(nodeId)) {
       db.prepare('DELETE FROM connections WHERE connection_id = ?').run(c.connection_id);
+      if (isPostgresActive()) {
+        getPostgresAdapter().deleteConnection(c.connection_id).catch(() => {});
+      }
     }
     db.prepare('DELETE FROM nodes WHERE node_id = ?').run(nodeId);
-    getAuditLog().record(actorId, 'NODE_REMOVED', nodeId, `Removed node '${node.name}'`);
+    if (isPostgresActive()) {
+      getPostgresAdapter().deleteNode(nodeId).catch(() => {});
+    }
+    getAuditLog().record(actorId, 'NODE_REMOVED', nodeId, `Removed node '${node.name}'`, 'public', nodeTenant);
     return true;
   }
 
@@ -1104,9 +1158,9 @@ export class NodeRegistry {
     return nodes;
   }
 
-  getGraphSnapshot() {
+  getGraphSnapshot(tenantId?: string) {
     return {
-      nodes: this.list(),
+      nodes: this.list(tenantId ? { tenant_id: tenantId } : undefined),
       connections: this.listConnections(),
       departments: FIVE_DEPARTMENTS,
     };

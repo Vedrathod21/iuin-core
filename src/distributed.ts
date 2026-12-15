@@ -4,20 +4,51 @@ import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { secureId, hashSecretWithSalt, verifySaltedSecret } from './security.js';
 import { getAuditLog, getNodeRegistry } from './registry.js';
+import { getEventBus } from './events.js';
 
 export interface RemoteJobRecord {
   job_id: string;
   task_id: string;
+  tenant_id?: string;
   job_type: string;
   payload: Record<string, any>;
   require_gpu: boolean;
-  status: 'queued' | 'leased' | 'completed' | 'failed';
+  status: 'queued' | 'leased' | 'completed' | 'failed' | 'dead_lettered';
   assigned_worker_id: string | null;
   lease_expires_at: string | null;
+  attempts: number;
+  max_attempts: number;
+  last_error?: string | null;
+  dlq_id?: string | null;
   result?: any;
   error?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DlqEntry {
+  dlq_id: string;
+  job_id: string;
+  task_id: string;
+  tenant_id: string;
+  reason: string;
+  attempts: number;
+  payload: RemoteJobRecord;
+  failed_at: string;
+}
+
+type RedisEnqueueHook = (job: RemoteJobRecord) => Promise<void>;
+type RedisDlqHook = (entry: DlqEntry) => Promise<void>;
+
+let redisEnqueueHook: RedisEnqueueHook | null = null;
+let redisDlqHook: RedisDlqHook | null = null;
+
+export function registerRedisQueueHooks(hooks: {
+  onEnqueue?: RedisEnqueueHook | null;
+  onDlq?: RedisDlqHook | null;
+}): void {
+  if (hooks.onEnqueue !== undefined) redisEnqueueHook = hooks.onEnqueue;
+  if (hooks.onDlq !== undefined) redisDlqHook = hooks.onDlq;
 }
 
 export class WorkerPool {
@@ -302,35 +333,92 @@ export class DistributedScheduler {
     return rows.map((r) => JSON.parse(r.data_json) as ExecutionRecord);
   }
 
-  // Persistent Remote Worker Queue + Atomic Lease Protocol (Phase 8 / Phase 14)
+  // Persistent Remote Worker Queue + Atomic Lease Protocol + DLQ (Phase 8 / Phase 14.2)
   enqueueRemoteJob(params: {
     task_id: string;
     job_type: string;
     payload: Record<string, any>;
     require_gpu?: boolean;
+    max_attempts?: number;
+    tenant_id?: string;
   }): RemoteJobRecord {
     const now = new Date().toISOString();
+    const tenantId = params.tenant_id || 'default';
     const job: RemoteJobRecord = {
       job_id: secureId('job'),
       task_id: params.task_id,
+      tenant_id: tenantId,
       job_type: params.job_type,
       payload: params.payload,
       require_gpu: Boolean(params.require_gpu),
       status: 'queued',
       assigned_worker_id: null,
       lease_expires_at: null,
+      attempts: 0,
+      max_attempts: Math.max(1, Math.min(10, params.max_attempts ?? 3)),
+      last_error: null,
+      dlq_id: null,
       created_at: now,
       updated_at: now,
     };
     getDb()
-      .prepare('INSERT INTO worker_jobs (job_id, status, data_json, updated_at) VALUES (?, ?, ?, ?)')
-      .run(job.job_id, job.status, JSON.stringify(job), now);
+      .prepare('INSERT INTO worker_jobs (job_id, status, data_json, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?)')
+      .run(job.job_id, job.status, JSON.stringify(job), now, tenantId);
     if (isPostgresActive()) {
       getPostgresAdapter()
-        .upsertWorkerJob(job)
+        .upsertWorkerJob(job, tenantId)
         .catch(() => {});
     }
+    if (redisEnqueueHook) {
+      redisEnqueueHook(job).catch(() => {});
+    }
     return job;
+  }
+
+  private moveToDlq(job: RemoteJobRecord, reason: string): DlqEntry {
+    const now = new Date().toISOString();
+    const dlqId = secureId('dlq');
+    const tenantId = job.tenant_id || 'default';
+    job.status = 'dead_lettered';
+    job.dlq_id = dlqId;
+    job.last_error = reason;
+    job.error = reason;
+    job.assigned_worker_id = null;
+    job.lease_expires_at = null;
+    job.updated_at = now;
+
+    getDb()
+      .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
+      .run(job.status, JSON.stringify(job), now, job.job_id);
+
+    const entry: DlqEntry = {
+      dlq_id: dlqId,
+      job_id: job.job_id,
+      task_id: job.task_id,
+      tenant_id: tenantId,
+      reason,
+      attempts: job.attempts,
+      payload: job,
+      failed_at: now,
+    };
+
+    getDb()
+      .prepare(
+        'INSERT INTO worker_dlq (dlq_id, job_id, task_id, tenant_id, reason, attempts, payload_json, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(dlqId, job.job_id, job.task_id, tenantId, reason, job.attempts, JSON.stringify(job), now);
+
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertWorkerJob(job, tenantId).catch(() => {});
+      getPostgresAdapter().insertDlqEntry(entry).catch(() => {});
+    }
+    if (redisDlqHook) {
+      redisDlqHook(entry).catch(() => {});
+    }
+
+    getAuditLog().record('worker-scheduler', 'WORKER_JOB_DLQ', job.job_id, `Moved to DLQ (${dlqId}): ${reason}`, 'public', tenantId);
+    getEventBus().publish('worker.job_dlq', 'worker-scheduler', job.job_id, `Job ${job.job_id} moved to DLQ after ${job.attempts} attempt(s): ${reason}`);
+    return entry;
   }
 
   reclaimExpiredLeases(): number {
@@ -345,13 +433,20 @@ export class DistributedScheduler {
         if (job.assigned_worker_id) {
           this.pool.release(job.assigned_worker_id, false);
         }
-        job.status = 'queued';
-        job.assigned_worker_id = null;
-        job.lease_expires_at = null;
-        job.updated_at = nowIso;
-        getDb()
-          .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
-          .run(job.status, JSON.stringify(job), nowIso, job.job_id);
+        job.attempts = (job.attempts || 0) + 1;
+        const maxAttempts = job.max_attempts || 3;
+        if (job.attempts >= maxAttempts) {
+          this.moveToDlq(job, 'Lease expired repeatedly');
+        } else {
+          job.status = 'queued';
+          job.assigned_worker_id = null;
+          job.lease_expires_at = null;
+          job.last_error = 'Lease expired; requeued';
+          job.updated_at = nowIso;
+          getDb()
+            .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
+            .run(job.status, JSON.stringify(job), nowIso, job.job_id);
+        }
         reclaimed += 1;
       }
     }
@@ -391,7 +486,7 @@ export class DistributedScheduler {
           db.exec('COMMIT;');
           if (isPostgresActive()) {
             getPostgresAdapter()
-              .upsertWorkerJob(job)
+              .upsertWorkerJob(job, job.tenant_id || 'default')
               .catch(() => {});
           }
           return job;
@@ -418,8 +513,8 @@ export class DistributedScheduler {
         if (pgJob) {
           this.pool.markWorkerBusy(workerId, pgJob.task_id);
           getDb()
-            .prepare('INSERT OR REPLACE INTO worker_jobs (job_id, status, data_json, updated_at) VALUES (?, ?, ?, ?)')
-            .run(pgJob.job_id, pgJob.status, JSON.stringify(pgJob), pgJob.updated_at);
+            .prepare('INSERT OR REPLACE INTO worker_jobs (job_id, status, data_json, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?)')
+            .run(pgJob.job_id, pgJob.status, JSON.stringify(pgJob), pgJob.updated_at, pgJob.tenant_id || 'default');
           return pgJob;
         }
       } catch {
@@ -442,27 +537,120 @@ export class DistributedScheduler {
     if (job.assigned_worker_id !== workerId) {
       throw new Error('Job is not leased by this worker');
     }
-    job.status = outcome.success ? 'completed' : 'failed';
-    job.result = outcome.result ?? null;
-    job.error = outcome.error ?? null;
+
+    this.pool.release(workerId, outcome.success);
+
+    if (outcome.success) {
+      job.status = 'completed';
+      job.result = outcome.result ?? null;
+      job.error = null;
+      job.updated_at = new Date().toISOString();
+      getDb()
+        .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
+        .run(job.status, JSON.stringify(job), job.updated_at, job.job_id);
+      if (isPostgresActive()) {
+        getPostgresAdapter().upsertWorkerJob(job, job.tenant_id || 'default').catch(() => {});
+      }
+      return job;
+    }
+
+    job.attempts = (job.attempts || 0) + 1;
+    const maxAttempts = job.max_attempts || 3;
+    const reason = outcome.error || 'Worker reported job failure';
+    job.last_error = reason;
+
+    if (job.attempts >= maxAttempts) {
+      this.moveToDlq(job, reason);
+      return job;
+    }
+
+    // Re-queue for retry
+    job.status = 'queued';
+    job.assigned_worker_id = null;
+    job.lease_expires_at = null;
+    job.error = reason;
     job.updated_at = new Date().toISOString();
     getDb()
       .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
       .run(job.status, JSON.stringify(job), job.updated_at, job.job_id);
-    this.pool.release(workerId, outcome.success);
     if (isPostgresActive()) {
-      getPostgresAdapter()
-        .upsertWorkerJob(job)
-        .catch(() => {});
+      getPostgresAdapter().upsertWorkerJob(job, job.tenant_id || 'default').catch(() => {});
+    }
+    if (redisEnqueueHook) {
+      redisEnqueueHook(job).catch(() => {});
     }
     return job;
   }
 
-  listJobs(): RemoteJobRecord[] {
-    const rows = getDb()
-      .prepare('SELECT data_json FROM worker_jobs ORDER BY updated_at DESC')
-      .all() as Array<{ data_json: string }>;
+  listJobs(tenantId?: string): RemoteJobRecord[] {
+    const rows = tenantId
+      ? (getDb()
+          .prepare('SELECT data_json FROM worker_jobs WHERE tenant_id = ? ORDER BY updated_at DESC')
+          .all(tenantId) as Array<{ data_json: string }>)
+      : (getDb()
+          .prepare('SELECT data_json FROM worker_jobs ORDER BY updated_at DESC')
+          .all() as Array<{ data_json: string }>);
     return rows.map((r) => JSON.parse(r.data_json) as RemoteJobRecord);
+  }
+
+  listDlq(tenantId?: string): DlqEntry[] {
+    const rows = tenantId
+      ? (getDb()
+          .prepare('SELECT dlq_id, job_id, task_id, tenant_id, reason, attempts, payload_json, failed_at FROM worker_dlq WHERE tenant_id = ? ORDER BY failed_at DESC')
+          .all(tenantId) as any[])
+      : (getDb()
+          .prepare('SELECT dlq_id, job_id, task_id, tenant_id, reason, attempts, payload_json, failed_at FROM worker_dlq ORDER BY failed_at DESC')
+          .all() as any[]);
+    return rows.map((r) => ({
+      dlq_id: r.dlq_id,
+      job_id: r.job_id,
+      task_id: r.task_id,
+      tenant_id: r.tenant_id || 'default',
+      reason: r.reason,
+      attempts: r.attempts,
+      payload: JSON.parse(r.payload_json) as RemoteJobRecord,
+      failed_at: r.failed_at,
+    }));
+  }
+
+  requeueDlq(dlqId: string, tenantId?: string): RemoteJobRecord | null {
+    const row = tenantId
+      ? (getDb()
+          .prepare('SELECT * FROM worker_dlq WHERE dlq_id = ? AND tenant_id = ?')
+          .get(dlqId, tenantId) as any)
+      : (getDb().prepare('SELECT * FROM worker_dlq WHERE dlq_id = ?').get(dlqId) as any);
+    if (!row) return null;
+
+    const job = JSON.parse(row.payload_json) as RemoteJobRecord;
+    const now = new Date().toISOString();
+    job.status = 'queued';
+    job.attempts = 0;
+    job.dlq_id = null;
+    job.assigned_worker_id = null;
+    job.lease_expires_at = null;
+    job.error = null;
+    job.updated_at = now;
+
+    getDb()
+      .prepare('INSERT OR REPLACE INTO worker_jobs (job_id, status, data_json, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?)')
+      .run(job.job_id, job.status, JSON.stringify(job), now, job.tenant_id || 'default');
+    getDb().prepare('DELETE FROM worker_dlq WHERE dlq_id = ?').run(dlqId);
+
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertWorkerJob(job, job.tenant_id || 'default').catch(() => {});
+    }
+    if (redisEnqueueHook) {
+      redisEnqueueHook(job).catch(() => {});
+    }
+    getAuditLog().record('worker-scheduler', 'WORKER_DLQ_REQUEUED', job.job_id, `Requeued from DLQ ${dlqId}`, 'public', job.tenant_id || 'default');
+    return job;
+  }
+
+  purgeDlq(dlqId: string, tenantId?: string): boolean {
+    const res = tenantId
+      ? getDb().prepare('DELETE FROM worker_dlq WHERE dlq_id = ? AND tenant_id = ?').run(dlqId, tenantId)
+      : getDb().prepare('DELETE FROM worker_dlq WHERE dlq_id = ?').run(dlqId);
+    return res.changes > 0;
   }
 
   async submit<T>(

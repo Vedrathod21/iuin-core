@@ -36,9 +36,9 @@ import { getToolRegistry } from './tools.js';
 import { getMemoryManager, MemoryScope } from './memory.js';
 import {
   runCollaborativeTask,
-  listTasks,
+  listTasksAsync,
   getTask,
-  updateTaskReport,
+  getTaskAsync,
   cancelTask,
   finalizeTaskOutcomeFromVerification,
 } from './orchestrator.js';
@@ -48,12 +48,31 @@ import { isGeminiConfigured } from './gemini.js';
 import { renderDashboardHtml } from './ui.js';
 import {
   rbacGuard,
+  registerJwtVerifier,
   issueApiKey,
   listApiKeys,
   revokeApiKey,
   detectPromptInjection,
   RbacRole,
 } from './security.js';
+import {
+  registerUserAndOrg,
+  loginWithPassword,
+  verifyJwt,
+  issueSessionTokens,
+  revokeToken,
+  getUserById,
+  getOrganization,
+  listOrgMembers,
+  addMemberToOrg,
+  updateMemberRole,
+  registerOidcProvider,
+  listOidcProviders,
+  getOidcProvider,
+  buildOidcAuthUrl,
+  verifyOidcIdTokenAndProvision,
+} from './auth.js';
+import { getPluginSandbox, listPluginExecutions, validatePluginSource } from './sandbox.js';
 import { getStorageStatus, exportDatabaseBackupSnapshot } from './storage.js';
 import { getClusterStatusSnapshot, getPostgresMigrationSql } from './clusterAdapter.js';
 import { getEventBus, IUINStreamEvent } from './events.js';
@@ -122,6 +141,27 @@ function buildOpenApiSpec(version: string) {
       '/v1/events/recent': { get: { summary: 'Recent live system audit and workflow events', responses: { '200': { description: 'Recent events' } } } },
       '/v1/events/stream': { get: { summary: 'Real-time Server-Sent Events (SSE) system stream', responses: { '200': { description: 'text/event-stream' } } } },
       '/v1/admin/backup': { get: { summary: 'Export JSON backup snapshot of persistent SQLite state', responses: { '200': { description: 'Backup JSON' } } } },
+      '/auth/register': { post: { summary: 'Register user and isolated organization tenant (JWT)', responses: { '201': { description: 'User, org, tokens' } } } },
+      '/auth/login': { post: { summary: 'Authenticate user with email & password (JWT)', responses: { '200': { description: 'Session tokens' } } } },
+      '/auth/token/refresh': { post: { summary: 'Rotate refresh token and issue fresh JWT pair', responses: { '200': { description: 'Rotated tokens' } } } },
+      '/auth/logout': { post: { summary: 'Revoke active Bearer JWT session', responses: { '200': { description: 'Logged out' } } } },
+      '/auth/me': { get: { summary: 'Get authenticated user & tenant profile', responses: { '200': { description: 'Current identity' } } } },
+      '/auth/org': { get: { summary: 'Get current organization metadata', responses: { '200': { description: 'Organization' } } } },
+      '/auth/org/members': {
+        get: { summary: 'List organization members', responses: { '200': { description: 'Members' } } },
+        post: { summary: 'Add member to organization (admin)', responses: { '201': { description: 'Member created' } } },
+      },
+      '/auth/oidc/providers': {
+        get: { summary: 'List configured OIDC providers', responses: { '200': { description: 'Providers' } } },
+        post: { summary: 'Register OIDC provider with JWKS / issuer validation (admin)', responses: { '201': { description: 'Provider' } } },
+      },
+      '/auth/oidc/login': { get: { summary: 'Generate PKCE + state OIDC authorization URL', responses: { '200': { description: 'Auth URL' } } } },
+      '/auth/oidc/callback': { post: { summary: 'Verify OIDC id_token signature & provision tenant session', responses: { '200': { description: 'Session tokens' } } } },
+      '/v1/workers/dlq': { get: { summary: 'List Dead-Letter Queue jobs for tenant', responses: { '200': { description: 'DLQ entries' } } } },
+      '/v1/workers/dlq/{dlq_id}/requeue': { post: { summary: 'Requeue a dead-lettered job back into worker pool', responses: { '200': { description: 'Requeued job' } } } },
+      '/v1/marketplace/{listing_id}/execute': { post: { summary: 'Execute security-reviewed plugin in WASM/worker sandbox', responses: { '200': { description: 'Sandbox result' } } } },
+      '/v1/sandbox/wasm': { post: { summary: 'Run standalone WebAssembly module in resource-limited sandbox', responses: { '200': { description: 'WASM result' } } } },
+      '/v1/sandbox/executions': { get: { summary: 'List tenant sandbox execution telemetry', responses: { '200': { description: 'Executions' } } } },
     },
   };
 }
@@ -130,6 +170,10 @@ export function createApp() {
   const settings = getSettings();
   const app = express();
   app.set('trust proxy', 1);
+
+  registerJwtVerifier((tok) => verifyJwt(tok, 'access'));
+
+  const tenantIdOf = (req: Request): string => req.auth?.tenant_id || 'default';
 
   // Security headers (iframe-compatible for AI Studio preview)
   app.use(
@@ -153,12 +197,14 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(observabilityMiddleware);
 
-  // API v2 and /api/v1 compatibility aliases -> rewrite to /v1/* cleanly
+  // API v2, /api/v1, and /v1/auth compatibility aliases
   app.use((req: Request, _res: Response, next: NextFunction) => {
     if (req.url.startsWith('/v2/')) {
       req.url = '/v1/' + req.url.slice(4);
     } else if (req.url.startsWith('/api/v1/')) {
       req.url = '/v1/' + req.url.slice(8);
+    } else if (req.url.startsWith('/v1/auth/')) {
+      req.url = '/auth/' + req.url.slice(9);
     }
     next();
   });
@@ -172,6 +218,7 @@ export function createApp() {
       message: { detail: 'Too many requests; rate limit exceeded' },
     });
     app.use('/v1', apiLimiter);
+    app.use('/auth', apiLimiter);
   }
 
   // ---------- System & Observability Endpoints ----------
@@ -406,6 +453,250 @@ export function createApp() {
     res.json(snapshot);
   });
 
+  // ---------- Track 1 (Phase 21.2): OIDC / JWT User & Organization Authentication ----------
+
+  app.post('/auth/register', async (req: Request, res: Response) => {
+    const schema = z.object({
+      email: z.string().email().max(180),
+      password: z.string().min(8).max(160),
+      display_name: z.string().min(1).max(80).optional(),
+      org_name: z.string().min(2).max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    try {
+      const result = await registerUserAndOrg(parsed.data);
+      getAuditLog().record(
+        result.user.user_id,
+        'USER_REGISTERED',
+        result.organization.org_id,
+        `Registered user '${result.user.email}' and organization '${result.organization.name}'`,
+        'public',
+        result.user.tenant_id
+      );
+      res.status(201).json(result);
+    } catch (err: any) {
+      const msg = err?.message || 'Registration failed';
+      res.status(msg.includes('already exists') ? 409 : 400).json({ detail: msg });
+    }
+  });
+
+  app.post('/auth/login', async (req: Request, res: Response) => {
+    const schema = z.object({
+      email: z.string().email(),
+      password: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: 'Valid email and password required' });
+    }
+    try {
+      const session = await loginWithPassword(parsed.data.email, parsed.data.password);
+      getAuditLog().record(
+        session.user.user_id,
+        'USER_LOGIN',
+        session.user.user_id,
+        `Password login succeeded`,
+        'public',
+        session.user.tenant_id
+      );
+      res.json(session);
+    } catch (err: any) {
+      res.status(401).json({ detail: err?.message || 'Authentication failed' });
+    }
+  });
+
+  app.post('/auth/token/refresh', async (req: Request, res: Response) => {
+    const refreshToken = String(req.body?.refresh_token || '').trim();
+    const claims = verifyJwt(refreshToken, 'refresh');
+    if (!claims) {
+      return res.status(401).json({ detail: 'Invalid, expired, or revoked refresh token' });
+    }
+    const user = getUserById(claims.sub);
+    if (!user || user.status !== 'active') {
+      return res.status(401).json({ detail: 'User account not active' });
+    }
+    await revokeToken(claims.jti, new Date(claims.exp * 1000).toISOString());
+    res.json({
+      user,
+      ...issueSessionTokens(user),
+    });
+  });
+
+  app.post('/auth/logout', rbacGuard(), async (req: Request, res: Response) => {
+    const futureExp = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+    if (req.auth?.jti) {
+      await revokeToken(req.auth.jti, futureExp);
+    }
+    const refreshToken = typeof req.body?.refresh_token === 'string' ? req.body.refresh_token.trim() : '';
+    if (refreshToken) {
+      const refClaims = verifyJwt(refreshToken, 'refresh');
+      if (refClaims && (!req.auth?.user_id || refClaims.sub === req.auth.user_id)) {
+        await revokeToken(refClaims.jti, new Date(refClaims.exp * 1000).toISOString());
+      }
+    }
+    res.json({ logged_out: true });
+  });
+
+  app.get('/auth/me', rbacGuard(), (req: Request, res: Response) => {
+    const user = req.auth?.user_id ? getUserById(req.auth.user_id) || null : null;
+    const orgId = req.auth?.org_id || (req.auth?.tenant_id === 'default' ? 'org-default' : req.auth?.tenant_id) || 'org-default';
+    const organization = getOrganization(orgId) || null;
+    res.json({
+      auth: req.auth,
+      user,
+      organization,
+    });
+  });
+
+  app.get('/auth/org', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const orgId = req.auth?.org_id || (req.auth?.tenant_id === 'default' ? 'org-default' : req.auth?.tenant_id) || 'org-default';
+    const org = getOrganization(orgId);
+    if (!org) {
+      return res.json({ org_id: orgId, slug: orgId, name: 'Tenant Organization', plan: 'community' });
+    }
+    res.json(org);
+  });
+
+  app.get('/auth/org/members', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(listOrgMembers(tenantIdOf(req)));
+  });
+
+  app.post('/auth/org/members', rbacGuard('admin'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      email: z.string().email().max(180),
+      password: z.string().min(8).max(160),
+      display_name: z.string().min(1).max(80).optional(),
+      role: z.enum(['admin', 'operator', 'reviewer', 'node', 'readonly']),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    const orgId = req.auth?.org_id || (req.auth?.tenant_id === 'default' ? 'org-default' : req.auth?.tenant_id) || 'org-default';
+    try {
+      const member = await addMemberToOrg({
+        org_id: orgId,
+        ...parsed.data,
+      });
+      getAuditLog().record(
+        req.auth?.actor_id || 'admin',
+        'ORG_MEMBER_ADDED',
+        member.user_id,
+        `Added ${member.email} as ${member.role}`,
+        'public',
+        member.tenant_id
+      );
+      res.status(201).json(member);
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'Failed to add member' });
+    }
+  });
+
+  app.patch('/auth/org/members/:user_id/role', rbacGuard('admin'), async (req: Request, res: Response) => {
+    const role = String(req.body?.role || '') as RbacRole;
+    if (!['admin', 'operator', 'reviewer', 'node', 'readonly'].includes(role)) {
+      return res.status(400).json({ detail: 'Valid role required' });
+    }
+    const updated = await updateMemberRole(tenantIdOf(req), req.params.user_id, role);
+    if (!updated) return res.status(404).json({ detail: 'Organization member not found' });
+    getAuditLog().record(
+      req.auth?.actor_id || 'admin',
+      'ORG_MEMBER_ROLE_UPDATED',
+      updated.user_id,
+      `Updated role to ${role}`,
+      'public',
+      tenantIdOf(req)
+    );
+    res.json(updated);
+  });
+
+  app.get('/auth/oidc/providers', (req: Request, res: Response) => {
+    const orgId = typeof req.query.org_id === 'string' && req.query.org_id.trim() ? req.query.org_id.trim() : undefined;
+    res.json(listOidcProviders(orgId));
+  });
+
+  app.post('/auth/oidc/providers', rbacGuard('admin'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      name: z.string().min(2).max(80),
+      issuer_url: z.string().url().max(300),
+      client_id: z.string().min(2).max(160),
+      authorization_endpoint: z.string().url().optional(),
+      token_endpoint: z.string().url().optional(),
+      jwks_uri: z.string().url().optional(),
+      public_jwks: z.array(z.record(z.string(), z.any())).optional(),
+      default_role: z.enum(['admin', 'operator', 'reviewer', 'node', 'readonly']).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    const orgId = req.auth?.org_id || (req.auth?.tenant_id === 'default' ? 'org-default' : req.auth?.tenant_id) || 'org-default';
+    try {
+      const provider = await registerOidcProvider({
+        ...parsed.data,
+        org_id: orgId,
+      });
+      getAuditLog().record(
+        req.auth?.actor_id || 'admin',
+        'OIDC_PROVIDER_REGISTERED',
+        provider.provider_id,
+        `Registered OIDC provider '${provider.name}'`,
+        'public',
+        orgId
+      );
+      res.status(201).json(provider);
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || 'Invalid OIDC provider configuration' });
+    }
+  });
+
+  app.get('/auth/oidc/login', (req: Request, res: Response) => {
+    const providerId = String(req.query.provider_id || '').trim();
+    const redirectUri = String(req.query.redirect_uri || 'http://127.0.0.1:3000/auth/oidc/callback').trim();
+    const provider = getOidcProvider(providerId);
+    if (!provider || !provider.enabled) {
+      return res.status(404).json({ detail: 'OIDC provider not found or disabled' });
+    }
+    const authParams = buildOidcAuthUrl(provider, redirectUri);
+    res.json({
+      provider_id: provider.provider_id,
+      ...authParams,
+    });
+  });
+
+  app.post('/auth/oidc/callback', async (req: Request, res: Response) => {
+    const schema = z.object({
+      provider_id: z.string().min(2),
+      id_token: z.string().min(10),
+      nonce: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: 'provider_id and id_token are required' });
+    }
+    try {
+      const session = await verifyOidcIdTokenAndProvision(
+        parsed.data.provider_id,
+        parsed.data.id_token,
+        parsed.data.nonce
+      );
+      getAuditLog().record(
+        session.user.user_id,
+        'OIDC_LOGIN',
+        parsed.data.provider_id,
+        `Authenticated via OIDC provider ${parsed.data.provider_id}`,
+        'public',
+        session.user.tenant_id
+      );
+      res.json(session);
+    } catch (err: any) {
+      res.status(401).json({ detail: err?.message || 'OIDC verification failed' });
+    }
+  });
+
   // ---------- Phase 1 & UAMIE: Tasks ----------
 
   const taskSchema = z.object({
@@ -428,24 +719,24 @@ export function createApp() {
     idempotency_key: z.string().max(128).optional(),
   });
 
-  app.get('/v1/tasks', rbacGuard('readonly'), (_req: Request, res: Response) => {
-    res.json(listTasks());
+  app.get('/v1/tasks', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    res.json(await listTasksAsync(tenantIdOf(req)));
   });
 
-  app.get('/v1/tasks/:task_id', rbacGuard('readonly'), (req: Request, res: Response) => {
-    const report = getTask(req.params.task_id);
+  app.get('/v1/tasks/:task_id', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
     if (!report) return res.status(404).json({ detail: 'Task not found' });
     res.json({ task_id: report.task_id, status: report.status, report });
   });
 
   app.post('/v1/tasks/:task_id/cancel', rbacGuard('operator'), (req: Request, res: Response) => {
-    const updated = cancelTask(req.params.task_id);
+    const updated = cancelTask(req.params.task_id, tenantIdOf(req));
     if (!updated) return res.status(404).json({ detail: 'Task not found' });
     res.json({ task_id: updated.task_id, status: updated.status, report: updated });
   });
 
-  app.get('/v1/tasks/:task_id/results', rbacGuard('readonly'), (req: Request, res: Response) => {
-    const report = getTask(req.params.task_id);
+  app.get('/v1/tasks/:task_id/results', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
     if (!report) return res.status(404).json({ detail: 'Task not found' });
     res.json({
       task_id: report.task_id,
@@ -462,10 +753,10 @@ export function createApp() {
 
   app.get('/v1/tasks/:task_id/export/docx', rbacGuard('readonly'), async (req: Request, res: Response) => {
     try {
-      const report = getTask(req.params.task_id);
+      const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
       if (!report) return res.status(404).json({ detail: 'Task not found' });
       const buffer = await generateReportDocx(report);
-      getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`);
+      getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`, 'public', tenantIdOf(req));
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.docx"`);
       res.send(buffer);
@@ -476,10 +767,10 @@ export function createApp() {
 
   app.get('/v1/tasks/:task_id/export/pdf', rbacGuard('readonly'), async (req: Request, res: Response) => {
     try {
-      const report = getTask(req.params.task_id);
+      const report = await getTaskAsync(req.params.task_id, tenantIdOf(req));
       if (!report) return res.status(404).json({ detail: 'Task not found' });
       const buffer = await generateReportPdf(report);
-      getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`);
+      getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`, 'public', tenantIdOf(req));
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.pdf"`);
       res.send(buffer);
@@ -518,7 +809,8 @@ export function createApp() {
           use_domains: body.use_domains !== false,
           use_distributed: body.use_distributed !== false,
         },
-        idempotencyKey
+        idempotencyKey,
+        tenantIdOf(req)
       );
       res.json({
         task_id: report.task_id,
@@ -589,15 +881,16 @@ export function createApp() {
 
   // ---------- Phase 2 & 21: Node Registry, UICP & Security ----------
 
-  app.get('/v1/nodes', rbacGuard('readonly'), (req: Request, res: Response) => {
+  app.get('/v1/nodes', rbacGuard('readonly'), async (req: Request, res: Response) => {
     const reg = getNodeRegistry();
     res.json(
-      reg.list({
+      await reg.listAsync({
         node_type: req.query.node_type as NodeType | undefined,
         status: req.query.status as NodeStatus | undefined,
         capability: req.query.capability as string | undefined,
         domain: req.query.domain as string | undefined,
         protocol_version: req.query.protocol_version as string | undefined,
+        tenant_id: tenantIdOf(req),
       })
     );
   });
@@ -610,19 +903,22 @@ export function createApp() {
       return res.status(400).json({ detail: `Invalid node_type. Allowed: ${Object.values(NodeType).join(', ')}` });
     }
     res.json(
-      getNodeRegistry().register({
-        name: body.name,
-        node_type: nodeType,
-        version: body.version || '1.0.0',
-        description: body.description || '',
-        capabilities: body.capabilities || [],
-        endpoints: body.endpoints || {},
-      })
+      getNodeRegistry().register(
+        {
+          name: body.name,
+          node_type: nodeType,
+          version: body.version || '1.0.0',
+          description: body.description || '',
+          capabilities: body.capabilities || [],
+          endpoints: body.endpoints || {},
+        },
+        tenantIdOf(req)
+      )
     );
   });
 
-  app.get('/v1/nodes/:node_id', rbacGuard('readonly'), (req: Request, res: Response) => {
-    const node = getNodeRegistry().get(req.params.node_id);
+  app.get('/v1/nodes/:node_id', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const node = await getNodeRegistry().getAsync(req.params.node_id, tenantIdOf(req));
     if (!node) return res.status(404).json({ detail: 'Node not found' });
     res.json(node);
   });
@@ -632,25 +928,30 @@ export function createApp() {
     if (!Object.values(NodeStatus).includes(nextStatus)) {
       return res.status(400).json({ detail: `Invalid status. Allowed: ${Object.values(NodeStatus).join(', ')}` });
     }
-    const updated = getNodeRegistry().updateStatus(req.params.node_id, nextStatus, req.auth?.actor_id || 'human-expert-001');
+    const updated = getNodeRegistry().updateStatus(
+      req.params.node_id,
+      nextStatus,
+      req.auth?.actor_id || 'human-expert-001',
+      tenantIdOf(req)
+    );
     if (!updated) return res.status(404).json({ detail: 'Node not found' });
     res.json(updated);
   });
 
   app.delete('/v1/nodes/:node_id', rbacGuard('admin'), (req: Request, res: Response) => {
-    const removed = getNodeRegistry().remove(req.params.node_id, req.auth?.actor_id || 'human-expert-001');
+    const removed = getNodeRegistry().remove(req.params.node_id, req.auth?.actor_id || 'human-expert-001', tenantIdOf(req));
     if (!removed) return res.status(404).json({ detail: 'Node not found' });
     res.json({ deleted: true, node_id: req.params.node_id });
   });
 
   app.post('/v1/nodes/:node_id/heartbeat', rbacGuard('node'), (req: Request, res: Response) => {
-    const node = getNodeRegistry().heartbeat(req.params.node_id);
+    const node = getNodeRegistry().heartbeat(req.params.node_id, tenantIdOf(req));
     if (!node) return res.status(404).json({ detail: 'Node not found' });
     res.json({ node_id: node.node_id, status: node.status, last_heartbeat: node.last_heartbeat || '' });
   });
 
-  app.get('/v1/nodes/:node_id/capabilities', rbacGuard('readonly'), (req: Request, res: Response) => {
-    const node = getNodeRegistry().get(req.params.node_id);
+  app.get('/v1/nodes/:node_id/capabilities', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const node = await getNodeRegistry().getAsync(req.params.node_id, tenantIdOf(req));
     if (!node) return res.status(404).json({ detail: 'Node not found' });
     const capReg = getCapabilityRegistry();
     res.json({
@@ -660,11 +961,11 @@ export function createApp() {
     });
   });
 
-  app.get('/v1/network', rbacGuard('readonly'), (_req: Request, res: Response) => {
+  app.get('/v1/network', rbacGuard('readonly'), (req: Request, res: Response) => {
     getDomainRouter();
     const meshSummary = syncAllPlatformNodesAndConnections();
     res.json({
-      ...getNodeRegistry().getGraphSnapshot(),
+      ...getNodeRegistry().getGraphSnapshot(tenantIdOf(req)),
       mesh_summary: meshSummary,
     });
   });
@@ -713,9 +1014,9 @@ export function createApp() {
     });
   });
 
-  app.get('/v1/audit', rbacGuard('readonly'), (req: Request, res: Response) => {
+  app.get('/v1/audit', rbacGuard('readonly'), async (req: Request, res: Response) => {
     const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
-    res.json(getAuditLog().list(limit));
+    res.json(await getAuditLog().listAsync(limit, tenantIdOf(req)));
   });
 
   app.get('/v1/connections', rbacGuard('readonly'), (req: Request, res: Response) => {
@@ -790,8 +1091,8 @@ export function createApp() {
   });
 
   // Phase 21: RBAC API Key Management & Prompt Injection Scanner
-  app.get('/v1/security/keys', rbacGuard('admin'), (_req: Request, res: Response) => {
-    res.json(listApiKeys());
+  app.get('/v1/security/keys', rbacGuard('admin'), (req: Request, res: Response) => {
+    res.json(listApiKeys(tenantIdOf(req)));
   });
 
   app.post('/v1/security/keys', rbacGuard('admin'), (req: Request, res: Response) => {
@@ -801,15 +1102,17 @@ export function createApp() {
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: 'Valid role and label required' });
-    const issued = issueApiKey(parsed.data.role as RbacRole, parsed.data.label);
-    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_ISSUED', issued.key_id, `Role=${issued.role}`);
+    const tenantId = tenantIdOf(req);
+    const issued = issueApiKey(parsed.data.role as RbacRole, parsed.data.label, tenantId);
+    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_ISSUED', issued.key_id, `Role=${issued.role}`, 'public', tenantId);
     res.json(issued);
   });
 
   app.delete('/v1/security/keys/:key_id', rbacGuard('admin'), (req: Request, res: Response) => {
-    const ok = revokeApiKey(req.params.key_id);
+    const tenantId = tenantIdOf(req);
+    const ok = revokeApiKey(req.params.key_id, tenantId);
     if (!ok) return res.status(404).json({ detail: 'API key not found' });
-    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_REVOKED', req.params.key_id, 'Revoked key');
+    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_REVOKED', req.params.key_id, 'Revoked key', 'public', tenantId);
     res.json({ revoked: true, key_id: req.params.key_id });
   });
 
@@ -872,12 +1175,12 @@ export function createApp() {
 
   // ---------- Phase 11: Autonomous Workflow Engine ----------
 
-  app.get('/v1/workflows', rbacGuard('readonly'), (_req: Request, res: Response) => {
-    res.json(getWorkflowEngine().list());
+  app.get('/v1/workflows', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    res.json(await getWorkflowEngine().listAsync(tenantIdOf(req)));
   });
 
-  app.get('/v1/workflows/:workflow_id', rbacGuard('readonly'), (req: Request, res: Response) => {
-    const wf = getWorkflowEngine().get(req.params.workflow_id);
+  app.get('/v1/workflows/:workflow_id', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const wf = await getWorkflowEngine().getAsync(req.params.workflow_id, tenantIdOf(req));
     if (!wf) return res.status(404).json({ detail: 'Workflow not found' });
     res.json(wf);
   });
@@ -892,11 +1195,13 @@ export function createApp() {
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
-    res.json(await getWorkflowEngine().createWorkflow(parsed.data));
+    res.json(await getWorkflowEngine().createWorkflow({ ...parsed.data, tenant_id: tenantIdOf(req) }));
   });
 
   app.post('/v1/workflows/:workflow_id/approve', rbacGuard('reviewer'), async (req: Request, res: Response) => {
     try {
+      const existing = await getWorkflowEngine().getAsync(req.params.workflow_id, tenantIdOf(req));
+      if (!existing) return res.status(404).json({ detail: 'Workflow not found' });
       const stepId = req.body?.step_id || 'step-human-gate';
       const reviewerId = req.body?.reviewer_id || req.auth?.actor_id || 'human-expert-001';
       res.json(await getWorkflowEngine().approveStep(req.params.workflow_id, stepId, reviewerId));
@@ -907,6 +1212,8 @@ export function createApp() {
 
   app.post('/v1/workflows/:workflow_id/resume', rbacGuard('operator'), async (req: Request, res: Response) => {
     try {
+      const existing = await getWorkflowEngine().getAsync(req.params.workflow_id, tenantIdOf(req));
+      if (!existing) return res.status(404).json({ detail: 'Workflow not found' });
       res.json(await getWorkflowEngine().executeReadyWaves(req.params.workflow_id));
     } catch (err: any) {
       res.status(404).json({ detail: err.message });
@@ -1063,14 +1370,15 @@ export function createApp() {
 
   app.post('/v1/verification/:record_id/review', rbacGuard('reviewer'), handleRecordVerification);
 
-  app.post('/v1/tasks/:task_id/finalize', rbacGuard('reviewer'), (req: Request, res: Response) => {
+  app.post('/v1/tasks/:task_id/finalize', rbacGuard('reviewer'), async (req: Request, res: Response) => {
     const body = req.body || {};
     const status = String(body.status || VerificationStatus.HUMAN_REVIEWED).toUpperCase() as VerificationStatus;
     if (!Object.values(VerificationStatus).includes(status)) {
       return res.status(400).json({ detail: 'Invalid verification status' });
     }
+    const tenantId = tenantIdOf(req);
     const reviewerId = body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001';
-    const existing = getTask(req.params.task_id);
+    const existing = await getTaskAsync(req.params.task_id, tenantId);
     if (!existing) return res.status(404).json({ detail: 'Task not found' });
     if (existing.knowledge?.record_id) {
       getKnowledgeStore().verifyRecord(
@@ -1085,9 +1393,10 @@ export function createApp() {
       req.params.task_id,
       status,
       reviewerId,
-      body.review_notes || ''
+      body.review_notes || '',
+      tenantId
     );
-    getAuditLog().record(reviewerId, 'TASK_FINALIZED', req.params.task_id, `Finalized task outcome as ${status}`);
+    getAuditLog().record(reviewerId, 'TASK_FINALIZED', req.params.task_id, `Finalized task outcome as ${status}`, 'public', tenantId);
     res.json({ task_id: req.params.task_id, status: updated?.status, human_review_status: updated?.human_review_status, report: updated });
   });
 
@@ -1219,6 +1528,7 @@ export function createApp() {
         authenticated: true,
         role: 'node',
         actor_id: req.params.worker_id,
+        tenant_id: 'default',
       };
       return next();
     }
@@ -1237,8 +1547,8 @@ export function createApp() {
     res.json(updated);
   });
 
-  app.get('/v1/workers/jobs', rbacGuard('readonly'), (_req: Request, res: Response) => {
-    res.json(getScheduler().listJobs());
+  app.get('/v1/workers/jobs', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(getScheduler().listJobs(tenantIdOf(req)));
   });
 
   app.post('/v1/workers/jobs', rbacGuard('operator'), (req: Request, res: Response) => {
@@ -1250,8 +1560,26 @@ export function createApp() {
         job_type: body.job_type,
         payload: body.payload || {},
         require_gpu: body.require_gpu === true,
+        max_attempts: typeof body.max_attempts === 'number' ? body.max_attempts : undefined,
+        tenant_id: tenantIdOf(req),
       })
     );
+  });
+
+  app.get('/v1/workers/dlq', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(getScheduler().listDlq(tenantIdOf(req)));
+  });
+
+  app.post('/v1/workers/dlq/:dlq_id/requeue', rbacGuard('operator'), (req: Request, res: Response) => {
+    const job = getScheduler().requeueDlq(req.params.dlq_id, tenantIdOf(req));
+    if (!job) return res.status(404).json({ detail: 'DLQ entry not found' });
+    res.json({ requeued: true, job });
+  });
+
+  app.delete('/v1/workers/dlq/:dlq_id', rbacGuard('admin'), (req: Request, res: Response) => {
+    const deleted = getScheduler().purgeDlq(req.params.dlq_id, tenantIdOf(req));
+    if (!deleted) return res.status(404).json({ detail: 'DLQ entry not found' });
+    res.json({ purged: true, dlq_id: req.params.dlq_id });
   });
 
   app.post('/v1/workers/:worker_id/lease', workerNodeGuard, async (req: Request, res: Response) => {
@@ -1277,7 +1605,7 @@ export function createApp() {
     }
   });
 
-  // ---------- Phase 7 & 17: Marketplace 2.0 ----------
+  // ---------- Phase 7 & 17 & Track 2: Marketplace 2.0 & Sandboxed Plugins ----------
 
   app.get('/v1/marketplace', rbacGuard('readonly'), (req: Request, res: Response) => {
     const mkt = getMarketplace();
@@ -1313,9 +1641,17 @@ export function createApp() {
       capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
       publisher: body.publisher || 'community',
       license: body.license || 'Apache-2.0',
+      plugin_bundle: body.plugin_bundle,
       metadata: { dependencies: Array.isArray(body.dependencies) ? body.dependencies : [] },
     });
-    getAuditLog().record(item.publisher, 'MARKETPLACE_PUBLISHED', item.listing_id, `Published ${item.listing_type} '${item.name}'`);
+    getAuditLog().record(
+      item.publisher,
+      'MARKETPLACE_PUBLISHED',
+      item.listing_id,
+      `Published ${item.listing_type} '${item.name}' (security_review=${item.security_review})`,
+      'public',
+      tenantIdOf(req)
+    );
     res.json(item);
   });
 
@@ -1334,6 +1670,27 @@ export function createApp() {
       res.json(getMarketplace().installListing(req.params.listing_id, req.auth?.actor_id || 'operator'));
     } catch (err: any) {
       res.status(400).json({ detail: err.message });
+    }
+  });
+
+  app.post('/v1/marketplace/:listing_id/execute', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const result = await getMarketplace().executeInstalledPlugin(
+        req.params.listing_id,
+        body.input || body,
+        {
+          actorId: req.auth?.actor_id || 'operator',
+          tenantId: tenantIdOf(req),
+          args: Array.isArray(body.args) ? body.args.map(Number) : undefined,
+          export_fn: typeof body.export_fn === 'string' ? body.export_fn : undefined,
+        }
+      );
+      res.json(result);
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      const status = msg.includes('not found') ? 404 : msg.includes('Security Policy') ? 403 : 400;
+      res.status(status).json({ detail: msg });
     }
   });
 
@@ -1360,6 +1717,38 @@ export function createApp() {
     } catch (err: any) {
       res.status(404).json({ detail: err.message });
     }
+  });
+
+  // ---------- Track 2 (Phase 15.2): Standalone WASM & Plugin Sandbox ----------
+
+  app.get('/v1/sandbox/executions', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+    res.json(listPluginExecutions(tenantIdOf(req), limit));
+  });
+
+  app.post('/v1/sandbox/validate', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const code = String(req.body?.code || '');
+    res.json(validatePluginSource(code));
+  });
+
+  app.post('/v1/sandbox/wasm', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      wasm_base64: z.string().min(8).max(1000000),
+      export_fn: z.string().min(1).max(80).optional(),
+      args: z.array(z.number()).max(16).optional(),
+      timeout_ms: z.number().int().min(50).max(5000).optional(),
+      max_memory_pages: z.number().int().min(1).max(32).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    const result = await getPluginSandbox().executeWasm({
+      ...parsed.data,
+      tenant_id: tenantIdOf(req),
+      actor_id: req.auth?.actor_id || 'operator',
+    });
+    res.json(result);
   });
 
   // ---------- Phase 18: Scoped Memory Intelligence ----------

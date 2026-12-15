@@ -1,7 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { Pool } from 'pg';
-import { KnowledgeRecord, ExecutionRecord } from './types.js';
+import {
+  KnowledgeRecord,
+  ExecutionRecord,
+  NodeRecord,
+  NodeConnection,
+  CombinedReport,
+  AuditEvent,
+} from './types.js';
 import { RemoteJobRecord } from './distributed.js';
 import { registerPostgresStatusHook } from './storage.js';
 
@@ -36,7 +43,11 @@ export class PostgresStorageAdapter {
       try {
         await client.query('SELECT 1');
         const migDir = path.resolve(process.cwd(), 'database', 'migrations');
-        for (const file of ['001_postgres_pgvector.sql', '002_runtime_cluster_tables.sql']) {
+        for (const file of [
+          '001_postgres_pgvector.sql',
+          '002_runtime_cluster_tables.sql',
+          '003_auth_tenants_dlq_sandbox.sql',
+        ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
             const sql = fs.readFileSync(full, 'utf-8');
@@ -60,6 +71,10 @@ export class PostgresStorageAdapter {
     return this.active && this.pool !== null;
   }
 
+  getPool(): Pool | null {
+    return this.pool;
+  }
+
   getStatus() {
     return {
       active: this.active,
@@ -67,6 +82,232 @@ export class PostgresStorageAdapter {
       last_error: this.lastError,
     };
   }
+
+  // ---------- Nodes & Connections (Phase 8.2) ----------
+
+  async upsertNode(node: NodeRecord, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO nodes
+        (external_node_id, tenant_id, node_type, name, version, status, protocol_version, metadata, data_json, last_heartbeat, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::timestamptz, NOW())
+       ON CONFLICT (external_node_id) DO UPDATE SET
+        tenant_id = EXCLUDED.tenant_id,
+        node_type = EXCLUDED.node_type,
+        name = EXCLUDED.name,
+        version = EXCLUDED.version,
+        status = EXCLUDED.status,
+        metadata = EXCLUDED.metadata,
+        data_json = EXCLUDED.data_json,
+        last_heartbeat = EXCLUDED.last_heartbeat,
+        updated_at = NOW()`,
+      [
+        node.node_id,
+        tenantId,
+        node.node_type,
+        node.name,
+        node.version,
+        node.status,
+        node.protocol_versions?.[0] || '0.2',
+        JSON.stringify(node.metadata || {}),
+        JSON.stringify(node),
+        node.last_heartbeat || new Date().toISOString(),
+      ]
+    );
+  }
+
+  async getNode(nodeId: string, tenantId?: string): Promise<NodeRecord | null> {
+    if (!this.isActive() || !this.pool) return null;
+    const res = tenantId
+      ? await this.pool.query(
+          "SELECT data_json FROM nodes WHERE external_node_id = $1 AND (tenant_id = $2 OR tenant_id = 'default') LIMIT 1",
+          [nodeId, tenantId]
+        )
+      : await this.pool.query('SELECT data_json FROM nodes WHERE external_node_id = $1 LIMIT 1', [nodeId]);
+    return (res.rows[0]?.data_json as NodeRecord) || null;
+  }
+
+  async listNodes(tenantId?: string): Promise<NodeRecord[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = tenantId
+      ? await this.pool.query(
+          "SELECT data_json FROM nodes WHERE tenant_id = $1 OR tenant_id = 'default' ORDER BY updated_at DESC",
+          [tenantId]
+        )
+      : await this.pool.query('SELECT data_json FROM nodes ORDER BY updated_at DESC');
+    return res.rows.map((r: any) => r.data_json as NodeRecord);
+  }
+
+  async deleteNode(nodeId: string, tenantId?: string): Promise<boolean> {
+    if (!this.isActive() || !this.pool) return false;
+    const res = tenantId
+      ? await this.pool.query('DELETE FROM nodes WHERE external_node_id = $1 AND tenant_id = $2', [nodeId, tenantId])
+      : await this.pool.query('DELETE FROM nodes WHERE external_node_id = $1', [nodeId]);
+    return (res.rowCount || 0) > 0;
+  }
+
+  async upsertConnection(conn: NodeConnection, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO node_connections (connection_id, source_node_id, target_node_id, relation_type, tenant_id, data_json)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+       ON CONFLICT (connection_id) DO UPDATE SET
+        relation_type = EXCLUDED.relation_type,
+        data_json = EXCLUDED.data_json`,
+      [conn.connection_id, conn.source_node_id, conn.target_node_id, conn.relation_type, tenantId, JSON.stringify(conn)]
+    );
+  }
+
+  async listConnections(tenantId?: string): Promise<NodeConnection[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = tenantId
+      ? await this.pool.query("SELECT data_json FROM node_connections WHERE tenant_id = $1 OR tenant_id = 'default'", [
+          tenantId,
+        ])
+      : await this.pool.query('SELECT data_json FROM node_connections');
+    return res.rows.map((r: any) => r.data_json as NodeConnection);
+  }
+
+  async deleteConnection(connectionId: string): Promise<boolean> {
+    if (!this.isActive() || !this.pool) return false;
+    const res = await this.pool.query('DELETE FROM node_connections WHERE connection_id = $1', [connectionId]);
+    return (res.rowCount || 0) > 0;
+  }
+
+  // ---------- Tasks (Phase 8.3) ----------
+
+  async upsertTask(report: CombinedReport, tenantId: string = 'default', idempotencyKey?: string | null): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO tasks
+        (external_task_id, idempotency_key, tenant_id, title, description, status, output, report_json, created_at, completed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::timestamptz, $10::timestamptz)
+       ON CONFLICT (external_task_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        output = EXCLUDED.output,
+        report_json = EXCLUDED.report_json,
+        completed_at = EXCLUDED.completed_at`,
+      [
+        report.task_id,
+        idempotencyKey || null,
+        tenantId,
+        report.title,
+        report.question || '',
+        report.status,
+        JSON.stringify(report.final_outcome || {}),
+        JSON.stringify(report),
+        report.created_at,
+        report.completed_at || null,
+      ]
+    );
+  }
+
+  async getTask(taskId: string, tenantId?: string): Promise<CombinedReport | null> {
+    if (!this.isActive() || !this.pool) return null;
+    const res = tenantId
+      ? await this.pool.query('SELECT report_json FROM tasks WHERE external_task_id = $1 AND tenant_id = $2 LIMIT 1', [
+          taskId,
+          tenantId,
+        ])
+      : await this.pool.query('SELECT report_json FROM tasks WHERE external_task_id = $1 LIMIT 1', [taskId]);
+    return (res.rows[0]?.report_json as CombinedReport) || null;
+  }
+
+  async getTaskByIdempotencyKey(idempotencyKey: string, tenantId: string = 'default'): Promise<CombinedReport | null> {
+    if (!this.isActive() || !this.pool) return null;
+    const res = await this.pool.query(
+      'SELECT report_json FROM tasks WHERE idempotency_key = $1 AND tenant_id = $2 LIMIT 1',
+      [idempotencyKey, tenantId]
+    );
+    return (res.rows[0]?.report_json as CombinedReport) || null;
+  }
+
+  async listTasks(tenantId?: string, limit: number = 100): Promise<CombinedReport[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT report_json FROM tasks WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2',
+          [tenantId, safeLimit]
+        )
+      : await this.pool.query('SELECT report_json FROM tasks ORDER BY created_at DESC LIMIT $1', [safeLimit]);
+    return res.rows.map((r: any) => r.report_json as CombinedReport);
+  }
+
+  // ---------- Workflows (Phase 8.4) ----------
+
+  async upsertWorkflow(wf: { workflow_id: string; status: string }, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO workflow_checkpoints (workflow_id, status, tenant_id, state_json, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, NOW())
+       ON CONFLICT (workflow_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        state_json = EXCLUDED.state_json,
+        updated_at = NOW()`,
+      [wf.workflow_id, wf.status, tenantId, JSON.stringify(wf)]
+    );
+  }
+
+  async getWorkflow<T = any>(workflowId: string, tenantId?: string): Promise<T | null> {
+    if (!this.isActive() || !this.pool) return null;
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT state_json FROM workflow_checkpoints WHERE workflow_id = $1 AND tenant_id = $2 LIMIT 1',
+          [workflowId, tenantId]
+        )
+      : await this.pool.query('SELECT state_json FROM workflow_checkpoints WHERE workflow_id = $1 LIMIT 1', [
+          workflowId,
+        ]);
+    return (res.rows[0]?.state_json as T) || null;
+  }
+
+  async listWorkflows<T = any>(tenantId?: string): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT state_json FROM workflow_checkpoints WHERE tenant_id = $1 ORDER BY updated_at DESC',
+          [tenantId]
+        )
+      : await this.pool.query('SELECT state_json FROM workflow_checkpoints ORDER BY updated_at DESC');
+    return res.rows.map((r: any) => r.state_json as T);
+  }
+
+  // ---------- Audit Logs (Phase 8.5) ----------
+
+  async insertAuditEvent(evt: AuditEvent, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO audit_events (event_id, tenant_id, actor_id, action, resource_type, resource_id, event_data, data_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::timestamptz)
+       ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING`,
+      [
+        evt.event_id,
+        tenantId,
+        evt.actor_node_id,
+        evt.action,
+        'iuin_resource',
+        evt.target_id,
+        JSON.stringify({ detail: evt.detail, classification: evt.classification }),
+        JSON.stringify(evt),
+        evt.timestamp,
+      ]
+    );
+  }
+
+  async listAuditEvents(tenantId?: string, limit: number = 100): Promise<AuditEvent[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const safeLimit = Math.max(1, Math.min(500, limit));
+    const res = tenantId
+      ? await this.pool.query(
+          "SELECT data_json FROM audit_events WHERE tenant_id = $1 OR tenant_id = 'default' ORDER BY created_at DESC LIMIT $2",
+          [tenantId, safeLimit]
+        )
+      : await this.pool.query('SELECT data_json FROM audit_events ORDER BY created_at DESC LIMIT $1', [safeLimit]);
+    return res.rows.map((r: any) => r.data_json as AuditEvent);
+  }
+
+  // ---------- Knowledge, Workers, DLQ & Sandbox ----------
 
   async upsertKnowledgeRecord(rec: KnowledgeRecord, embedding: number[]): Promise<void> {
     if (!this.isActive() || !this.pool) return;
@@ -136,25 +377,29 @@ export class PostgresStorageAdapter {
     }));
   }
 
-  async upsertWorkerJob(job: RemoteJobRecord): Promise<void> {
+  async upsertWorkerJob(job: RemoteJobRecord, tenantId: string = 'default'): Promise<void> {
     if (!this.isActive() || !this.pool) return;
     await this.pool.query(
       `INSERT INTO worker_jobs
-        (job_id, task_id, status, require_gpu, assigned_worker_id, lease_expires_at, data_json, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::timestamptz, $9::timestamptz)
+        (job_id, task_id, tenant_id, status, require_gpu, assigned_worker_id, lease_expires_at, attempts, max_attempts, data_json, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::timestamptz, $12::timestamptz)
        ON CONFLICT (job_id) DO UPDATE SET
         status = EXCLUDED.status,
         assigned_worker_id = EXCLUDED.assigned_worker_id,
         lease_expires_at = EXCLUDED.lease_expires_at,
+        attempts = EXCLUDED.attempts,
         data_json = EXCLUDED.data_json,
         updated_at = EXCLUDED.updated_at`,
       [
         job.job_id,
         job.task_id,
+        (job as any).tenant_id || tenantId,
         job.status,
         job.require_gpu,
         job.assigned_worker_id,
         job.lease_expires_at,
+        (job as any).attempts || 0,
+        (job as any).max_attempts || 3,
         JSON.stringify(job),
         job.created_at,
         job.updated_at,
@@ -167,7 +412,6 @@ export class PostgresStorageAdapter {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      // Reclaim expired leases first
       await client.query(
         `UPDATE worker_jobs
          SET status = 'queued', assigned_worker_id = NULL, lease_expires_at = NULL, updated_at = NOW()
@@ -225,6 +469,65 @@ export class PostgresStorageAdapter {
         data_json = EXCLUDED.data_json,
         updated_at = NOW()`,
       [exec.execution_id, exec.task_id, exec.worker_id, exec.status, JSON.stringify(exec)]
+    );
+  }
+
+  async insertDlqEntry(entry: {
+    dlq_id: string;
+    job_id: string;
+    task_id: string;
+    tenant_id: string;
+    reason: string;
+    attempts: number;
+    payload: Record<string, any>;
+    failed_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO worker_dlq (dlq_id, job_id, task_id, tenant_id, reason, attempts, payload_json, failed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::timestamptz)
+       ON CONFLICT (dlq_id) DO NOTHING`,
+      [
+        entry.dlq_id,
+        entry.job_id,
+        entry.task_id,
+        entry.tenant_id,
+        entry.reason,
+        entry.attempts,
+        JSON.stringify(entry.payload),
+        entry.failed_at,
+      ]
+    );
+  }
+
+  async insertPluginExecution(rec: {
+    exec_id: string;
+    listing_id: string;
+    tenant_id: string;
+    actor_id: string;
+    sandbox_mode: string;
+    status: string;
+    duration_ms: number;
+    result?: any;
+    error?: string | null;
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO plugin_executions (exec_id, listing_id, tenant_id, actor_id, sandbox_mode, status, duration_ms, result_json, error, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::timestamptz)`,
+      [
+        rec.exec_id,
+        rec.listing_id,
+        rec.tenant_id,
+        rec.actor_id,
+        rec.sandbox_mode,
+        rec.status,
+        rec.duration_ms,
+        rec.result !== undefined ? JSON.stringify(rec.result) : null,
+        rec.error || null,
+        rec.created_at,
+      ]
     );
   }
 
