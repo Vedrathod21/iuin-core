@@ -6,6 +6,12 @@ import { getDb, resetDbForTests } from '../src/storage.js';
 import { resetRegistriesForTests } from '../src/registry.js';
 import { resetMarketplaceForTests } from '../src/marketplace.js';
 import { resetDomainRouterForTests } from '../src/domains.js';
+import { resetDistributedForTests } from '../src/distributed.js';
+import { resetModelHubForTests } from '../src/modelHub.js';
+import { resetAgentRouterForTests } from '../src/agents.js';
+import { resetWorkflowEngineForTests } from '../src/workflows.js';
+import { resetKnowledgeStoreForTests } from '../src/knowledge.js';
+import { resetEventBusForTests } from '../src/events.js';
 import {
   extractDoi,
   extractArxivId,
@@ -61,6 +67,12 @@ describe('IUIN v1.0-D: Scholarly & DOI Grounding Connectors (Crossref / arXiv)',
     resetRegistriesForTests();
     resetMarketplaceForTests();
     resetDomainRouterForTests();
+    resetDistributedForTests();
+    resetModelHubForTests();
+    resetAgentRouterForTests();
+    resetWorkflowEngineForTests();
+    resetKnowledgeStoreForTests();
+    resetEventBusForTests();
 
     setScholarlyFetcherForTests(async (url: string) => {
       if (url.includes('api.crossref.org/works/10.1038%2Fnature12373')) {

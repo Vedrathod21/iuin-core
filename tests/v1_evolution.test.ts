@@ -8,11 +8,13 @@ import { resetDbForTests } from '../src/storage.js';
 import { resetRegistriesForTests } from '../src/registry.js';
 import { resetMarketplaceForTests, signMarketplaceManifest } from '../src/marketplace.js';
 import { resetDomainRouterForTests } from '../src/domains.js';
+import { resetDistributedForTests } from '../src/distributed.js';
+import { resetEventBusForTests } from '../src/events.js';
 import { getSettings } from '../src/config.js';
 import { renderUiClientScript } from '../src/uiClientScript.js';
 import { RedisRateLimitStore } from '../src/rateLimitStore.js';
 import { getEventBus } from '../src/events.js';
-import { getPluginSandbox } from '../src/sandbox.js';
+import { getPluginSandbox, resetSandboxRunnerCircuitForTests } from '../src/sandbox.js';
 import { ListingType } from '../src/types.js';
 
 const execAsync = promisify(exec);
@@ -32,6 +34,9 @@ describe('IUIN v1.0 Evolution (v1.0-A Modularity/CSP/RL + v1.0-C Supply Chain/Py
     resetRegistriesForTests();
     resetMarketplaceForTests();
     resetDomainRouterForTests();
+    resetDistributedForTests();
+    resetEventBusForTests();
+    resetSandboxRunnerCircuitForTests();
   });
 
   it('Serves external /ui-app.js and /docs-app.js with strict iframe-safe CSP headers', async () => {

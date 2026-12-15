@@ -2,7 +2,8 @@ import request from 'supertest';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { resetDbForTests } from '../src/storage.js';
-import { getScheduler, getWorkerPool } from '../src/distributed.js';
+import { getScheduler, getWorkerPool, resetDistributedForTests } from '../src/distributed.js';
+import { resetEventBusForTests } from '../src/events.js';
 
 describe('Track 4 Chaos & Load Resilience', () => {
   const savedEnv = { ...process.env };
@@ -14,11 +15,15 @@ describe('Track 4 Chaos & Load Resilience', () => {
     process.env.REQUIRE_API_KEY = 'false';
     process.env.NODE_ENV = 'test';
     resetDbForTests();
+    resetDistributedForTests();
+    resetEventBusForTests();
   });
 
   afterEach(() => {
     process.env = { ...savedEnv };
     resetDbForTests();
+    resetDistributedForTests();
+    resetEventBusForTests();
   });
 
   it('survives 30+ concurrent mixed API/NLI/WASM requests with zero 5xx errors', async () => {

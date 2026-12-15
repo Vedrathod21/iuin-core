@@ -3,10 +3,13 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { resetDbForTests } from '../src/storage.js';
 import { resetRegistriesForTests } from '../src/registry.js';
+import { resetDistributedForTests } from '../src/distributed.js';
+import { resetEventBusForTests } from '../src/events.js';
+import { resetLoginRateLimitForTests } from '../src/auth.js';
+import { getPluginSandbox, resetSandboxRunnerCircuitForTests } from '../src/sandbox.js';
 import { getSettings } from '../src/config.js';
 import { detectPromptInjection, validateSafeHttpUrl, sanitizeTraceId } from '../src/security.js';
 import { signEnvelope, validateEnvelope } from '../src/uicp.js';
-import { getPluginSandbox } from '../src/sandbox.js';
 import { MessageType } from '../src/types.js';
 
 describe('IUIN Security, RBAC, SSRF, Prompt Defense & UICP Replay Tests', () => {
@@ -17,6 +20,10 @@ describe('IUIN Security, RBAC, SSRF, Prompt Defense & UICP Replay Tests', () => 
     getSettings().api_key = '';
     resetDbForTests();
     resetRegistriesForTests();
+    resetDistributedForTests();
+    resetEventBusForTests();
+    resetLoginRateLimitForTests();
+    resetSandboxRunnerCircuitForTests();
   });
 
   it('Blocks SSRF internal/metadata URLs while permitting public HTTPS URLs', () => {
