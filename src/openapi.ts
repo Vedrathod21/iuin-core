@@ -3,7 +3,7 @@ export function buildOpenApiSpec(version: string) {
     openapi: '3.0.2',
     info: {
       title: 'IUIN Core — Cloud Dynasty',
-      description: 'Infinity Universal Intelligence Network · Core API (v1.0–v1.3 Evolution). List endpoints support dual-mode cursor pagination via ?cursor=&limit=&paginated=true and return X-Total-Count, X-Has-More, and X-Next-Cursor headers.',
+      description: 'Infinity Universal Intelligence Network · Core API (v1.0–v1.4 Evolution). List endpoints support dual-mode cursor pagination via ?cursor=&limit=&paginated=true and return X-Total-Count, X-Has-More, and X-Next-Cursor headers.',
       version,
     },
     paths: {
@@ -130,7 +130,31 @@ export function buildOpenApiSpec(version: string) {
         get: { summary: 'Search Crossref & arXiv scholarly literature', responses: { '200': { description: 'Normalized scholarly references' } } },
       },
       '/v1/verification/scholarly/resolve': {
-        post: { summary: 'Resolve DOI or arXiv identifier/URL into structured scholarly metadata', responses: { '200': { description: 'Resolved scholarly reference' } } },
+        post: { summary: 'Resolve DOI or arXiv identifier/URL into structured scholarly metadata (with TTL cache & backoff)', responses: { '200': { description: 'Resolved scholarly reference' } } },
+      },
+      '/v1/verification/scholarly/cache': {
+        get: { summary: 'Inspect scholarly cache entries, hit rates, TTLs, and provider rate-limit backoff state', responses: { '200': { description: 'Scholarly cache & rate-limit telemetry' } } },
+        delete: { summary: 'Clear cached Crossref/arXiv responses', responses: { '200': { description: 'Cleared cache count' } } },
+      },
+      '/v1/knowledge/lineage': {
+        get: { summary: 'List claim-level SUPPORTS/CONTRADICTS/SUPERSEDES lineage edges (cursor-paginated)', responses: { '200': { description: 'Lineage edges' } } },
+        post: { summary: 'Create or auto-NLI-evaluate a claim-level knowledge lineage edge', responses: { '201': { description: 'Created lineage edge' } } },
+      },
+      '/v1/knowledge/{record_id}/lineage': {
+        get: { summary: 'Inspect version chain and incoming/outgoing claim lineage edges for a knowledge record', responses: { '200': { description: 'Record lineage graph' } } },
+      },
+      '/v1/knowledge/{record_id}/supersede': {
+        post: { summary: 'Create a new versioned knowledge record that supersedes an existing record', responses: { '201': { description: 'Superseded & new record with SUPERSEDES edge' } } },
+      },
+      '/v1/verification/reverify/policies': {
+        get: { summary: 'Get automated knowledge re-verification policy', responses: { '200': { description: 'Re-verification policies' } } },
+        put: { summary: 'Configure automated knowledge re-verification schedule & staleness thresholds', responses: { '200': { description: 'Updated policy' } } },
+      },
+      '/v1/verification/reverify/sweep': {
+        post: { summary: 'Trigger or dry-run an automated knowledge re-verification sweep', responses: { '200': { description: 'Re-verification run summary' } } },
+      },
+      '/v1/verification/reverify/runs': {
+        get: { summary: 'List automated re-verification sweep runs and scheduler status', responses: { '200': { description: 'Scheduler status & run history' } } },
       },
       '/v1/uicp/keys': { get: { summary: 'List per-node Ed25519 signing keys', responses: { '200': { description: 'Signing keys' } } } },
       '/v1/uicp/keys/provision': { post: { summary: 'Provision per-node Ed25519 keypair or register public key', responses: { '201': { description: 'Provisioned key' } } } },

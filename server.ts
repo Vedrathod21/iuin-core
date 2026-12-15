@@ -5,6 +5,7 @@ import { getRedisQueueBridge } from './src/workerRuntime.js';
 import { getNeo4jSync } from './src/neo4j.js';
 import { syncAllPlatformNodesAndConnections } from './src/nodeMesh.js';
 import { startRetentionScheduler, stopRetentionScheduler } from './src/retention.js';
+import { startReverificationScheduler, stopReverificationScheduler } from './src/reverification.js';
 
 const PORT = parseInt(process.env.PORT || process.env.DEFAULT_APP_PORT || '3000', 10) || 3000;
 
@@ -46,6 +47,7 @@ async function bootstrap() {
   const app = createApp();
   const mesh = syncAllPlatformNodesAndConnections();
   startRetentionScheduler();
+  startReverificationScheduler();
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[IUIN Core] Server running at http://0.0.0.0:${PORT}`);
@@ -60,6 +62,7 @@ async function bootstrap() {
     shuttingDown = true;
     console.log(`[IUIN Core] Received ${signal}; draining HTTP connections and closing cluster drivers...`);
     stopRetentionScheduler();
+    stopReverificationScheduler();
 
     const forceTimer = setTimeout(() => {
       console.error('[IUIN Core] Graceful shutdown timed out after 8s; forcing exit.');

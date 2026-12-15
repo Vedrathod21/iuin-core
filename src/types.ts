@@ -582,6 +582,27 @@ export interface KnowledgeRecord {
   metadata: Record<string, any>;
 }
 
+export type KnowledgeLineageRelation = 'SUPPORTS' | 'CONTRADICTS' | 'SUPERSEDES';
+
+export interface KnowledgeLineageEdge {
+  edge_id: string;
+  tenant_id: string;
+  source_record_id: string;
+  source_claim_id?: string | null;
+  source_claim_text: string;
+  target_record_id?: string | null;
+  target_claim_id?: string | null;
+  target_uri?: string | null;
+  target_claim_text: string;
+  relation_type: KnowledgeLineageRelation;
+  confidence: number;
+  rationale: string;
+  verification_id?: string | null;
+  version: number;
+  created_by: string;
+  created_at: string;
+}
+
 export interface WorkerRecord {
   worker_id: string;
   name: string;

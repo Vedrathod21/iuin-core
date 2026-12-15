@@ -53,6 +53,7 @@ export class PostgresStorageAdapter {
           '007_v1_hardening.sql',
           '008_v1_scholarly_grounding.sql',
           '009_v1_1_rag_hardening.sql',
+          '010_v1_4_lineage_scholarly_cache.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -1119,6 +1120,131 @@ export class PostgresStorageAdapter {
           [safeLimit]
         );
     return res.rows.map((r: any) => r.data_json as T);
+  }
+
+  // ---------- v1.4: Knowledge Lineage & Re-Verification ----------
+
+  async upsertKnowledgeLineageEdge(edge: {
+    edge_id: string;
+    tenant_id: string;
+    source_record_id: string;
+    source_claim_id?: string | null;
+    source_claim_text: string;
+    target_record_id?: string | null;
+    target_claim_id?: string | null;
+    target_uri?: string | null;
+    target_claim_text: string;
+    relation_type: string;
+    confidence: number;
+    rationale: string;
+    verification_id?: string | null;
+    version: number;
+    created_by: string;
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO knowledge_lineage_edges
+        (edge_id, tenant_id, source_record_id, source_claim_id, source_claim_text, target_record_id, target_claim_id, target_uri, target_claim_text, relation_type, confidence, rationale, verification_id, version, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::timestamptz)
+       ON CONFLICT (edge_id) DO UPDATE SET
+        confidence = EXCLUDED.confidence,
+        rationale = EXCLUDED.rationale,
+        verification_id = EXCLUDED.verification_id`,
+      [
+        edge.edge_id,
+        edge.tenant_id,
+        edge.source_record_id,
+        edge.source_claim_id || null,
+        edge.source_claim_text,
+        edge.target_record_id || null,
+        edge.target_claim_id || null,
+        edge.target_uri || null,
+        edge.target_claim_text,
+        edge.relation_type,
+        edge.confidence,
+        edge.rationale,
+        edge.verification_id || null,
+        edge.version,
+        edge.created_by,
+        edge.created_at,
+      ]
+    );
+  }
+
+  async upsertReverificationPolicy(policy: {
+    policy_id: string;
+    tenant_id: string;
+    stale_after_hours: number;
+    reverify_interval_minutes: number;
+    max_records_per_run: number;
+    auto_reverify_enabled: boolean;
+    ground_scholarly: boolean;
+    last_run_at: string | null;
+    updated_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO reverification_policies
+        (policy_id, tenant_id, stale_after_hours, reverify_interval_minutes, max_records_per_run, auto_reverify_enabled, ground_scholarly, last_run_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+       ON CONFLICT (tenant_id) DO UPDATE SET
+        stale_after_hours = EXCLUDED.stale_after_hours,
+        reverify_interval_minutes = EXCLUDED.reverify_interval_minutes,
+        max_records_per_run = EXCLUDED.max_records_per_run,
+        auto_reverify_enabled = EXCLUDED.auto_reverify_enabled,
+        ground_scholarly = EXCLUDED.ground_scholarly,
+        last_run_at = EXCLUDED.last_run_at,
+        updated_at = EXCLUDED.updated_at`,
+      [
+        policy.policy_id,
+        policy.tenant_id,
+        policy.stale_after_hours,
+        policy.reverify_interval_minutes,
+        policy.max_records_per_run,
+        policy.auto_reverify_enabled,
+        policy.ground_scholarly,
+        policy.last_run_at,
+        policy.updated_at,
+      ]
+    );
+  }
+
+  async insertReverificationRun(run: {
+    run_id: string;
+    tenant_id: string | null;
+    actor_id: string;
+    dry_run: boolean;
+    checked_count: number;
+    updated_count: number;
+    contradicted_count: number;
+    superseded_count: number;
+    edges_created: number;
+    details: any[];
+    started_at: string;
+    completed_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO reverification_runs
+        (run_id, tenant_id, actor_id, dry_run, checked_count, updated_count, contradicted_count, superseded_count, edges_created, details_json, started_at, completed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::timestamptz, $12::timestamptz)
+       ON CONFLICT (run_id) DO NOTHING`,
+      [
+        run.run_id,
+        run.tenant_id,
+        run.actor_id,
+        run.dry_run,
+        run.checked_count,
+        run.updated_count,
+        run.contradicted_count,
+        run.superseded_count,
+        run.edges_created,
+        JSON.stringify(run.details || []),
+        run.started_at,
+        run.completed_at,
+      ]
+    );
   }
 
   async close(): Promise<void> {

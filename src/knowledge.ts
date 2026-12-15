@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import {
   EvidenceRecord,
   KnowledgeRecord,
+  KnowledgeLineageEdge,
+  KnowledgeLineageRelation,
   VerificationStatus,
   ReproducibilityRecord,
 } from './types.js';
@@ -12,6 +14,7 @@ import { embedTextAsync, EmbeddingProviderName } from './embeddings.js';
 import { getNeo4jSync } from './neo4j.js';
 
 export type EpistemicClass = 'KNOWN' | 'RETRIEVED' | 'INFERRED' | 'UNVERIFIED' | 'VERIFIED';
+export { type KnowledgeLineageEdge, type KnowledgeLineageRelation };
 
 export interface KnowledgeSearchHit {
   record: KnowledgeRecord;
@@ -132,10 +135,18 @@ export class KnowledgeStore {
     }
   }
 
+  persistRecord(rec: KnowledgeRecord, tenantId?: string) {
+    this.saveRecord(rec, tenantId);
+  }
+
   private saveEvidence(ev: EvidenceRecord) {
     getDb()
       .prepare('INSERT OR REPLACE INTO evidence_records (evidence_id, data_json) VALUES (?, ?)')
       .run(ev.evidence_id, JSON.stringify(ev));
+  }
+
+  persistEvidence(ev: EvidenceRecord) {
+    this.saveEvidence(ev);
   }
 
   ingest(
@@ -150,6 +161,10 @@ export class KnowledgeStore {
       sourceUri?: string | null;
       chunkIndex?: number;
       tenantId?: string;
+      supersedesRecordId?: string | null;
+      supersedeRationale?: string;
+      allowDuplicateContent?: boolean;
+      createdBy?: string;
     }
   ): KnowledgeRecord {
     const tenantId = options?.tenantId || 'default';
@@ -160,17 +175,31 @@ export class KnowledgeStore {
       .slice(0, 16);
 
     // Tenant-scoped duplicate detection & versioning
-    const existingRow = getDb()
-      .prepare('SELECT data_json FROM knowledge_records WHERE content_hash = ? AND tenant_id = ? LIMIT 1')
-      .get(contentHash, tenantId) as { data_json: string } | undefined;
-    if (existingRow) {
-      return JSON.parse(existingRow.data_json) as KnowledgeRecord;
+    if (!options?.allowDuplicateContent) {
+      const existingRow = getDb()
+        .prepare('SELECT data_json FROM knowledge_records WHERE content_hash = ? AND tenant_id = ? LIMIT 1')
+        .get(contentHash, tenantId) as { data_json: string } | undefined;
+      if (existingRow) {
+        return JSON.parse(existingRow.data_json) as KnowledgeRecord;
+      }
     }
 
-    const countRow = getDb()
+    const db = getDb();
+    const explicitPrev = options?.supersedesRecordId ? this.get(options.supersedesRecordId, tenantId) : undefined;
+    const prevByTitleRow = !explicitPrev
+      ? (db
+          .prepare('SELECT data_json FROM knowledge_records WHERE title_lower = ? AND tenant_id = ? ORDER BY updated_at DESC LIMIT 1')
+          .get(title.toLowerCase(), tenantId) as { data_json: string } | undefined)
+      : undefined;
+    const prevRecord: KnowledgeRecord | undefined =
+      explicitPrev || (prevByTitleRow ? (JSON.parse(prevByTitleRow.data_json) as KnowledgeRecord) : undefined);
+
+    const countRow = db
       .prepare('SELECT COUNT(*) as c FROM knowledge_records WHERE title_lower = ? AND tenant_id = ?')
       .get(title.toLowerCase(), tenantId) as { c: number };
-    const version = (countRow?.c || 0) + 1;
+    const version = explicitPrev
+      ? Math.max((countRow?.c || 0) + 1, Number(explicitPrev.metadata?.version || 1) + 1)
+      : (countRow?.c || 0) + 1;
 
     const recordId = secureId('know');
     const evidenceIds: string[] = [];
@@ -218,10 +247,39 @@ export class KnowledgeStore {
         epistemic_class: epistemicClass,
         embedding,
         chunk_index: options?.chunkIndex ?? 0,
+        is_latest_version: true,
+        ...(prevRecord ? { supersedes_record_id: prevRecord.record_id } : {}),
       },
     };
 
     this.saveRecord(record, tenantId);
+
+    if (prevRecord && prevRecord.record_id !== record.record_id) {
+      prevRecord.metadata = {
+        ...(prevRecord.metadata || {}),
+        superseded_by: record.record_id,
+        is_latest_version: false,
+      };
+      this.saveRecord(prevRecord, tenantId);
+
+      this.addLineageEdge({
+        tenant_id: tenantId,
+        source_record_id: record.record_id,
+        source_claim_id: evidenceIds[0] || null,
+        source_claim_text: claims[0] || title,
+        target_record_id: prevRecord.record_id,
+        target_claim_id: prevRecord.evidence_ids?.[0] || null,
+        target_claim_text: prevRecord.claims?.[0] || prevRecord.title,
+        relation_type: 'SUPERSEDES',
+        confidence: 1.0,
+        rationale:
+          options?.supersedeRationale ||
+          `Knowledge version ${version} supersedes prior record ${prevRecord.record_id}.`,
+        version,
+        created_by: options?.createdBy || sourceNodeId,
+      });
+    }
+
     return record;
   }
 
@@ -277,6 +335,10 @@ export class KnowledgeStore {
       chunkIndex?: number;
       embeddingProvider?: EmbeddingProviderName;
       tenantId?: string;
+      supersedesRecordId?: string | null;
+      supersedeRationale?: string;
+      allowDuplicateContent?: boolean;
+      createdBy?: string;
     }
   ): Promise<KnowledgeRecord> {
     const rec = this.ingest(title, content, claims, taskId, sourceNodeId, domain, options);
@@ -293,6 +355,71 @@ export class KnowledgeStore {
     };
     this.saveRecord(rec, options?.tenantId);
     return rec;
+  }
+
+  async supersedeRecord(
+    oldRecordId: string,
+    params: {
+      title?: string;
+      content: string;
+      claims?: string[];
+      domain?: string;
+      rationale?: string;
+      epistemic_class?: EpistemicClass;
+      source_uri?: string | null;
+      embedding_provider?: EmbeddingProviderName;
+      actor_id?: string;
+      tenant_id?: string;
+    }
+  ): Promise<{
+    previous_record: KnowledgeRecord;
+    new_record: KnowledgeRecord;
+    edge: KnowledgeLineageEdge | null;
+  }> {
+    const tenantId = params.tenant_id || 'default';
+    const oldRecord = this.get(oldRecordId, tenantId);
+    if (!oldRecord) {
+      throw new Error(`Knowledge record '${oldRecordId}' not found`);
+    }
+
+    const nextTitle = params.title?.trim() || oldRecord.title;
+    const nextClaims = params.claims !== undefined ? params.claims : oldRecord.claims;
+    const nextDomain = params.domain?.trim() || oldRecord.domain;
+    const actor = params.actor_id || 'api';
+
+    const newRecord = await this.ingestAsync(
+      nextTitle,
+      params.content,
+      nextClaims,
+      oldRecord.task_id || null,
+      actor,
+      nextDomain,
+      {
+        epistemicClass: params.epistemic_class || (oldRecord.metadata?.epistemic_class as EpistemicClass) || 'UNVERIFIED',
+        sourceUri: params.source_uri ?? null,
+        embeddingProvider: params.embedding_provider,
+        tenantId,
+        supersedesRecordId: oldRecordId,
+        supersedeRationale: params.rationale || `Explicitly superseded ${oldRecordId}`,
+        allowDuplicateContent: true,
+        createdBy: actor,
+      }
+    );
+
+    const edges = this.listLineageEdges({
+      tenant_id: tenantId,
+      record_id: newRecord.record_id,
+      relation_type: 'SUPERSEDES',
+      limit: 10,
+    });
+    const edge =
+      edges.find((e) => e.source_record_id === newRecord.record_id && e.target_record_id === oldRecordId) || null;
+    const updatedPrev = this.get(oldRecordId, tenantId) || oldRecord;
+    return {
+      previous_record: updatedPrev,
+      new_record: newRecord,
+      edge,
+    };
   }
 
   async ingestDocumentAsync(params: {
@@ -798,29 +925,311 @@ export class KnowledgeStore {
     return this.fuseRrfHits(query, lexicalHits, vectorHits, options);
   }
 
+  addLineageEdge(input: {
+    tenant_id?: string;
+    source_record_id: string;
+    source_claim_id?: string | null;
+    source_claim_text?: string;
+    target_record_id?: string | null;
+    target_claim_id?: string | null;
+    target_uri?: string | null;
+    target_claim_text?: string;
+    relation_type: KnowledgeLineageRelation;
+    confidence?: number;
+    rationale?: string;
+    verification_id?: string | null;
+    version?: number;
+    created_by?: string;
+  }): KnowledgeLineageEdge {
+    const db = getDb();
+    const tenantId = input.tenant_id || 'default';
+    const sourceClaimText = (input.source_claim_text || '').trim().slice(0, 1000);
+    const targetClaimText = (input.target_claim_text || '').trim().slice(0, 1000);
+    const targetRecordId = input.target_record_id || null;
+    const targetUri = input.target_uri || null;
+    const confidence = Math.max(0, Math.min(1, Number(input.confidence ?? 1.0)));
+    const rationale = (input.rationale || '').trim().slice(0, 1000);
+    const createdBy = input.created_by || 'system';
+
+    const existing = db
+      .prepare(
+        `SELECT * FROM knowledge_lineage_edges
+         WHERE tenant_id = ?
+           AND source_record_id = ?
+           AND source_claim_text = ?
+           AND COALESCE(target_record_id, '') = ?
+           AND COALESCE(target_uri, '') = ?
+           AND relation_type = ?
+         LIMIT 1`
+      )
+      .get(
+        tenantId,
+        input.source_record_id,
+        sourceClaimText,
+        targetRecordId || '',
+        targetUri || '',
+        input.relation_type
+      ) as any;
+
+    if (existing) {
+      db.prepare(
+        `UPDATE knowledge_lineage_edges
+         SET confidence = ?, rationale = ?, verification_id = COALESCE(?, verification_id)
+         WHERE edge_id = ?`
+      ).run(confidence, rationale || existing.rationale, input.verification_id || null, existing.edge_id);
+
+      const updated: KnowledgeLineageEdge = {
+        edge_id: existing.edge_id,
+        tenant_id: existing.tenant_id,
+        source_record_id: existing.source_record_id,
+        source_claim_id: existing.source_claim_id,
+        source_claim_text: existing.source_claim_text,
+        target_record_id: existing.target_record_id,
+        target_claim_id: existing.target_claim_id,
+        target_uri: existing.target_uri,
+        target_claim_text: existing.target_claim_text,
+        relation_type: existing.relation_type as KnowledgeLineageRelation,
+        confidence,
+        rationale: rationale || existing.rationale,
+        verification_id: input.verification_id || existing.verification_id,
+        version: Number(existing.version || 1),
+        created_by: existing.created_by,
+        created_at: existing.created_at,
+      };
+      if (isPostgresActive()) {
+        getPostgresAdapter().upsertKnowledgeLineageEdge(updated).catch(() => {});
+      }
+      return updated;
+    }
+
+    const edge: KnowledgeLineageEdge = {
+      edge_id: secureId('edge'),
+      tenant_id: tenantId,
+      source_record_id: input.source_record_id,
+      source_claim_id: input.source_claim_id || null,
+      source_claim_text: sourceClaimText,
+      target_record_id: targetRecordId,
+      target_claim_id: input.target_claim_id || null,
+      target_uri: targetUri,
+      target_claim_text: targetClaimText,
+      relation_type: input.relation_type,
+      confidence: Math.round(confidence * 1000) / 1000,
+      rationale,
+      verification_id: input.verification_id || null,
+      version: Math.max(1, Number(input.version || 1)),
+      created_by: createdBy,
+      created_at: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO knowledge_lineage_edges
+        (edge_id, tenant_id, source_record_id, source_claim_id, source_claim_text, target_record_id, target_claim_id, target_uri, target_claim_text, relation_type, confidence, rationale, verification_id, version, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      edge.edge_id,
+      edge.tenant_id,
+      edge.source_record_id,
+      edge.source_claim_id,
+      edge.source_claim_text,
+      edge.target_record_id,
+      edge.target_claim_id,
+      edge.target_uri,
+      edge.target_claim_text,
+      edge.relation_type,
+      edge.confidence,
+      edge.rationale,
+      edge.verification_id,
+      edge.version,
+      edge.created_by,
+      edge.created_at
+    );
+
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertKnowledgeLineageEdge(edge).catch(() => {});
+    }
+
+    return edge;
+  }
+
+  listLineageEdges(options?: {
+    tenant_id?: string;
+    record_id?: string;
+    relation_type?: KnowledgeLineageRelation;
+    limit?: number;
+  }): KnowledgeLineageEdge[] {
+    const db = getDb();
+    const limit = Math.max(1, Math.min(500, options?.limit ?? 100));
+    const clauses: string[] = [];
+    const params: any[] = [];
+
+    if (options?.tenant_id) {
+      clauses.push('tenant_id = ?');
+      params.push(options.tenant_id);
+    }
+    if (options?.record_id) {
+      clauses.push('(source_record_id = ? OR target_record_id = ?)');
+      params.push(options.record_id, options.record_id);
+    }
+    if (options?.relation_type) {
+      clauses.push('relation_type = ?');
+      params.push(options.relation_type);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    params.push(limit);
+
+    const rows = db
+      .prepare(`SELECT * FROM knowledge_lineage_edges ${whereSql} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params) as any[];
+
+    return rows.map((r) => ({
+      edge_id: r.edge_id,
+      tenant_id: r.tenant_id,
+      source_record_id: r.source_record_id,
+      source_claim_id: r.source_claim_id,
+      source_claim_text: r.source_claim_text,
+      target_record_id: r.target_record_id,
+      target_claim_id: r.target_claim_id,
+      target_uri: r.target_uri,
+      target_claim_text: r.target_claim_text,
+      relation_type: r.relation_type as KnowledgeLineageRelation,
+      confidence: Number(r.confidence),
+      rationale: r.rationale,
+      verification_id: r.verification_id,
+      version: Number(r.version || 1),
+      created_by: r.created_by,
+      created_at: r.created_at,
+    }));
+  }
+
+  getKnowledgeLineage(recordId: string, tenantId?: string) {
+    const record = this.get(recordId, tenantId);
+    if (!record) return null;
+    const resolvedTenant = tenantId || String(record.metadata?.tenant_id || 'default');
+    const edges = this.listLineageEdges({ tenant_id: resolvedTenant, record_id: recordId, limit: 200 });
+
+    const outgoing = edges.filter((e) => e.source_record_id === recordId);
+    const incoming = edges.filter((e) => e.target_record_id === recordId);
+
+    // Build chronological version chain using supersedes_record_id / superseded_by links
+    const visited = new Set<string>([recordId]);
+    const ancestors: KnowledgeRecord[] = [];
+    let curPrevId = record.metadata?.supersedes_record_id as string | undefined;
+    while (curPrevId && !visited.has(curPrevId) && ancestors.length < 25) {
+      visited.add(curPrevId);
+      const prevRec = this.get(curPrevId, resolvedTenant);
+      if (!prevRec) break;
+      ancestors.unshift(prevRec);
+      curPrevId = prevRec.metadata?.supersedes_record_id as string | undefined;
+    }
+
+    const descendants: KnowledgeRecord[] = [];
+    let curNextId = record.metadata?.superseded_by as string | undefined;
+    while (curNextId && !visited.has(curNextId) && descendants.length < 25) {
+      visited.add(curNextId);
+      const nextRec = this.get(curNextId, resolvedTenant);
+      if (!nextRec) break;
+      descendants.push(nextRec);
+      curNextId = nextRec.metadata?.superseded_by as string | undefined;
+    }
+
+    const versionChain = [...ancestors, record, ...descendants].map((r) => ({
+      record_id: r.record_id,
+      title: r.title,
+      version: Number(r.metadata?.version || 1),
+      verification_status: r.verification_status,
+      is_latest_version: r.metadata?.is_latest_version !== false && !r.metadata?.superseded_by,
+      created_at: r.created_at,
+    }));
+
+    return {
+      record_id: record.record_id,
+      title: record.title,
+      version: Number(record.metadata?.version || 1),
+      verification_status: record.verification_status,
+      supersedes_record_id: record.metadata?.supersedes_record_id || null,
+      superseded_by: record.metadata?.superseded_by || null,
+      is_latest_version: record.metadata?.is_latest_version !== false && !record.metadata?.superseded_by,
+      version_chain: versionChain,
+      outgoing_edges: outgoing,
+      incoming_edges: incoming,
+      edges,
+      summary: {
+        supports: edges.filter((e) => e.relation_type === 'SUPPORTS').length,
+        contradicts: edges.filter((e) => e.relation_type === 'CONTRADICTS').length,
+        supersedes: outgoing.filter((e) => e.relation_type === 'SUPERSEDES').length,
+        superseded_by: incoming.filter((e) => e.relation_type === 'SUPERSEDES').length,
+      },
+    };
+  }
+
   async syncToNeo4j(tenantId?: string) {
     const records = this.list(undefined, tenantId);
-    return getNeo4jSync().syncKnowledgeRecords(records, (id) => this.listEvidenceForRecord(id));
+    const lineageEdges = this.listLineageEdges({ tenant_id: tenantId, limit: 300 });
+    return getNeo4jSync().syncKnowledgeRecords(records, (id) => this.listEvidenceForRecord(id), lineageEdges);
   }
 
   buildKnowledgeGraphSnapshot(tenantId?: string) {
     const records = this.list(undefined, tenantId);
-    const nodes: Array<{ id: string; label: string; type: string; status: string }> = [];
-    const edges: Array<{ source: string; relation: string; target: string }> = [];
+    const nodes: Array<{ id: string; label: string; type: string; status: string; version?: number }> = [];
+    const nodeIds = new Set<string>();
+    const edges: Array<{
+      id?: string;
+      source: string;
+      relation: string;
+      target: string;
+      confidence?: number;
+      source_claim_text?: string;
+      target_claim_text?: string;
+      kind?: 'structural' | 'lineage';
+    }> = [];
 
     for (const r of records.slice(0, 50)) {
+      nodeIds.add(r.record_id);
       nodes.push({
         id: r.record_id,
         label: r.title,
         type: r.metadata?.epistemic_class || 'UNVERIFIED',
         status: r.verification_status,
+        version: Number(r.metadata?.version || 1),
       });
-      edges.push({ source: r.record_id, relation: 'IN_DOMAIN', target: r.domain });
+      edges.push({ source: r.record_id, relation: 'IN_DOMAIN', target: r.domain, kind: 'structural' });
       for (const eid of r.evidence_ids.slice(0, 4)) {
-        edges.push({ source: r.record_id, relation: 'HAS_EVIDENCE', target: eid });
+        edges.push({ source: r.record_id, relation: 'HAS_EVIDENCE', target: eid, kind: 'structural' });
       }
     }
-    return { node_count: nodes.length, edge_count: edges.length, nodes, edges };
+
+    const lineageEdges = this.listLineageEdges({ tenant_id: tenantId, limit: 150 });
+    for (const le of lineageEdges) {
+      const targetId = le.target_record_id || le.target_uri || le.edge_id;
+      if (!le.target_record_id && le.target_uri && !nodeIds.has(targetId)) {
+        nodeIds.add(targetId);
+        nodes.push({
+          id: targetId,
+          label: le.target_claim_text ? le.target_claim_text.slice(0, 64) : targetId,
+          type: 'scholarly_source',
+          status: le.relation_type,
+        });
+      }
+      edges.push({
+        id: le.edge_id,
+        source: le.source_record_id,
+        relation: le.relation_type,
+        target: targetId,
+        confidence: le.confidence,
+        source_claim_text: le.source_claim_text,
+        target_claim_text: le.target_claim_text,
+        kind: 'lineage',
+      });
+    }
+
+    return {
+      node_count: nodes.length,
+      edge_count: edges.length,
+      lineage_edge_count: lineageEdges.length,
+      nodes,
+      edges,
+    };
   }
 }
 

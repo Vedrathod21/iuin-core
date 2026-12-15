@@ -108,6 +108,7 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
         'v1.1-b-cursor-hybrid-rag',
         'v1.2-autonomous-critique',
         'v1.3-sandbox-sidecar-cluster',
+        'v1.4-knowledge-lineage-scholarly-cache',
       ],
       region: capturedRegionId,
       timestamp: new Date().toISOString(),

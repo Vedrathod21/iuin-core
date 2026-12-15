@@ -234,6 +234,12 @@ export function runRetentionSweep(options?: {
     [cutoffIso(7)],
     dryRun
   );
+  deleted.expired_scholarly_cache = countOrDelete(
+    'scholarly_cache',
+    'expires_at < ?',
+    [nowIso],
+    dryRun
+  );
 
   for (const pol of policies) {
     if (pol.tasks_ttl_days > 0) {
@@ -382,6 +388,7 @@ export function purgeTenantData(
     { table: 'connections', col: 'tenant_id' },
     { table: 'workflows', col: 'tenant_id' },
     { table: 'knowledge_records', col: 'tenant_id' },
+    { table: 'knowledge_lineage_edges', col: 'tenant_id' },
     { table: 'critique_sessions', col: 'tenant_id' },
     { table: 'nli_verifications', col: 'tenant_id' },
     { table: 'nli_multi_verifications', col: 'tenant_id' },
@@ -393,6 +400,8 @@ export function purgeTenantData(
     { table: 'node_signing_keys', col: 'tenant_id' },
     { table: 'marketplace_listings', col: 'tenant_id' },
     { table: 'retention_policies', col: 'tenant_id' },
+    { table: 'reverification_policies', col: 'tenant_id' },
+    { table: 'reverification_runs', col: 'tenant_id' },
   ];
 
   const deletedCounts: Record<string, number> = {};

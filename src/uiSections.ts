@@ -326,12 +326,18 @@ export function renderControlCenterSections(): string {
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div class="lg:col-span-8 bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 class="text-sm font-semibold text-slate-100">Knowledge & Evidence Triple Topology</h2>
                 <p id="kgGraphMeta" class="text-xs text-slate-400 font-mono-tabular mt-0.5">Loading knowledge graph...</p>
               </div>
-              <button onclick="clearKgFocus()" class="text-xs text-slate-400 hover:text-amber-300">Reset Selection</button>
+              <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular">
+                <span class="text-emerald-400">● SUPPORTS</span>
+                <span class="text-rose-400">● CONTRADICTS</span>
+                <span class="text-amber-400">● SUPERSEDES</span>
+                <span class="text-purple-400">● Scholarly</span>
+                <button onclick="clearKgFocus()" class="text-xs text-slate-400 hover:text-amber-300">Reset Selection</button>
+              </div>
             </div>
             <div id="kgSvgContainer" class="w-full overflow-x-auto bg-[#0b0f17] border border-slate-800 rounded-md p-2">
               <div class="py-24 text-center text-xs text-slate-500">Rendering knowledge graph...</div>
@@ -435,6 +441,17 @@ export function renderControlCenterSections(): string {
             </select>
           </div>
           <div id="scholarlyGroundingOutput" class="hidden p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2"></div>
+          <div class="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div id="scholarlyCacheSummary" class="text-xs font-mono-tabular text-slate-400">
+              Scholarly Cache & Re-Verification Scheduler: loading...
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="clearScholarlyCacheUi()" class="px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-300">Clear Cache</button>
+              <button onclick="runReverificationSweepUi(true)" class="px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Dry-Run Re-Verify</button>
+              <button onclick="runReverificationSweepUi(false)" class="px-3.5 py-1.5 rounded-md border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 text-xs font-medium">Run Re-Verification Sweep</button>
+            </div>
+          </div>
+          <div id="reverifySweepOutput" class="hidden p-3 rounded-md bg-[#0b0f17] border border-slate-800 text-xs font-mono-tabular text-slate-300"></div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">

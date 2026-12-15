@@ -15,13 +15,24 @@ import {
   verifyMultiSourceNli,
   listMultiSourceNliVerifications,
   groundClaimWithScholarlySources,
+  compareAndLinkClaims,
 } from '../verification.js';
 import {
   resolveScholarlyReference,
   searchScholarlyLiterature,
+  getScholarlyCacheStats,
+  clearScholarlyCache,
   ScholarlyProvider,
 } from '../scholarly.js';
-import { VerificationStatus } from '../types.js';
+import {
+  getReverificationPolicy,
+  listReverificationPolicies,
+  upsertReverificationPolicy,
+  runReverificationSweep,
+  listReverificationRuns,
+  getReverificationSchedulerStatus,
+} from '../reverification.js';
+import { KnowledgeLineageRelation, VerificationStatus } from '../types.js';
 import { applyPaginationResponse } from '../pagination.js';
 import { tenantIdOf } from './helpers.js';
 
@@ -74,6 +85,9 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
       domain: z.string().max(80).optional(),
       epistemic_class: z.string().max(60).optional(),
       embedding_provider: z.enum(['gemini', 'ollama', 'openai_compatible', 'local_hash']).optional(),
+      source_uri: z.string().url().max(500).optional(),
+      supersedes_record_id: z.string().max(120).optional(),
+      supersede_rationale: z.string().max(500).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -91,8 +105,12 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
         body.domain || 'general',
         {
           epistemicClass: (body.epistemic_class as any) || 'UNVERIFIED',
+          sourceUri: body.source_uri || null,
           embeddingProvider: body.embedding_provider,
           tenantId: tenantIdOf(req),
+          supersedesRecordId: body.supersedes_record_id || null,
+          supersedeRationale: body.supersede_rationale,
+          createdBy: req.auth?.actor_id || 'api',
         }
       )
     );
@@ -222,6 +240,84 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
     });
   });
 
+  app.get('/v1/knowledge/lineage', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const recordId = typeof req.query.record_id === 'string' && req.query.record_id.trim() ? req.query.record_id.trim() : undefined;
+    const relRaw = typeof req.query.relation_type === 'string' ? req.query.relation_type.trim().toUpperCase() : '';
+    const relationType =
+      relRaw === 'SUPPORTS' || relRaw === 'CONTRADICTS' || relRaw === 'SUPERSEDES'
+        ? (relRaw as KnowledgeLineageRelation)
+        : undefined;
+    const items = getKnowledgeStore().listLineageEdges({
+      tenant_id: tenantIdOf(req),
+      record_id: recordId,
+      relation_type: relationType,
+      limit: 500,
+    });
+    res.json(applyPaginationResponse(res, req, items, 50, (e) => e.created_at, (e) => e.edge_id));
+  });
+
+  app.post('/v1/knowledge/lineage', rbacGuard('operator', 'knowledge:write'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      source_record_id: z.string().min(1).max(120),
+      source_claim_id: z.string().max(120).optional().nullable(),
+      source_claim_text: z.string().max(2000).optional(),
+      target_record_id: z.string().max(120).optional().nullable(),
+      target_claim_id: z.string().max(120).optional().nullable(),
+      target_uri: z.string().url().max(500).optional().nullable(),
+      target_claim_text: z.string().max(2000).optional(),
+      relation_type: z.enum(['SUPPORTS', 'CONTRADICTS', 'SUPERSEDES']).optional(),
+      confidence: z.number().min(0).max(1).optional(),
+      rationale: z.string().max(1000).optional(),
+      auto_nli: z.boolean().optional(),
+      use_llm: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+
+    const data = parsed.data;
+    const tenantId = tenantIdOf(req);
+    const store = getKnowledgeStore();
+    const sourceRec = store.get(data.source_record_id, tenantId);
+    if (!sourceRec) return res.status(404).json({ detail: 'Source knowledge record not found' });
+
+    if (data.target_record_id) {
+      const targetRec = store.get(data.target_record_id, tenantId);
+      if (!targetRec) return res.status(404).json({ detail: 'Target knowledge record not found' });
+    }
+
+    if (data.auto_nli || !data.relation_type) {
+      const result = await compareAndLinkClaims({
+        source_record_id: data.source_record_id,
+        source_claim_text: data.source_claim_text,
+        source_claim_id: data.source_claim_id || null,
+        target_record_id: data.target_record_id || null,
+        target_claim_text: data.target_claim_text,
+        target_claim_id: data.target_claim_id || null,
+        target_uri: data.target_uri || null,
+        tenant_id: tenantId,
+        use_llm: data.use_llm,
+      });
+      return res.status(201).json(result);
+    }
+
+    const edge = store.addLineageEdge({
+      tenant_id: tenantId,
+      source_record_id: data.source_record_id,
+      source_claim_id: data.source_claim_id || null,
+      source_claim_text: data.source_claim_text || sourceRec.claims?.[0] || sourceRec.title,
+      target_record_id: data.target_record_id || null,
+      target_claim_id: data.target_claim_id || null,
+      target_uri: data.target_uri || null,
+      target_claim_text: data.target_claim_text || '',
+      relation_type: data.relation_type,
+      confidence: data.confidence ?? 1.0,
+      rationale: data.rationale || '',
+      version: Number(sourceRec.metadata?.version || 1),
+      created_by: req.auth?.actor_id || 'api',
+    });
+    res.status(201).json({ edge });
+  });
+
   app.get('/v1/knowledge', rbacGuard('readonly'), (req: Request, res: Response) => {
     const store = getKnowledgeStore();
     const tenantId = tenantIdOf(req);
@@ -229,6 +325,52 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
     const q = req.query.q as string | undefined;
     const items = q ? store.search(q, tenantId, domain) : store.list(domain, tenantId);
     res.json(applyPaginationResponse(res, req, items, 50, (r) => r.created_at, (r) => r.record_id));
+  });
+
+  app.get('/v1/knowledge/:record_id/lineage', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const lineage = getKnowledgeStore().getKnowledgeLineage(req.params.record_id, tenantIdOf(req));
+    if (!lineage) return res.status(404).json({ detail: 'Knowledge record not found' });
+    res.json(lineage);
+  });
+
+  app.post('/v1/knowledge/:record_id/supersede', rbacGuard('operator', 'knowledge:write'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      title: z.string().min(1).max(300).optional(),
+      content: z.string().min(1).max(50000),
+      claims: z.array(z.string().max(2000)).max(50).optional(),
+      domain: z.string().max(80).optional(),
+      rationale: z.string().max(1000).optional(),
+      epistemic_class: z.string().max(60).optional(),
+      source_uri: z.string().url().max(500).optional().nullable(),
+      embedding_provider: z.enum(['gemini', 'ollama', 'openai_compatible', 'local_hash']).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+
+    const tenantId = tenantIdOf(req);
+    const actorId = req.auth?.actor_id || 'api';
+    try {
+      const result = await getKnowledgeStore().supersedeRecord(req.params.record_id, {
+        ...parsed.data,
+        epistemic_class: parsed.data.epistemic_class as any,
+        actor_id: actorId,
+        tenant_id: tenantId,
+      });
+      getAuditLog().record(
+        actorId,
+        'KNOWLEDGE_SUPERSEDED',
+        result.new_record.record_id,
+        `Superseded ${req.params.record_id} -> ${result.new_record.record_id} (v${result.new_record.metadata?.version || 2})`,
+        'public',
+        tenantId
+      );
+      res.status(201).json(result);
+    } catch (err: any) {
+      if (String(err?.message || '').includes('not found')) {
+        return res.status(404).json({ detail: err.message });
+      }
+      res.status(400).json({ detail: err?.message || 'Supersede failed' });
+    }
   });
 
   app.get('/v1/knowledge/:record_id', rbacGuard('readonly'), (req: Request, res: Response) => {
@@ -359,9 +501,13 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
       .map((s) => s.trim().toLowerCase())
       .filter((s): s is ScholarlyProvider => s === 'crossref' || s === 'arxiv');
     const limit = Math.min(10, Math.max(1, parseInt(String(req.query.limit || '4'), 10) || 4));
+    const bypassCache = req.query.bypass_cache === 'true';
+    const ttlRaw = req.query.ttl_seconds !== undefined ? parseInt(String(req.query.ttl_seconds), 10) : undefined;
     const results = await searchScholarlyLiterature(q, {
       providers: providers.length > 0 ? providers : ['crossref', 'arxiv'],
       limit,
+      bypass_cache: bypassCache,
+      ttl_seconds: ttlRaw && Number.isFinite(ttlRaw) && ttlRaw > 0 ? ttlRaw : undefined,
     });
     res.json({ query: q, providers: providers.length > 0 ? providers : ['crossref', 'arxiv'], count: results.length, results });
   });
@@ -369,14 +515,110 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
   app.post('/v1/verification/scholarly/resolve', rbacGuard('operator'), async (req: Request, res: Response) => {
     const schema = z.object({
       identifier: z.string().min(3).max(500),
+      bypass_cache: z.boolean().optional(),
+      ttl_seconds: z.number().int().min(1).max(604800).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: 'Valid DOI, arXiv ID, or scholarly URL is required' });
-    const resolved = await resolveScholarlyReference(parsed.data.identifier);
+    const resolved = await resolveScholarlyReference(parsed.data.identifier, {
+      bypass_cache: parsed.data.bypass_cache,
+      ttl_seconds: parsed.data.ttl_seconds,
+    });
     if (!resolved) {
       return res.status(400).json({ detail: 'Could not recognize identifier as a Crossref DOI or arXiv ID' });
     }
     res.json(resolved);
+  });
+
+  app.get('/v1/verification/scholarly/cache', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getScholarlyCacheStats());
+  });
+
+  app.delete('/v1/verification/scholarly/cache', rbacGuard('admin'), (req: Request, res: Response) => {
+    const rawProvider = typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
+    const provider = rawProvider === 'crossref' || rawProvider === 'arxiv' ? (rawProvider as ScholarlyProvider) : undefined;
+    const result = clearScholarlyCache(provider);
+    getAuditLog().record(
+      req.auth?.actor_id || 'admin',
+      'SCHOLARLY_CACHE_CLEARED',
+      provider || 'all',
+      `Cleared ${result.deleted} scholarly cache entries`,
+      'public',
+      tenantIdOf(req)
+    );
+    res.json({ cleared: true, provider: provider || 'all', ...result });
+  });
+
+  app.get('/v1/verification/reverify/policies', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const tenantId = tenantIdOf(req);
+    if (tenantId === 'default' && req.query.all === 'true') {
+      return res.json(listReverificationPolicies());
+    }
+    res.json([getReverificationPolicy(tenantId)]);
+  });
+
+  app.put('/v1/verification/reverify/policies', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      tenant_id: z.string().min(1).max(64).optional(),
+      stale_after_hours: z.number().int().min(0).max(8760).optional(),
+      reverify_interval_minutes: z.number().int().min(1).max(10080).optional(),
+      max_records_per_run: z.number().int().min(1).max(200).optional(),
+      auto_reverify_enabled: z.boolean().optional(),
+      ground_scholarly: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const reqTenant = tenantIdOf(req);
+    const targetTenant = reqTenant === 'default' && parsed.data.tenant_id ? parsed.data.tenant_id : reqTenant;
+    const policy = upsertReverificationPolicy({
+      ...parsed.data,
+      tenant_id: targetTenant,
+      actor_id: req.auth?.actor_id || 'admin',
+    });
+    res.json(policy);
+  });
+
+  app.post('/v1/verification/reverify/sweep', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      tenant_id: z.string().min(1).max(64).optional(),
+      all_tenants: z.boolean().optional(),
+      dry_run: z.boolean().optional(),
+      stale_after_hours: z.number().int().min(0).max(8760).optional(),
+      max_records: z.number().int().min(1).max(200).optional(),
+      record_ids: z.array(z.string().max(120)).max(50).optional(),
+      ground_scholarly: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+
+    const reqTenant = tenantIdOf(req);
+    const effectiveTenant =
+      reqTenant !== 'default'
+        ? reqTenant
+        : parsed.data.all_tenants
+          ? undefined
+          : parsed.data.tenant_id || 'default';
+
+    const run = await runReverificationSweep({
+      tenant_id: effectiveTenant,
+      dry_run: parsed.data.dry_run === true,
+      actor_id: req.auth?.actor_id || 'operator',
+      stale_after_hours: parsed.data.stale_after_hours,
+      max_records: parsed.data.max_records,
+      record_ids: parsed.data.record_ids,
+      ground_scholarly: parsed.data.ground_scholarly,
+    });
+    res.json(run);
+  });
+
+  app.get('/v1/verification/reverify/runs', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+    const tenantId = tenantIdOf(req);
+    const filterTenant = tenantId === 'default' && req.query.all === 'true' ? undefined : tenantId;
+    res.json({
+      scheduler: getReverificationSchedulerStatus(),
+      runs: listReverificationRuns(filterTenant, limit),
+    });
   });
 
   app.post('/v1/verification/nli/ground', rbacGuard('operator'), async (req: Request, res: Response) => {

@@ -701,8 +701,9 @@ export function renderUiClientScript(): string {
     function renderKgGraph() {
       const nodes = (kgCache.nodes || []).slice(0, 32);
       const edges = kgCache.edges || [];
+      const lineageCount = edges.filter(e => e.relation === 'SUPPORTS' || e.relation === 'CONTRADICTS' || e.relation === 'SUPERSEDES').length;
       const meta = document.getElementById('kgGraphMeta');
-      if (meta) meta.textContent = nodes.length + ' entities · ' + edges.length + ' semantic triples · source: ' + (kgCache.source || 'local');
+      if (meta) meta.textContent = nodes.length + ' entities · ' + edges.length + ' edges (' + lineageCount + ' claim lineage) · source: ' + (kgCache.source || 'local');
 
       const box = document.getElementById('kgSvgContainer');
       if (!nodes.length) {
@@ -719,22 +720,34 @@ export function renderUiClientScript(): string {
         pos[nid] = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), node: n, id: nid };
       });
 
+      const edgeColor = (rel) => {
+        if (rel === 'SUPPORTS') return '#10b981';
+        if (rel === 'CONTRADICTS') return '#f43f5e';
+        if (rel === 'SUPERSEDES') return '#f59e0b';
+        return '#475569';
+      };
+
       let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" class="w-full h-auto min-w-[600px]">';
       edges.forEach(e => {
         const p1 = pos[e.source], p2 = pos[e.target];
         if (!p1 || !p2) return;
+        const rel = e.relation || e.label || '';
+        const isLineage = rel === 'SUPPORTS' || rel === 'CONTRADICTS' || rel === 'SUPERSEDES';
         const isSel = selectedKgNode && (e.source === selectedKgNode || e.target === selectedKgNode);
-        const op = selectedKgNode ? (isSel ? '0.95' : '0.15') : '0.55';
-        svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + (isSel ? '#f59e0b' : '#475569') + '" stroke-width="' + (isSel ? '2' : '1.2') + '" stroke-opacity="' + op + '" />';
+        const op = selectedKgNode ? (isSel ? '0.98' : '0.15') : (isLineage ? '0.85' : '0.5');
+        const stroke = isSel && !isLineage ? '#f59e0b' : edgeColor(rel);
+        const dash = rel === 'CONTRADICTS' ? ' stroke-dasharray="4 2"' : '';
+        svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + stroke + '" stroke-width="' + ((isSel || isLineage) ? '2' : '1.2') + '" stroke-opacity="' + op + '"' + dash + ' />';
       });
       Object.values(pos).forEach(p => {
         const isSel = selectedKgNode === p.id;
-        const kind = p.node.kind || 'entity';
-        const col = kind === 'domain' ? '#2dd4bf' : (kind === 'claim' ? '#f59e0b' : '#38bdf8');
+        const kind = p.node.type || p.node.kind || 'entity';
+        const col = kind === 'domain' ? '#2dd4bf' : (kind === 'scholarly_source' ? '#a855f7' : (kind === 'claim' ? '#f59e0b' : '#38bdf8'));
+        const verTag = p.node.version ? (' (v' + p.node.version + ')') : '';
         svg += '<g onclick="inspectKgNode(\\'' + esc(p.id) + '\\')" style="cursor:pointer">';
         if (isSel) svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="none" stroke="#f59e0b" stroke-width="1.5" />';
         svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8" fill="#0b0f17" stroke="' + col + '" stroke-width="2" />';
-        svg += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 18).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="JetBrains Mono, monospace">' + esc(String(p.node.label || p.id).slice(0, 18)) + '</text></g>';
+        svg += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 18).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="JetBrains Mono, monospace">' + esc(String(p.node.label || p.id).slice(0, 16) + verTag) + '</text></g>';
       });
       svg += '</svg>';
       box.innerHTML = svg;
@@ -919,8 +932,76 @@ export function renderUiClientScript(): string {
       }
     }
 
+    async function refreshScholarlyCacheSummary() {
+      const box = document.getElementById('scholarlyCacheSummary');
+      if (!box) return;
+      try {
+        const [cacheRes, runsRes] = await Promise.all([
+          fetch('/v1/verification/scholarly/cache'),
+          fetch('/v1/verification/reverify/runs?limit=5')
+        ]);
+        const c = cacheRes.ok ? await cacheRes.json() : null;
+        const r = runsRes.ok ? await runsRes.json() : null;
+        const lastRun = r && Array.isArray(r.runs) && r.runs.length ? r.runs[0] : null;
+        const cachePart = c
+          ? ('Cache: ' + esc(c.cache?.active_entries ?? 0) + ' active (' + esc(c.stats?.cache_hits ?? 0) + ' hits, ' + esc(c.stats?.rate_limit_backoffs ?? 0) + ' backoffs)')
+          : 'Cache: unavailable';
+        const revPart = lastRun
+          ? ('Last Re-Verify: checked=' + esc(lastRun.checked_count) + ', updated=' + esc(lastRun.updated_count) + ', contradicted=' + esc(lastRun.contradicted_count))
+          : 'Re-Verify: no runs yet';
+        box.textContent = cachePart + ' · ' + revPart;
+      } catch (_) {}
+    }
+
+    async function clearScholarlyCacheUi() {
+      const res = await fetch('/v1/verification/scholarly/cache', { method: 'DELETE' });
+      const data = await res.json();
+      const out = document.getElementById('reverifySweepOutput');
+      if (out) {
+        out.classList.remove('hidden');
+        out.textContent = res.ok ? ('Cleared ' + (data.deleted ?? 0) + ' cached scholarly responses.') : ('Clear cache failed: ' + (data.detail || res.status));
+      }
+      refreshScholarlyCacheSummary();
+    }
+
+    async function runReverificationSweepUi(dryRun) {
+      const out = document.getElementById('reverifySweepOutput');
+      if (out) {
+        out.classList.remove('hidden');
+        out.textContent = (dryRun ? 'Previewing' : 'Running') + ' automated knowledge re-verification sweep...';
+      }
+      try {
+        const res = await fetch('/v1/verification/reverify/sweep', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dry_run: Boolean(dryRun), stale_after_hours: 0 })
+        });
+        const d = await res.json();
+        if (!res.ok) {
+          if (out) out.textContent = 'Re-verification failed: ' + (d.detail || res.status);
+          return;
+        }
+        if (out) {
+          out.innerHTML =
+            '<div class="flex flex-wrap justify-between gap-2 pb-1 border-b border-slate-800">' +
+              '<span class="text-emerald-400">' + (d.dry_run ? 'DRY-RUN' : 'EXECUTED') + ' · ' + esc(d.run_id) + '</span>' +
+              '<span class="text-slate-400">checked=' + esc(d.checked_count) + ' · updated=' + esc(d.updated_count) + ' · contradicted=' + esc(d.contradicted_count) + ' · edges=' + esc(d.edges_created) + '</span>' +
+            '</div>' +
+            '<div class="pt-1 space-y-1">' +
+              (d.details || []).slice(0, 6).map(item =>
+                '<div class="text-[11px] text-slate-300">' + esc(item.record_id) + ' [' + esc(item.outcome) + ']: ' + esc(item.previous_status) + ' -> ' + esc(item.new_status) + ' · ' + esc(item.reason) + '</div>'
+              ).join('') +
+            '</div>';
+        }
+        refreshVerification();
+      } catch (err) {
+        if (out) out.textContent = 'Re-verification error: ' + err.message;
+      }
+    }
+
     async function refreshVerification() {
       try {
+        refreshScholarlyCacheSummary();
         const res = await fetch('/v1/knowledge');
         const items = await res.json();
         renderKnowledgeList(items);
@@ -944,23 +1025,38 @@ export function renderUiClientScript(): string {
       }
       container.innerHTML = items.map(k => {
         const active = k.record_id === selectedKnowledgeId;
+        const ver = k.metadata && k.metadata.version ? ('v' + k.metadata.version) : 'v1';
+        const supTag = k.metadata && k.metadata.superseded_by ? ' · superseded' : '';
         return '<button onclick="loadKnowledgeDetail(\\'' + esc(k.record_id) + '\\')" class="w-full text-left p-4 hover:bg-slate-800/40 transition-colors ' + (active ? 'bg-slate-800/60' : '') + '">' +
           '<div class="font-medium text-sm text-slate-100">' + esc(k.title) + '</div>' +
-          '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(k.record_id) + ' · ' + esc(k.verification_status) + ' · ' + (k.claims ? k.claims.length : 0) + ' claims</div></button>';
+          '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(k.record_id) + ' · ' + esc(ver) + esc(supTag) + ' · ' + esc(k.verification_status) + ' · ' + (k.claims ? k.claims.length : 0) + ' claims</div></button>';
       }).join('');
     }
 
     async function loadKnowledgeDetail(recordId) {
       selectedKnowledgeId = recordId;
-      const res = await fetch('/v1/knowledge/' + encodeURIComponent(recordId));
+      const [res, linRes] = await Promise.all([
+        fetch('/v1/knowledge/' + encodeURIComponent(recordId)),
+        fetch('/v1/knowledge/' + encodeURIComponent(recordId) + '/lineage')
+      ]);
       if (!res.ok) return;
       const rec = await res.json();
+      const lin = linRes.ok ? await linRes.json() : null;
       const panel = document.getElementById('verificationDetailPanel');
+      const verLabel = 'v' + ((rec.metadata && rec.metadata.version) || (lin && lin.version) || 1);
+      const latestTag = (lin && lin.superseded_by) ? ('Superseded by ' + lin.superseded_by) : 'Latest Version';
       let html = '<div class="space-y-6"><div class="pb-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-start justify-between gap-4">';
-      html += '<div><h2 class="text-base font-semibold text-slate-100">' + esc(rec.title) + '</h2>';
-      html += '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(rec.record_id) + ' · Status: ' + esc(rec.verification_status) + '</div></div>';
+      html += '<div><h2 class="text-base font-semibold text-slate-100">' + esc(rec.title) + ' <span class="text-xs font-mono-tabular text-amber-400">(' + esc(verLabel) + ')</span></h2>';
+      html += '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(rec.record_id) + ' · Status: ' + esc(rec.verification_status) + ' · ' + esc(latestTag) + '</div></div>';
       html += '<button onclick="approveFullRecord(\\'' + esc(rec.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0">Sign Off Record</button></div>';
       html += '<p class="text-xs text-slate-300 leading-relaxed">' + esc(rec.content) + '</p>';
+      if (lin && Array.isArray(lin.edges) && lin.edges.length > 0) {
+        html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2"><div class="text-xs font-semibold text-slate-300">Versioned Claim Lineage (' + lin.edges.length + ' edges · supports=' + esc(lin.summary?.supports ?? 0) + ', contradicts=' + esc(lin.summary?.contradicts ?? 0) + ', supersedes=' + esc(lin.summary?.supersedes ?? 0) + ')</div>';
+        html += '<div class="space-y-1">' + lin.edges.slice(0, 6).map(e => {
+          const relCol = e.relation_type === 'SUPPORTS' ? 'text-emerald-400' : (e.relation_type === 'CONTRADICTS' ? 'text-rose-400' : 'text-amber-400');
+          return '<div class="text-[11px] font-mono-tabular text-slate-300"><span class="' + relCol + '">' + esc(e.relation_type) + '</span> (' + Math.round((e.confidence || 0) * 100) + '%) → ' + esc(e.target_record_id || e.target_uri || 'inline') + ' · ' + esc(e.rationale || e.target_claim_text || '') + '</div>';
+        }).join('') + '</div></div>';
+      }
       html += '<div class="space-y-3"><h3 class="text-xs font-semibold text-slate-300">Extracted Claims & Evidence (' + (rec.evidence || []).length + ')</h3>';
       (rec.evidence || []).forEach(ev => {
         const claimText = ev.data && ev.data.claim_text ? ev.data.claim_text : ev.claim_id;

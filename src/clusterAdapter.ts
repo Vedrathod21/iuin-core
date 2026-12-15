@@ -160,6 +160,7 @@ export function getPostgresMigrationSql(): string | null {
     '007_v1_hardening.sql',
     '008_v1_scholarly_grounding.sql',
     '009_v1_1_rag_hardening.sql',
+    '010_v1_4_lineage_scholarly_cache.sql',
   ]) {
     const p = path.join(migDir, extra);
     if (fs.existsSync(p)) {

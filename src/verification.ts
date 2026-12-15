@@ -202,6 +202,7 @@ export {
   verifyCitationUrl,
   computeCitationQualityScore,
   groundClaimWithScholarlySources,
+  compareAndLinkClaims,
   listNliVerifications,
   listMultiSourceNliVerifications,
   getNliMetrics,

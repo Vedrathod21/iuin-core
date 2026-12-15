@@ -490,3 +490,81 @@ class IUINClient:
     def revoke_publisher_key(self, pub_key_id: str) -> Dict[str, Any]:
         return self._request("DELETE", f"/v1/marketplace/publishers/keys/{urllib.parse.quote(pub_key_id)}")
 
+    # v1.4: Versioned Knowledge Lineage, Scholarly Cache & Automated Re-Verification
+    def list_knowledge_lineage(
+        self,
+        record_id: Optional[str] = None,
+        relation_type: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> Any:
+        params: Dict[str, Any] = {}
+        if record_id:
+            params["record_id"] = record_id
+        if relation_type:
+            params["relation_type"] = relation_type
+        if limit is not None:
+            params["limit"] = limit
+        qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+        return self._request("GET", f"/v1/knowledge/lineage{qs}")
+
+    def get_record_lineage(self, record_id: str) -> Dict[str, Any]:
+        return self._request("GET", f"/v1/knowledge/{urllib.parse.quote(record_id)}/lineage")
+
+    def create_lineage_edge(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self._request("POST", "/v1/knowledge/lineage", payload)
+
+    def supersede_knowledge_record(
+        self,
+        record_id: str,
+        content: str,
+        title: Optional[str] = None,
+        claims: Optional[List[str]] = None,
+        domain: Optional[str] = None,
+        rationale: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"content": content}
+        if title is not None:
+            body["title"] = title
+        if claims is not None:
+            body["claims"] = claims
+        if domain is not None:
+            body["domain"] = domain
+        if rationale is not None:
+            body["rationale"] = rationale
+        return self._request("POST", f"/v1/knowledge/{urllib.parse.quote(record_id)}/supersede", body)
+
+    def get_scholarly_cache_stats(self) -> Dict[str, Any]:
+        return self._request("GET", "/v1/verification/scholarly/cache")
+
+    def clear_scholarly_cache(self, provider: Optional[str] = None) -> Dict[str, Any]:
+        qs = f"?{urllib.parse.urlencode({'provider': provider})}" if provider else ""
+        return self._request("DELETE", f"/v1/verification/scholarly/cache{qs}")
+
+    def get_reverification_policies(self, all_tenants: bool = False) -> List[Dict[str, Any]]:
+        qs = "?all=true" if all_tenants else ""
+        return self._request("GET", f"/v1/verification/reverify/policies{qs}")
+
+    def upsert_reverification_policy(self, policy: Dict[str, Any]) -> Dict[str, Any]:
+        return self._request("PUT", "/v1/verification/reverify/policies", policy)
+
+    def run_reverification_sweep(
+        self,
+        tenant_id: Optional[str] = None,
+        dry_run: bool = False,
+        stale_after_hours: Optional[int] = None,
+        record_ids: Optional[List[str]] = None,
+        ground_scholarly: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"dry_run": dry_run}
+        if tenant_id:
+            body["tenant_id"] = tenant_id
+        if stale_after_hours is not None:
+            body["stale_after_hours"] = stale_after_hours
+        if record_ids is not None:
+            body["record_ids"] = record_ids
+        if ground_scholarly is not None:
+            body["ground_scholarly"] = ground_scholarly
+        return self._request("POST", "/v1/verification/reverify/sweep", body)
+
+    def list_reverification_runs(self, limit: int = 30) -> Dict[str, Any]:
+        return self._request("GET", f"/v1/verification/reverify/runs?limit={max(1, limit)}")

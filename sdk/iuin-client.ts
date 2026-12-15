@@ -397,4 +397,102 @@ export class IUINClient {
       method: 'DELETE',
     });
   }
+
+  // v1.4: Versioned Knowledge Lineage, Scholarly Cache & Re-Verification
+  async listKnowledgeLineage(options?: {
+    record_id?: string;
+    relation_type?: 'SUPPORTS' | 'CONTRADICTS' | 'SUPERSEDES';
+    limit?: number;
+    cursor?: string;
+  }) {
+    const params = new URLSearchParams();
+    if (options?.record_id) params.set('record_id', options.record_id);
+    if (options?.relation_type) params.set('relation_type', options.relation_type);
+    if (options?.limit) params.set('limit', String(options.limit));
+    if (options?.cursor) params.set('cursor', options.cursor);
+    const qs = params.toString();
+    return this.requestJson(`/v1/knowledge/lineage${qs ? `?${qs}` : ''}`);
+  }
+
+  async getRecordLineage(recordId: string) {
+    return this.requestJson(`/v1/knowledge/${encodeURIComponent(recordId)}/lineage`);
+  }
+
+  async createLineageEdge(payload: {
+    source_record_id: string;
+    source_claim_text?: string;
+    target_record_id?: string;
+    target_claim_text?: string;
+    target_uri?: string;
+    relation_type?: 'SUPPORTS' | 'CONTRADICTS' | 'SUPERSEDES';
+    confidence?: number;
+    rationale?: string;
+    auto_nli?: boolean;
+  }) {
+    return this.requestJson('/v1/knowledge/lineage', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async supersedeKnowledgeRecord(
+    recordId: string,
+    payload: {
+      title?: string;
+      content: string;
+      claims?: string[];
+      domain?: string;
+      rationale?: string;
+    }
+  ) {
+    return this.requestJson(`/v1/knowledge/${encodeURIComponent(recordId)}/supersede`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getScholarlyCacheStats() {
+    return this.requestJson('/v1/verification/scholarly/cache');
+  }
+
+  async clearScholarlyCache(provider?: 'crossref' | 'arxiv') {
+    const q = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+    return this.requestJson(`/v1/verification/scholarly/cache${q}`, { method: 'DELETE' });
+  }
+
+  async getReverificationPolicies(all: boolean = false) {
+    return this.requestJson(`/v1/verification/reverify/policies${all ? '?all=true' : ''}`);
+  }
+
+  async upsertReverificationPolicy(policy: {
+    tenant_id?: string;
+    stale_after_hours?: number;
+    reverify_interval_minutes?: number;
+    max_records_per_run?: number;
+    auto_reverify_enabled?: boolean;
+    ground_scholarly?: boolean;
+  }) {
+    return this.requestJson('/v1/verification/reverify/policies', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
+    });
+  }
+
+  async runReverificationSweep(options?: {
+    tenant_id?: string;
+    dry_run?: boolean;
+    stale_after_hours?: number;
+    max_records?: number;
+    record_ids?: string[];
+    ground_scholarly?: boolean;
+  }) {
+    return this.requestJson('/v1/verification/reverify/sweep', {
+      method: 'POST',
+      body: JSON.stringify(options || {}),
+    });
+  }
+
+  async listReverificationRuns(limit: number = 30) {
+    return this.requestJson(`/v1/verification/reverify/runs?limit=${Math.max(1, limit)}`);
+  }
 }

@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { embedTextAsync } from './embeddings.js';
-import { cosineSimilarity } from './knowledge.js';
+import { cosineSimilarity, getKnowledgeStore } from './knowledge.js';
+import { KnowledgeLineageEdge } from './types.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { safeFetchExternal, secureId } from './security.js';
@@ -28,6 +29,7 @@ export interface NliVerificationRecord {
   citation_status_code?: number | null;
   citation_quality?: CitationQualityScore;
   scholarly_grounding?: ScholarlyReference | null;
+  lineage_edge?: KnowledgeLineageEdge | null;
   method: 'gemini_nli' | 'deterministic_nli';
   rationale: string;
   created_at: string;
@@ -89,6 +91,7 @@ export interface MultiSourceNliRecord {
   recommended_status: 'SUPPORTED' | 'PARTIALLY_SUPPORTED' | 'CONTRADICTED' | 'INSUFFICIENT_EVIDENCE';
   sources: MultiSourceNliSourceVerdict[];
   source_verdicts: MultiSourceNliSourceVerdict[];
+  lineage_edges_created?: KnowledgeLineageEdge[];
   created_at: string;
 }
 
@@ -454,6 +457,9 @@ export async function verifyClaimNli(params: {
   scholarly_prefetched?: ScholarlyReference | null;
   claim_id?: string | null;
   record_id?: string | null;
+  target_record_id?: string | null;
+  target_claim_id?: string | null;
+  emit_lineage?: boolean;
   tenant_id?: string;
   use_llm?: boolean;
   verify_citation?: boolean;
@@ -588,6 +594,38 @@ export async function verifyClaimNli(params: {
     getPostgresAdapter().insertNliVerification(rec).catch(() => {});
   }
 
+  // Emit claim-level SUPPORTS / CONTRADICTS lineage edge when attached to a knowledge record
+  if (
+    params.record_id &&
+    params.emit_lineage !== false &&
+    (verdict.label === 'entailed' || verdict.label === 'contradicted')
+  ) {
+    try {
+      const targetUri = sourceUri || scholarlyGrounding?.canonical_uri || null;
+      const targetText = scholarlyGrounding?.title
+        ? `${scholarlyGrounding.title}${scholarlyGrounding.abstract ? `: ${scholarlyGrounding.abstract}` : ''}`
+        : evidenceText;
+      const edge = getKnowledgeStore().addLineageEdge({
+        tenant_id: tenantId,
+        source_record_id: params.record_id,
+        source_claim_id: params.claim_id || null,
+        source_claim_text: params.claim_text,
+        target_record_id: params.target_record_id || null,
+        target_claim_id: params.target_claim_id || null,
+        target_uri: targetUri,
+        target_claim_text: targetText.slice(0, 320),
+        relation_type: verdict.label === 'entailed' ? 'SUPPORTS' : 'CONTRADICTS',
+        confidence: verdict.confidence,
+        rationale: verdict.rationale,
+        verification_id: rec.verification_id,
+        created_by: method,
+      });
+      rec.lineage_edge = edge;
+    } catch {
+      // non-fatal if lineage recording fails
+    }
+  }
+
   return rec;
 }
 
@@ -603,6 +641,7 @@ export async function verifyMultiSourceNli(params: {
   const tenantId = params.tenant_id || 'default';
   const cappedSources = params.sources.slice(0, 10);
 
+  const createdEdges: KnowledgeLineageEdge[] = [];
   const sourceVerdicts: MultiSourceNliSourceVerdict[] = await Promise.all(
     cappedSources.map(async (src, idx) => {
       const res = await verifyClaimNli({
@@ -619,6 +658,9 @@ export async function verifyMultiSourceNli(params: {
         use_llm: params.use_llm,
         verify_citation: params.verify_citations,
       });
+      if (res.lineage_edge) {
+        createdEdges.push(res.lineage_edge);
+      }
       const cq = res.citation_quality!;
       const weight = Math.round(res.confidence * (0.4 + 0.6 * cq.overall_score) * 1000) / 1000;
       return {
@@ -690,6 +732,7 @@ export async function verifyMultiSourceNli(params: {
     recommended_status: recommendedStatus,
     sources: sourceVerdicts,
     source_verdicts: sourceVerdicts,
+    lineage_edges_created: createdEdges,
     created_at: new Date().toISOString(),
   };
 
@@ -882,6 +925,56 @@ export async function groundClaimWithScholarlySources(params: {
     providers,
     scholarly_references: resolvedList,
     multi_nli: multiNli,
+  };
+}
+
+export async function compareAndLinkClaims(params: {
+  source_record_id: string;
+  source_claim_text?: string;
+  source_claim_id?: string | null;
+  target_record_id?: string | null;
+  target_claim_text?: string;
+  target_claim_id?: string | null;
+  target_uri?: string | null;
+  tenant_id?: string;
+  use_llm?: boolean;
+}): Promise<{
+  verification: NliVerificationRecord;
+  lineage_edge: KnowledgeLineageEdge | null;
+}> {
+  const store = getKnowledgeStore();
+  const tenantId = params.tenant_id || 'default';
+  const sourceRec = store.get(params.source_record_id, tenantId);
+  const targetRec = params.target_record_id ? store.get(params.target_record_id, tenantId) : undefined;
+
+  const claimText =
+    params.source_claim_text?.trim() ||
+    sourceRec?.claims?.[0] ||
+    sourceRec?.title ||
+    'Knowledge claim';
+  const evidenceText =
+    params.target_claim_text?.trim() ||
+    targetRec?.claims?.[0] ||
+    targetRec?.content ||
+    targetRec?.title ||
+    '';
+
+  const verification = await verifyClaimNli({
+    claim_text: claimText,
+    evidence_text: evidenceText,
+    source_uri: params.target_uri || null,
+    claim_id: params.source_claim_id || null,
+    record_id: params.source_record_id,
+    target_record_id: params.target_record_id || null,
+    target_claim_id: params.target_claim_id || null,
+    tenant_id: tenantId,
+    use_llm: params.use_llm,
+    verify_citation: Boolean(params.target_uri && !evidenceText),
+  });
+
+  return {
+    verification,
+    lineage_edge: verification.lineage_edge || null,
   };
 }
 

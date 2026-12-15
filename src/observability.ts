@@ -11,6 +11,7 @@ import {
 } from './otel.js';
 import { getEmbeddingProviderStatus } from './embeddings.js';
 import { getNliMetrics } from './nli.js';
+import { getScholarlyStats } from './scholarly.js';
 
 interface RouteCounter {
   requests: number;
@@ -87,6 +88,7 @@ class ObservabilityStore {
       otel: getOtelStatus(),
       embeddings: getEmbeddingProviderStatus(),
       nli: getNliMetrics(),
+      scholarly: getScholarlyStats(),
       timestamp: new Date().toISOString(),
     };
   }
@@ -176,6 +178,13 @@ class ObservabilityStore {
       `iuin_nli_verifications_total{label="entailed",region="${region}"} ${nli.entailed}`,
       `iuin_nli_verifications_total{label="neutral",region="${region}"} ${nli.neutral}`,
       `iuin_nli_verifications_total{label="contradicted",region="${region}"} ${nli.contradicted}`,
+      '',
+      '# HELP iuin_scholarly_cache_events_total Crossref & arXiv cache hits/misses and rate-limit backoffs.',
+      '# TYPE iuin_scholarly_cache_events_total counter',
+      `iuin_scholarly_cache_events_total{event="hit",region="${region}"} ${getScholarlyStats().cache_hits}`,
+      `iuin_scholarly_cache_events_total{event="miss",region="${region}"} ${getScholarlyStats().cache_misses}`,
+      `iuin_scholarly_cache_events_total{event="stale_fallback",region="${region}"} ${getScholarlyStats().stale_fallbacks}`,
+      `iuin_scholarly_cache_events_total{event="rate_limit_backoff",region="${region}"} ${getScholarlyStats().rate_limit_backoffs}`,
       '',
       '# HELP iuin_otel_spans_exported_total Total spans exported via OTLP HTTP.',
       '# TYPE iuin_otel_spans_exported_total counter',
