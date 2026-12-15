@@ -264,12 +264,18 @@ export function renderDashboardHtml(): string {
                   Awaiting task dispatch
                 </div>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <a id="btnExportDocx" href="#" class="hidden px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0">
                   Download DOCX
                 </a>
                 <a id="btnExportPdf" href="#" class="hidden px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0">
                   Download PDF
+                </a>
+                <button onclick="archiveActiveTaskArtifact()" id="btnArchiveArtifact" class="hidden px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium transition-colors whitespace-nowrap shrink-0">
+                  Persist Artifact
+                </button>
+                <a id="btnDownloadArchivedArtifact" href="#" class="hidden px-3 py-1.5 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-medium whitespace-nowrap shrink-0">
+                  Saved Artifact ↗
                 </a>
                 <button onclick="toggleRawReport()" id="btnToggleRaw" class="hidden px-3 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:text-amber-400 transition-colors whitespace-nowrap shrink-0">
                   View JSON
@@ -450,12 +456,14 @@ export function renderDashboardHtml(): string {
               Review model claims, attach independent evidence sources, and issue human expert sign-offs before promoting findings to shared knowledge.
             </p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <input id="knowledgeSearchInput" type="text" placeholder="Filter claims or titles..." class="bg-[#111827] border border-slate-700 rounded-md px-3 py-2 text-xs text-slate-100 w-56 focus:outline-none focus:border-amber-400" />
             <button onclick="searchKnowledge()" class="px-3.5 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap">Filter</button>
             <button onclick="refreshVerification()" class="px-3.5 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap">Reset</button>
+            <button onclick="syncKnowledgeToNeo4j()" id="btnSyncNeo4j" class="px-3.5 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium whitespace-nowrap">Sync Neo4j Graph</button>
           </div>
         </div>
+        <div id="neo4jSyncBanner" class="hidden p-3 rounded-md bg-[#111827] border border-slate-800 text-xs font-mono-tabular text-slate-300"></div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <div class="lg:col-span-5 bg-[#111827] border border-slate-800 rounded-lg divide-y divide-slate-800/80">
@@ -843,6 +851,8 @@ export function renderDashboardHtml(): string {
           <div class="flex flex-wrap items-center gap-2">
             <a href="/docs" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">Swagger /docs ↗</a>
             <a href="/openapi.json" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">OpenAPI JSON ↗</a>
+            <a href="/metrics" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">Prometheus /metrics ↗</a>
+            <a href="/v1/otel/spans" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">OTel Spans ↗</a>
             <button onclick="refreshDeveloperView()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Refresh</button>
           </div>
         </div>
@@ -1113,6 +1123,8 @@ export function renderDashboardHtml(): string {
       const subTabs = document.getElementById('reportSubTabs');
       const docxBtn = document.getElementById('btnExportDocx');
       const pdfBtn = document.getElementById('btnExportPdf');
+      const archiveBtn = document.getElementById('btnArchiveArtifact');
+      const archivedLink = document.getElementById('btnDownloadArchivedArtifact');
 
       rawPre.textContent = JSON.stringify(data, null, 2);
       toggleBtn.classList.remove('hidden');
@@ -1126,6 +1138,8 @@ export function renderDashboardHtml(): string {
       subTabs.classList.remove('hidden');
       docxBtn.classList.remove('hidden');
       pdfBtn.classList.remove('hidden');
+      if (archiveBtn) archiveBtn.classList.remove('hidden');
+      if (archivedLink) archivedLink.classList.add('hidden');
       docxBtn.href = '/v1/tasks/' + encodeURIComponent(report.task_id) + '/export/docx';
       pdfBtn.href = '/v1/tasks/' + encodeURIComponent(report.task_id) + '/export/pdf';
 
@@ -1540,6 +1554,37 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    async function archiveActiveTaskArtifact() {
+      const report = activeReportData?.report;
+      if (!report) return;
+      const btn = document.getElementById('btnArchiveArtifact');
+      const link = document.getElementById('btnDownloadArchivedArtifact');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Persisting...';
+      }
+      try {
+        const res = await fetch('/v1/tasks/' + encodeURIComponent(report.task_id) + '/artifacts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ format: 'pdf' })
+        });
+        if (res.ok && link) {
+          const art = await res.json();
+          link.href = '/v1/artifacts/' + encodeURIComponent(art.artifact_id) + '/download';
+          link.textContent = 'Saved (' + esc(art.storage_backend) + ') ↗';
+          link.classList.remove('hidden');
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Persist Artifact';
+        }
+      }
+    }
+
     async function wireAllIuinNodes() {
       const res = await fetch('/v1/network/wire-all', { method: 'POST' });
       if (res.ok) {
@@ -1549,7 +1594,7 @@ export function renderDashboardHtml(): string {
         if (stats) {
           const cat = info.synced_categories || {};
           const breakdown = cat.models
-            ? ' · ' + cat.models + ' models, ' + cat.agents + ' agents, ' + cat.domains + ' domains, ' + cat.workers + ' workers, ' + cat.tools + ' tools, ' + (cat.marketplace_installs || 0) + ' marketplace'
+            ? ' · ' + cat.models + ' models, ' + cat.agents + ' agents, ' + cat.domains + ' domains, ' + cat.workers + ' workers, ' + cat.tools + ' tools, ' + (cat.subsystems || 0) + ' subsystems, ' + (cat.marketplace_installs || 0) + ' marketplace'
             : '';
           stats.textContent = info.total_nodes + ' nodes · ' + info.total_connections + ' UICP links wired (' + info.newly_created + ' added)' + breakdown;
         }
@@ -1667,7 +1712,7 @@ export function renderDashboardHtml(): string {
 
       const cat = networkCache.mesh_summary?.synced_categories;
       const catSummary = cat
-        ? ' · ' + cat.models + ' models · ' + cat.agents + ' agents · ' + cat.domains + ' domains · ' + cat.workers + ' workers · ' + cat.tools + ' tools · ' + (cat.marketplace_installs || 0) + ' plugins'
+        ? ' · ' + cat.models + ' models · ' + cat.agents + ' agents · ' + cat.domains + ' domains · ' + cat.workers + ' workers · ' + cat.tools + ' tools · ' + (cat.subsystems || 0) + ' subsystems · ' + (cat.marketplace_installs || 0) + ' plugins'
         : ' · 9 node types';
       document.getElementById('graphStatsText').textContent =
         allNodes.length + ' nodes · ' + allConns.length + ' active UICP links' + catSummary;
@@ -1879,17 +1924,89 @@ export function renderDashboardHtml(): string {
         html += '<div class="text-xs text-slate-400">' + esc(ev.note) + (ev.source_uri ? ' · Source: ' + esc(ev.source_uri) : '') + '</div>';
 
         html += '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-800/60">';
-        html += '<input id="uri-' + esc(ev.evidence_id) + '" type="text" placeholder="Citation URI (e.g. https://doi.org/...)" value="' + esc(ev.source_uri || '') + '" class="sm:col-span-5 bg-[#111827] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200" />';
+        html += '<input id="uri-' + esc(ev.evidence_id) + '" type="text" placeholder="Citation URI (e.g. https://doi.org/...)" value="' + esc(ev.source_uri || '') + '" class="sm:col-span-4 bg-[#111827] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200" />';
         html += '<input id="note-' + esc(ev.evidence_id) + '" type="text" placeholder="Expert review note" class="sm:col-span-4 bg-[#111827] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200" />';
-        html += '<div class="sm:col-span-3 flex gap-1.5">';
+        html += '<div class="sm:col-span-4 flex gap-1.5">';
+        html += '<button onclick="runClaimNliCheck(\\'' + esc(rec.record_id) + '\\', \\'' + esc(ev.evidence_id) + '\\')" class="py-1.5 px-2.5 rounded border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium whitespace-nowrap">NLI Check</button>';
         html += '<button onclick="reviewEvidenceItem(\\'' + esc(ev.evidence_id) + '\\', \\'SUPPORTED\\')" class="flex-1 py-1.5 px-2 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-medium">Approve</button>';
         html += '<button onclick="reviewEvidenceItem(\\'' + esc(ev.evidence_id) + '\\', \\'CONTRADICTED\\')" class="flex-1 py-1.5 px-2 rounded border border-red-800 hover:bg-red-950/60 text-red-300 text-xs font-medium">Reject</button>';
         html += '</div></div>';
+        html += '<div id="nli-res-' + esc(ev.evidence_id) + '" class="hidden text-[11px] font-mono-tabular p-2 rounded bg-[#111827] border border-slate-800 text-slate-300"></div>';
 
         html += '</div>';
       });
       html += '</div></div>';
       panel.innerHTML = html;
+      panel.dataset.recordContent = rec.content || '';
+      panel.dataset.claimsJson = JSON.stringify((rec.evidence || []).map(e => ({
+        evidence_id: e.evidence_id,
+        claim_id: e.claim_id,
+        claim_text: (e.data && e.data.claim_text) ? e.data.claim_text : e.claim_id
+      })));
+    }
+
+    async function runClaimNliCheck(recordId, evidenceId) {
+      const panel = document.getElementById('verificationDetailPanel');
+      const out = document.getElementById('nli-res-' + evidenceId);
+      if (!panel || !out) return;
+      let claimText = '';
+      let claimId = '';
+      try {
+        const claims = JSON.parse(panel.dataset.claimsJson || '[]');
+        const found = claims.find(c => c.evidence_id === evidenceId);
+        if (found) {
+          claimText = found.claim_text;
+          claimId = found.claim_id;
+        }
+      } catch (_) {}
+      const sourceUri = (document.getElementById('uri-' + evidenceId)?.value || '').trim();
+      out.classList.remove('hidden');
+      out.textContent = 'Running NLI entailment' + (sourceUri ? ' & citation check' : '') + '...';
+      try {
+        const body = {
+          record_id: recordId,
+          claim_id: claimId || evidenceId,
+          claim_text: claimText || 'Verify claim',
+          evidence_text: panel.dataset.recordContent || claimText,
+          verify_citation: Boolean(sourceUri)
+        };
+        if (sourceUri) body.source_uri = sourceUri;
+        const res = await fetch('/v1/verification/nli', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          out.textContent = 'NLI error: ' + (data.detail || 'failed');
+          return;
+        }
+        const citText = data.citation ? ' · Citation: ' + data.citation.status + (data.citation.http_status ? ' (' + data.citation.http_status + ')' : '') : '';
+        out.textContent = 'NLI: ' + data.label + ' (' + Math.round((data.confidence || 0) * 100) + '%) · ' + data.rationale + citText;
+      } catch (err) {
+        out.textContent = 'NLI request failed: ' + err.message;
+      }
+    }
+
+    async function syncKnowledgeToNeo4j() {
+      const banner = document.getElementById('neo4jSyncBanner');
+      const btn = document.getElementById('btnSyncNeo4j');
+      if (btn) btn.disabled = true;
+      if (banner) {
+        banner.classList.remove('hidden');
+        banner.textContent = 'Synchronizing Knowledge & Evidence graph to Neo4j...';
+      }
+      try {
+        const res = await fetch('/v1/knowledge/neo4j/sync', { method: 'POST' });
+        const data = await res.json();
+        if (banner) {
+          banner.textContent = 'Graph Sync (' + (data.mode || 'local_fallback') + '): ' + (data.nodes_synced || 0) + ' records · ' + (data.relationships_synced || 0) + ' relationships synced';
+        }
+      } catch (err) {
+        if (banner) banner.textContent = 'Neo4j sync failed: ' + err.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function approveFullRecord(recordId) {

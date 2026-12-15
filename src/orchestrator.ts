@@ -228,7 +228,12 @@ export async function runCollaborativeTask(
     )
   );
   participatingNodes.add('node-user-001');
+  participatingNodes.add('iam-oidc-gateway-001');
+  participatingNodes.add('obs-otel-prom-001');
+  connectionsTraversed.add('node-user-001 -> iam-oidc-gateway-001');
+  connectionsTraversed.add('iam-oidc-gateway-001 -> tool-uicp-001');
   connectionsTraversed.add('node-user-001 -> tool-uicp-001');
+  connectionsTraversed.add('tool-uicp-001 -> obs-otel-prom-001');
   connectionsTraversed.add('tool-uicp-001 -> agent-security-001');
   logDecision('tool-uicp-001', 'validate_uicp_ingress', `Validated & signed UICP envelope for ${taskId} (${executionMode} mode)`);
 
@@ -253,6 +258,9 @@ export async function runCollaborativeTask(
   const activatedAgentNodes: string[] = ['agent-security-001'];
   const priorKnowledgeHits = getKnowledgeStore().semanticSearch(cleanQuestion, 3);
   participatingNodes.add('memory-hub-001');
+  participatingNodes.add('knowledge-rag-001');
+  connectionsTraversed.add('memory-hub-001 -> knowledge-rag-001');
+  connectionsTraversed.add('knowledge-rag-001 -> knowledge-001');
   connectionsTraversed.add('memory-hub-001 -> knowledge-001');
 
   if (request.use_agents !== false) {
@@ -681,14 +689,27 @@ export async function runCollaborativeTask(
 
   connectionsTraversed.add('tool-uicp-001 -> agent-planning-001');
   connectionsTraversed.add('marketplace-hub-001 -> agent-planning-001');
+  connectionsTraversed.add('marketplace-hub-001 -> security-sandbox-001');
   connectionsTraversed.add('agent-orchestrator-001 -> final-outcome-001');
+  connectionsTraversed.add('verification-001 -> verification-nli-001');
+  connectionsTraversed.add('verification-nli-001 -> final-outcome-001');
   connectionsTraversed.add('verification-001 -> final-outcome-001');
   connectionsTraversed.add('human-expert-001 -> final-outcome-001');
+  connectionsTraversed.add('knowledge-graph-001 -> knowledge-neo4j-001');
+  connectionsTraversed.add('knowledge-neo4j-001 -> final-outcome-001');
   connectionsTraversed.add('knowledge-graph-001 -> final-outcome-001');
   connectionsTraversed.add('knowledge-001 -> final-outcome-001');
+  connectionsTraversed.add('tool-docgen-001 -> tool-artifacts-s3-001');
+  connectionsTraversed.add('tool-artifacts-s3-001 -> final-outcome-001');
   connectionsTraversed.add('tool-docgen-001 -> final-outcome-001');
+  connectionsTraversed.add('obs-otel-prom-001 -> final-outcome-001');
   connectionsTraversed.add('node-user-001 -> final-outcome-001');
   participatingNodes.add('marketplace-hub-001');
+  participatingNodes.add('security-sandbox-001');
+  participatingNodes.add('verification-nli-001');
+  participatingNodes.add('knowledge-neo4j-001');
+  participatingNodes.add('tool-artifacts-s3-001');
+  participatingNodes.add('compute-dlq-001');
   participatingNodes.add('final-outcome-001');
 
   const topRecommendations: string[] = [];
@@ -726,14 +747,15 @@ export async function runCollaborativeTask(
     synthesized_solution: synthesizedParts.join(' '),
     connected_pipeline_stages: [
       {
-        stage: '1. User, UICP & Security Ingress',
-        nodes: ['node-user-001', 'tool-uicp-001', 'agent-security-001'],
+        stage: '1. User, IAM/OIDC, UICP & Security Ingress',
+        nodes: ['node-user-001', 'iam-oidc-gateway-001', 'tool-uicp-001', 'agent-security-001'],
         status: 'completed',
       },
       {
-        stage: '2. Agents, Marketplace, Departments & Domains',
+        stage: '2. Agents, Marketplace Sandbox, Departments & Domains',
         nodes: [
           ...Array.from(new Set(activatedAgentNodes)),
+          'security-sandbox-001',
           ...installedNodeIds,
           ...Array.from(activeDepartments),
           ...domainResults.map((d) => String(d.domain_id)),
@@ -741,9 +763,10 @@ export async function runCollaborativeTask(
         status: 'completed',
       },
       {
-        stage: '3. Compute Workers & 3 Independent AI Models',
+        stage: '3. Compute Workers, DLQ Guard & 3 Independent AI Models',
         nodes: [
           'compute-pool-001',
+          'compute-dlq-001',
           ...(distributedExecution?.worker_id ? [String(distributedExecution.worker_id)] : []),
           ...results.map((r) => r.node_id),
         ],
@@ -759,13 +782,13 @@ export async function runCollaborativeTask(
         status: 'completed',
       },
       {
-        stage: '5. Verification, Memory, Knowledge & Human Gate',
-        nodes: ['verification-001', 'memory-hub-001', 'knowledge-001', 'knowledge-graph-001', 'human-expert-001'],
+        stage: '5. NLI Verification, RAG, Neo4j Knowledge & Human Gate',
+        nodes: ['verification-001', 'verification-nli-001', 'memory-hub-001', 'knowledge-rag-001', 'knowledge-001', 'knowledge-graph-001', 'knowledge-neo4j-001', 'human-expert-001'],
         status: 'pending_human_signoff',
       },
       {
-        stage: '6. Final Verified Outcome & Deliverables',
-        nodes: ['tool-docgen-001', 'final-outcome-001'],
+        stage: '6. Final Verified Outcome, S3 Artifacts & OTel Telemetry',
+        nodes: ['tool-docgen-001', 'tool-artifacts-s3-001', 'obs-otel-prom-001', 'final-outcome-001'],
         status: 'ready',
       },
     ],

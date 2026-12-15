@@ -149,6 +149,7 @@ function buildOpenApiSpec(version: string) {
       '/auth/register': { post: { summary: 'Register user and isolated organization tenant (JWT)', responses: { '201': { description: 'User, org, tokens' } } } },
       '/auth/login': { post: { summary: 'Authenticate user with email & password (JWT)', responses: { '200': { description: 'Session tokens' } } } },
       '/auth/token/refresh': { post: { summary: 'Rotate refresh token and issue fresh JWT pair', responses: { '200': { description: 'Rotated tokens' } } } },
+      '/auth/refresh': { post: { summary: 'Alias for /auth/token/refresh', responses: { '200': { description: 'Rotated tokens' } } } },
       '/auth/logout': { post: { summary: 'Revoke active Bearer JWT session', responses: { '200': { description: 'Logged out' } } } },
       '/auth/me': { get: { summary: 'Get authenticated user & tenant profile', responses: { '200': { description: 'Current identity' } } } },
       '/auth/org': { get: { summary: 'Get current organization metadata', responses: { '200': { description: 'Organization' } } } },
@@ -220,7 +221,8 @@ export function createApp() {
       req.url = '/v1/' + req.url.slice(4);
     } else if (req.url.startsWith('/api/v1/')) {
       req.url = '/v1/' + req.url.slice(8);
-    } else if (req.url.startsWith('/v1/auth/')) {
+    }
+    if (req.url.startsWith('/v1/auth/')) {
       req.url = '/auth/' + req.url.slice(9);
     }
     next();
@@ -547,7 +549,7 @@ export function createApp() {
     }
   });
 
-  app.post('/auth/token/refresh', async (req: Request, res: Response) => {
+  const handleRefreshToken = async (req: Request, res: Response) => {
     const refreshToken = String(req.body?.refresh_token || '').trim();
     const claims = verifyJwt(refreshToken, 'refresh');
     if (!claims) {
@@ -562,7 +564,10 @@ export function createApp() {
       user,
       ...issueSessionTokens(user),
     });
-  });
+  };
+
+  app.post('/auth/token/refresh', handleRefreshToken);
+  app.post('/auth/refresh', handleRefreshToken);
 
   app.post('/auth/logout', rbacGuard(), async (req: Request, res: Response) => {
     const futureExp = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();

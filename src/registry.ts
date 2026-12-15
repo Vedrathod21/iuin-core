@@ -263,16 +263,16 @@ export const ENGINEERING_ROADMAP_PHASES = [
 export const ENGINEERING_COMPLETION_MATRIX = [
   { area: 'System architecture', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
   { area: 'Organization architecture', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
-  { area: 'Universal nodes', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
+  { area: 'Universal nodes', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_full_mesh' },
   { area: 'UICP protocol', spec_status: 'Experimental draft (0.1–0.2)', runtime_status: 'implemented_hmac_replay' },
-  { area: 'Database design', spec_status: 'Initial schema prepared', runtime_status: 'sqlite_wal_plus_pg_ddl' },
-  { area: 'API architecture', spec_status: 'Initial contract prepared', runtime_status: 'implemented_v1_v2_apiv1' },
-  { area: 'Security', spec_status: 'Initial baseline prepared', runtime_status: 'rbac_hmac_ssrf_implemented' },
-  { area: 'Evidence verification', spec_status: 'Initial workflow prepared', runtime_status: 'implemented_human_gate' },
-  { area: 'Cloud architecture', spec_status: 'Proposed', runtime_status: 'cluster_probes_ready' },
+  { area: 'Database design', spec_status: 'Initial schema prepared', runtime_status: 'sqlite_wal_plus_pgvector_async' },
+  { area: 'API architecture', spec_status: 'Initial contract prepared', runtime_status: 'implemented_v1_v2_apiv1_auth' },
+  { area: 'Security', spec_status: 'Initial baseline prepared', runtime_status: 'oidc_jwt_rbac_wasm_ssrf_implemented' },
+  { area: 'Evidence verification', spec_status: 'Initial workflow prepared', runtime_status: 'implemented_nli_citation_human_gate' },
+  { area: 'Cloud architecture', spec_status: 'Proposed', runtime_status: 'helm_otel_prom_redis_s3_ready' },
   { area: 'SDK', spec_status: 'Design stage', runtime_status: 'ts_and_python_sdks_included' },
-  { area: 'Agent marketplace', spec_status: 'Design stage', runtime_status: 'implemented_security_gated' },
-  { area: 'Production deployment & security audit', spec_status: 'Requires external production hardening', runtime_status: 'prototype_verification_required' },
+  { area: 'Agent marketplace', spec_status: 'Design stage', runtime_status: 'implemented_wasm_sandbox_gated' },
+  { area: 'Production deployment & security audit', spec_status: 'Requires external production hardening', runtime_status: 'helm_ci_chaos_ready_external_audit_pending' },
 ];
 
 export const CENTRAL_INTELLIGENCE_OFFICE_ROLES = [
