@@ -1,0 +1,219 @@
+import { getSettings } from './config.js';
+import { ModelResult } from './types.js';
+
+export const MOCK_RESPONSES: Record<string, {
+  findings: string[];
+  risks: string[];
+  recommendations: string[];
+  limitations: string[];
+}> = {
+  'model-a': {
+    findings: [
+      'Multi-model collaboration reduces single-point failure risk.',
+      'Task decomposition enables parallel execution across independent nodes.',
+      'Evidence tracking is essential for reproducibility.',
+    ],
+    risks: [
+      'Model agreement does not guarantee correctness.',
+      'Latency variance across nodes can delay consensus.',
+    ],
+    recommendations: [
+      'Implement independent verification before accepting consensus.',
+      'Use capability-based routing for specialized subtasks.',
+    ],
+    limitations: [
+      'Mock analysis only; real-world model behaviour may differ.',
+    ],
+  },
+  'model-b': {
+    findings: [
+      'Distributed orchestration improves scalability of intelligence networks.',
+      'Cross-model comparison surfaces contradictions that single models miss.',
+      'Human expert review remains critical for high-stakes decisions.',
+    ],
+    risks: [
+      'Prompt injection can corrupt multi-agent pipelines.',
+      'Resource exhaustion under concurrent load.',
+    ],
+    recommendations: [
+      'Sandbox untrusted agent code.',
+      'Record full provenance for every execution.',
+    ],
+    limitations: [
+      'Limited to three-model prototype scope.',
+    ],
+  },
+  'model-c': {
+    findings: [
+      'Open-source protocols enable vendor-neutral collaboration.',
+      'Knowledge graphs support long-term institutional memory.',
+      'Standardised communication protocols are a prerequisite for interoperability.',
+    ],
+    risks: [
+      'Protocol version skew can break node interoperability.',
+      'Unverified knowledge pollution if models write unchecked claims.',
+    ],
+    recommendations: [
+      'Version the UICP protocol strictly.',
+      'Require evidence records before knowledge ingestion.',
+    ],
+    limitations: [
+      'No live external research retrieval in mock mode.',
+    ],
+  },
+};
+
+function parseModelResponse(nodeId: string, modelName: string, text: string, latencyMs: number): ModelResult {
+  const sections: Record<string, string[]> = {
+    findings: [],
+    risks: [],
+    recommendations: [],
+    limitations: [],
+  };
+  let current: string | null = null;
+
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    const upper = line.toUpperCase();
+    if (upper.startsWith('FINDINGS')) {
+      current = 'findings';
+    } else if (upper.startsWith('RISKS')) {
+      current = 'risks';
+    } else if (upper.startsWith('RECOMMENDATIONS')) {
+      current = 'recommendations';
+    } else if (upper.startsWith('LIMITATIONS')) {
+      current = 'limitations';
+    } else if (line.startsWith('-') && current) {
+      sections[current].push(line.replace(/^-\s*/, '').trim());
+    }
+  }
+
+  return {
+    node_id: nodeId,
+    model_name: modelName,
+    status: 'completed',
+    findings: sections.findings.length > 0 ? sections.findings : ['No structured findings extracted.'],
+    risks: sections.risks,
+    recommendations: sections.recommendations,
+    limitations: sections.limitations,
+    raw_text: text,
+    latency_ms: latencyMs,
+  };
+}
+
+export async function executeModel(
+  nodeId: string,
+  modelName: string,
+  baseUrl: string,
+  apiKey: string,
+  title: string,
+  question: string,
+  context?: string,
+  constraints: string[] = []
+): Promise<ModelResult> {
+  const settings = getSettings();
+  const startTime = Date.now();
+
+  if (settings.mock_mode) {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const data = MOCK_RESPONSES[nodeId] || MOCK_RESPONSES['model-a'];
+    return {
+      node_id: nodeId,
+      model_name: modelName,
+      status: 'completed',
+      findings: [...data.findings],
+      risks: [...data.risks],
+      recommendations: [...data.recommendations],
+      limitations: [...data.limitations],
+      raw_text: `[MOCK] Analysis of: ${title}`,
+      latency_ms: 40 + Math.random() * 20,
+    };
+  }
+
+  // Real HTTP execution to OpenAI-compatible endpoint
+  try {
+    const parts = [`Title: ${title}`, `Question: ${question}`];
+    if (context) parts.push(`Context: ${context}`);
+    if (constraints.length > 0) parts.push(`Constraints:\n- ${constraints.join('\n- ')}`);
+    parts.push(
+      'Return sections exactly as:\nFINDINGS:\n- item\nRISKS:\n- item\nRECOMMENDATIONS:\n- item\nLIMITATIONS:\n- item'
+    );
+    const prompt = parts.join('\n\n');
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), settings.request_timeout_seconds * 1000);
+
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: modelName,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are an independent research intelligence node in the Infinity Universal Intelligence Network (IUIN). Respond with structured findings, risks, recommendations and limitations. Be concise and factual.',
+          },
+          { role: 'user', content: prompt },
+        ],
+        temperature: 0.3,
+        max_tokens: 800,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      throw new Error(`Endpoint returned HTTP ${res.status}: ${res.statusText}`);
+    }
+
+    const json = (await res.json()) as any;
+    const text = json.choices?.[0]?.message?.content || '';
+    const latency = Date.now() - startTime;
+    return parseModelResponse(nodeId, modelName, text, latency);
+  } catch (err: any) {
+    return {
+      node_id: nodeId,
+      model_name: modelName,
+      status: 'failed',
+      findings: [],
+      risks: [],
+      recommendations: [],
+      limitations: [],
+      error: err.message || String(err),
+      latency_ms: Date.now() - startTime,
+    };
+  }
+}
+
+export function buildAdapters(): Array<{
+  nodeId: string;
+  modelName: string;
+  baseUrl: string;
+  apiKey: string;
+}> {
+  const settings = getSettings();
+  return [
+    {
+      nodeId: 'model-a',
+      modelName: settings.model_a_name,
+      baseUrl: settings.model_a_base_url,
+      apiKey: settings.model_a_api_key,
+    },
+    {
+      nodeId: 'model-b',
+      modelName: settings.model_b_name,
+      baseUrl: settings.model_b_base_url,
+      apiKey: settings.model_b_api_key,
+    },
+    {
+      nodeId: 'model-c',
+      modelName: settings.model_c_name,
+      baseUrl: settings.model_c_base_url,
+      apiKey: settings.model_c_api_key,
+    },
+  ];
+}

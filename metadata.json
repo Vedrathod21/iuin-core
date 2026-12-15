@@ -1,0 +1,8 @@
+{
+  "name": "IUIN Core - Cloud Dynasty",
+  "description": "Infinity Universal Intelligence Network (IUIN) core collaborative multi-model intelligence engine.",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
