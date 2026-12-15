@@ -444,6 +444,22 @@ export function createApp() {
     res.json({ task_id: updated.task_id, status: updated.status, report: updated });
   });
 
+  app.get('/v1/tasks/:task_id/results', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const report = getTask(req.params.task_id);
+    if (!report) return res.status(404).json({ detail: 'Task not found' });
+    res.json({
+      task_id: report.task_id,
+      status: report.status,
+      human_review_status: report.human_review_status,
+      final_outcome: report.final_outcome || null,
+      model_results: report.model_results,
+      domain_results: report.domain_results || [],
+      comparison: report.comparison || null,
+      verification_notes: report.verification_notes,
+      reproducibility: report.reproducibility || null,
+    });
+  });
+
   app.get('/v1/tasks/:task_id/export/docx', rbacGuard('readonly'), async (req: Request, res: Response) => {
     try {
       const report = getTask(req.params.task_id);
@@ -633,6 +649,17 @@ export function createApp() {
     res.json({ node_id: node.node_id, status: node.status, last_heartbeat: node.last_heartbeat || '' });
   });
 
+  app.get('/v1/nodes/:node_id/capabilities', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const node = getNodeRegistry().get(req.params.node_id);
+    if (!node) return res.status(404).json({ detail: 'Node not found' });
+    const capReg = getCapabilityRegistry();
+    res.json({
+      node_id: node.node_id,
+      capabilities: node.capabilities,
+      schemas: node.capabilities.map((cap) => capReg.get(cap) || { name: cap, version: '1.0', status: 'declared' }),
+    });
+  });
+
   app.get('/v1/network', rbacGuard('readonly'), (_req: Request, res: Response) => {
     getDomainRouter();
     const meshSummary = syncAllPlatformNodesAndConnections();
@@ -718,6 +745,22 @@ export function createApp() {
 
   app.get('/v1/capabilities', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json(getCapabilityRegistry().list());
+  });
+
+  app.post('/v1/capabilities', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      name: z.string().min(2).max(120),
+      version: z.string().max(30).optional(),
+      description: z.string().max(1000).optional(),
+      input_formats: z.array(z.string()).optional(),
+      output_formats: z.array(z.string()).optional(),
+      supported_operations: z.array(z.string()).optional(),
+      resource_requirements: z.record(z.string(), z.any()).optional(),
+      security_permissions: z.array(z.string()).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    res.json(getCapabilityRegistry().register(parsed.data));
   });
 
   app.post('/v1/uicp/validate', rbacGuard('readonly'), (req: Request, res: Response) => {
@@ -901,6 +944,19 @@ export function createApp() {
     res.json(getKnowledgeStore().ingestDocument(parsed.data));
   });
 
+  app.post('/v1/knowledge/documents', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      title: z.string().min(1).max(200),
+      text: z.string().min(10).max(50000),
+      domain: z.string().max(80).optional(),
+      chunk_size: z.number().int().min(200).max(2000).optional(),
+      source_uri: z.string().url().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    res.json(getKnowledgeStore().ingestDocument(parsed.data));
+  });
+
   app.post('/v1/knowledge/ingest-url', rbacGuard('operator'), async (req: Request, res: Response) => {
     const schema = z.object({
       url: z.string().url().max(500),
@@ -924,6 +980,16 @@ export function createApp() {
     res.json(await getKnowledgeStore().semanticSearchAsync(q, topK));
   });
 
+  app.get('/v1/knowledge/search', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json(getKnowledgeStore().list(req.query.domain as string | undefined));
+    if (req.query.mode === 'semantic') {
+      const topK = Math.min(20, Math.max(1, parseInt(String(req.query.top_k || '5'), 10) || 5));
+      return res.json(await getKnowledgeStore().semanticSearchAsync(q, topK));
+    }
+    res.json(getKnowledgeStore().search(q));
+  });
+
   app.get('/v1/knowledge/graph', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json(getKnowledgeStore().buildKnowledgeGraphSnapshot());
   });
@@ -942,7 +1008,7 @@ export function createApp() {
     res.json({ ...record, evidence: store.listEvidenceForRecord(record.record_id) });
   });
 
-  app.post('/v1/knowledge/:record_id/verify', rbacGuard('reviewer'), (req: Request, res: Response) => {
+  const handleRecordVerification = (req: Request, res: Response) => {
     const body = req.body || {};
     const status = String(body.status || VerificationStatus.HUMAN_REVIEWED).toUpperCase() as VerificationStatus;
     if (!Object.values(VerificationStatus).includes(status)) {
@@ -953,7 +1019,7 @@ export function createApp() {
       req.params.record_id,
       status,
       reviewerId,
-      body.review_notes || '',
+      body.review_notes || body.note || '',
       body.source_uri
     );
     if (!updated) return res.status(404).json({ detail: 'Knowledge record not found' });
@@ -963,12 +1029,39 @@ export function createApp() {
         updated.task_id,
         status,
         reviewerId,
-        body.review_notes || ''
+        body.review_notes || body.note || ''
       );
     }
     getAuditLog().record(reviewerId, 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
     res.json({ ...updated, final_outcome: finalizedReport?.final_outcome || null });
+  };
+
+  app.post('/v1/knowledge/:record_id/verify', rbacGuard('reviewer'), handleRecordVerification);
+  app.post('/v1/knowledge/:record_id/review', rbacGuard('reviewer'), handleRecordVerification);
+
+  app.post('/v1/verification/requests', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.title) return res.status(400).json({ detail: 'title is required' });
+    const record = getKnowledgeStore().ingest(
+      body.title,
+      body.content || '',
+      Array.isArray(body.claims) ? body.claims : [],
+      body.task_id,
+      req.auth?.actor_id || 'verification-requester',
+      body.domain || 'general',
+      { epistemicClass: body.epistemic_class || 'UNVERIFIED' }
+    );
+    res.json({ verification_id: record.record_id, ...record });
   });
+
+  app.get('/v1/verification/:record_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const store = getKnowledgeStore();
+    const record = store.get(req.params.record_id);
+    if (!record) return res.status(404).json({ detail: 'Verification record not found' });
+    res.json({ verification_id: record.record_id, ...record, evidence: store.listEvidenceForRecord(record.record_id) });
+  });
+
+  app.post('/v1/verification/:record_id/review', rbacGuard('reviewer'), handleRecordVerification);
 
   app.post('/v1/tasks/:task_id/finalize', rbacGuard('reviewer'), (req: Request, res: Response) => {
     const body = req.body || {};

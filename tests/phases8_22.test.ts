@@ -456,7 +456,67 @@ describe('IUIN Phases 8–22 End-to-End Integration', () => {
     const netAfter = await request(app).get('/v1/network');
     expect(netAfter.body.nodes.some((n: any) => n.node_id === `mkt-node-${pubPlugin.body.listing_id}`)).toBe(false);
   });
+
+  it('Document 04 REST APIs (/api/v1/nodes/:id/capabilities, /capabilities, /tasks/:id/results, /knowledge/documents|search|review, /verification/*) work cleanly', async () => {
+    const app = createApp();
+
+    const capCreate = await request(app).post('/api/v1/capabilities').send({
+      name: 'thermal_cfd',
+      version: '1.0',
+      description: 'Computational fluid dynamics airflow verification',
+      supported_operations: ['airflow_eval'],
+    });
+    expect(capCreate.status).toBe(200);
+    expect(capCreate.body.name).toBe('thermal_cfd');
+
+    const nodeCaps = await request(app).get('/api/v1/nodes/model-a/capabilities');
+    expect(nodeCaps.status).toBe(200);
+    expect(nodeCaps.body.node_id).toBe('model-a');
+    expect(nodeCaps.body.schemas.length).toBeGreaterThan(0);
+
+    const taskRes = await request(app).post('/api/v1/tasks').send({
+      title: 'Doc04 Results Check',
+      question: 'Verify REST /tasks/:id/results and /verification endpoints.',
+      execution_mode: 'mock',
+    });
+    expect(taskRes.status).toBe(200);
+
+    const results = await request(app).get(`/api/v1/tasks/${taskRes.body.task_id}/results`);
+    expect(results.status).toBe(200);
+    expect(results.body.model_results).toHaveLength(3);
+    expect(results.body.final_outcome).toBeTruthy();
+
+    const doc = await request(app).post('/api/v1/knowledge/documents').send({
+      title: 'Doc04 Knowledge Document',
+      text: 'Standardized UICP v0.2 capability routing ensures reproducible execution across distributed model nodes.',
+      domain: 'software_engineering',
+    });
+    expect(doc.status).toBe(200);
+
+    const search = await request(app).get('/api/v1/knowledge/search?q=UICP+capability&mode=semantic');
+    expect(search.status).toBe(200);
+    expect(search.body.length).toBeGreaterThanOrEqual(1);
+
+    const verReq = await request(app).post('/api/v1/verification/requests').send({
+      title: 'Independent Safety Claim Check',
+      content: 'Airflow exchange meets 6 ACH baseline',
+      claims: ['Airflow >= 6 ACH verified'],
+      task_id: taskRes.body.task_id,
+    });
+    expect(verReq.status).toBe(200);
+
+    const verGet = await request(app).get(`/api/v1/verification/${verReq.body.verification_id}`);
+    expect(verGet.status).toBe(200);
+    expect(verGet.body.evidence.length).toBe(1);
+
+    const verRev = await request(app)
+      .post(`/api/v1/verification/${verReq.body.verification_id}/review`)
+      .send({ status: 'HUMAN_REVIEWED', review_notes: 'Approved via Doc04 API' });
+    expect(verRev.status).toBe(200);
+    expect(verRev.body.final_outcome.status).toBe('VERIFIED_FINAL_OUTCOME');
+  });
 });
+
 
 
 
