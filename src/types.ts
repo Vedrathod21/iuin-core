@@ -97,7 +97,9 @@ export interface NodeConnection {
 export interface DepartmentInfo {
   department_id: string;
   name: string;
+  leadership?: string;
   focus: string;
+  responsibilities?: string[];
   lead_node_types: NodeType[];
 }
 
@@ -359,3 +361,14 @@ export interface HealthResponse {
   phases_active: string[];
   timestamp: string;
 }
+
+export interface AuditEvent {
+  event_id: string;
+  actor_node_id: string;
+  action: string;
+  target_id: string;
+  detail: string;
+  classification: string;
+  timestamp: string;
+}
+

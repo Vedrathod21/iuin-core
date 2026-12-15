@@ -5,6 +5,7 @@ import {
   Capability,
   NodeConnection,
   DepartmentInfo,
+  AuditEvent,
 } from './types.js';
 
 function generateId(prefix: string): string {
@@ -15,34 +16,141 @@ export const FIVE_DEPARTMENTS: DepartmentInfo[] = [
   {
     department_id: 'dept-research-innovation',
     name: 'Research & Innovation Department',
+    leadership: 'Chief Research Officer',
     focus: 'Multi-model synthesis, scientific literature review, and experimental frontiers',
+    responsibilities: [
+      'Scientific research & emerging technology evaluation',
+      'Knowledge discovery & feasibility studies',
+      'Cross-model synthesis & publications',
+    ],
     lead_node_types: [NodeType.RESEARCH, NodeType.AI_MODEL, NodeType.KNOWLEDGE],
   },
   {
     department_id: 'dept-concept-design',
     name: 'Concept & Creative Design Department',
+    leadership: 'Chief Design Architect',
     focus: 'Spatial aesthetics, Interior Design, Cafe Design, and human-centered concepts',
+    responsibilities: [
+      'Concept development & architecture design',
+      'Interior & Cafe hospitality experience planning',
+      'Design language & prototype concepts',
+    ],
     lead_node_types: [NodeType.DOMAIN, NodeType.HUMAN],
   },
   {
     department_id: 'dept-technical-engineering',
     name: 'Technical Engineering Department',
+    leadership: 'Chief Technology Officer',
     focus: 'Logic Design, hardware/software architecture, UICP protocol, and compute scaling',
+    responsibilities: [
+      'Software, hardware & RTL/FPGA logic engineering',
+      'Distributed computing & API integration',
+      'CAD/BIM, simulations & technical verification',
+    ],
     lead_node_types: [NodeType.DOMAIN, NodeType.TOOL, NodeType.COMPUTE],
   },
   {
     department_id: 'dept-testing-safety-quality',
     name: 'Testing, Safety & Quality Department',
+    leadership: 'Chief Quality and Security Officer',
     focus: 'Cross-model comparison, evidence verification, human expert sign-off, and reproducibility',
+    responsibilities: [
+      'Evidence verification & standards compliance',
+      'Security assessment & risk management',
+      'Reproducibility & human expert review gates',
+    ],
     lead_node_types: [NodeType.VERIFICATION, NodeType.HUMAN],
   },
   {
     department_id: 'dept-production-pm',
     name: 'Production & Project Management Department',
+    leadership: 'Chief Operations Officer',
     focus: 'Task decomposition, capability routing, distributed scheduling, and marketplace governance',
+    responsibilities: [
+      'Project planning & resource allocation',
+      'Execution monitoring & delivery management',
+      'Open-source agent marketplace operations',
+    ],
     lead_node_types: [NodeType.AI_AGENT, NodeType.COMPUTE],
   },
 ];
+
+export const GOVERNANCE_OFFICES = [
+  'Architecture Review Board',
+  'Open-Source Governance Office',
+  'AI Ethics and Responsible Intelligence Office',
+  'Security and Privacy Office',
+  'Global Research Coordination Office',
+  'Human Expert Advisory Council',
+  'Standards and Interoperability Office',
+];
+
+export const TWELVE_TECHNICAL_LAYERS = [
+  { layer: 1, name: 'User Interface', role: 'Dashboards, collaborative workspace, and human review console' },
+  { layer: 2, name: 'API Gateway', role: 'Authentication, request validation, and external integrations' },
+  { layer: 3, name: 'Orchestration', role: 'Task decomposition, capability coordination, and scheduling' },
+  { layer: 4, name: 'Intelligence', role: 'Multiple independent AI model nodes' },
+  { layer: 5, name: 'Agent', role: 'Specialized AI agent execution' },
+  { layer: 6, name: 'Domain', role: '3 master design teams and 17 universal domain nodes' },
+  { layer: 7, name: 'Human Collaboration', role: 'Human experts, reviewers, and safety sign-offs' },
+  { layer: 8, name: 'Distributed Compute', role: 'Cloud, GPU, and edge worker pool' },
+  { layer: 9, name: 'Knowledge', role: 'Structured claims, evidence records, and shared memory' },
+  { layer: 10, name: 'Verification', role: 'Cross-model comparison, provenance, and quality control' },
+  { layer: 11, name: 'Security & Governance', role: 'Identity, permissions, audit trails, and accountability' },
+  { layer: 12, name: 'Output', role: 'Verified combined reports, designs, and reproducibility digests' },
+];
+
+export const UICP_MODULES = [
+  { code: 'UICP-ID', name: 'Universal Node Identity' },
+  { code: 'UICP-CAP', name: 'Node Capability Declaration' },
+  { code: 'UICP-TASK', name: 'Standardized Task Structure' },
+  { code: 'UICP-MSG', name: 'Node Messaging' },
+  { code: 'UICP-ROUTE', name: 'Intelligent Task Routing' },
+  { code: 'UICP-EVID', name: 'Evidence Tracking' },
+  { code: 'UICP-SEC', name: 'Authentication and Permissions' },
+  { code: 'UICP-RES', name: 'Result Exchange' },
+  { code: 'UICP-VER', name: 'Result Verification' },
+  { code: 'UICP-AUD', name: 'Audit and Reproducibility' },
+];
+
+export class AuditLog {
+  private events: AuditEvent[] = [];
+
+  record(
+    actorNodeId: string,
+    action: string,
+    targetId: string,
+    detail: string,
+    classification: string = 'public'
+  ): AuditEvent {
+    const evt: AuditEvent = {
+      event_id: generateId('audit'),
+      actor_node_id: actorNodeId,
+      action,
+      target_id: targetId,
+      detail,
+      classification,
+      timestamp: new Date().toISOString(),
+    };
+    this.events.push(evt);
+    if (this.events.length > 500) {
+      this.events.shift();
+    }
+    return evt;
+  }
+
+  list(limit: number = 100): AuditEvent[] {
+    return this.events.slice(-limit).reverse();
+  }
+}
+
+let auditLogInstance: AuditLog | null = null;
+export function getAuditLog(): AuditLog {
+  if (!auditLogInstance) {
+    auditLogInstance = new AuditLog();
+  }
+  return auditLogInstance;
+}
 
 export class NodeRegistry {
   private nodes = new Map<string, NodeRecord>();
@@ -319,11 +427,17 @@ export class NodeRegistry {
       created_at: new Date().toISOString(),
     };
     this.connections.set(conn.connection_id, conn);
+    getAuditLog().record(sourceNodeId, 'NODE_CONNECTED', targetNodeId, `Linked via ${relationType} (${conn.protocol})`);
     return conn;
   }
 
   disconnect(connectionId: string): boolean {
-    return this.connections.delete(connectionId);
+    const existing = this.connections.get(connectionId);
+    const removed = this.connections.delete(connectionId);
+    if (removed && existing) {
+      getAuditLog().record(existing.source_node_id, 'NODE_DISCONNECTED', existing.target_node_id, `Removed link ${connectionId}`);
+    }
+    return removed;
   }
 
   listConnections(nodeId?: string): NodeConnection[] {
@@ -354,6 +468,7 @@ export class NodeRegistry {
       updated_at: now,
     };
     this.nodes.set(nodeId, record);
+    getAuditLog().record(record.owner_id, 'NODE_REGISTERED', nodeId, `Registered ${record.node_type} node '${record.name}'`);
 
     // Auto-connect domain nodes to human-architect-001 & research-node-001
     if (record.node_type === NodeType.DOMAIN) {

@@ -290,6 +290,17 @@ export function renderDashboardHtml(): string {
             <div id="networkSvgContainer" class="mt-4 w-full overflow-x-auto bg-[#0b0f17] border border-slate-800/80 rounded-md p-2">
               <div class="py-24 text-center text-xs text-slate-500">Rendering topology...</div>
             </div>
+            <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400 font-mono-tabular">
+              <span><span style="color:#f59e0b">●</span> ai_model</span>
+              <span><span style="color:#38bdf8">●</span> ai_agent</span>
+              <span><span style="color:#10b981">●</span> human</span>
+              <span><span style="color:#a78bfa">●</span> research</span>
+              <span><span style="color:#94a3b8">●</span> tool</span>
+              <span><span style="color:#fb7185">●</span> compute</span>
+              <span><span style="color:#2dd4bf">●</span> domain</span>
+              <span><span style="color:#fbbf24">●</span> knowledge</span>
+              <span><span style="color:#34d399">●</span> verification</span>
+            </div>
           </div>
 
           <div class="lg:col-span-4 bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-5">
@@ -424,6 +435,18 @@ export function renderDashboardHtml(): string {
           <h2 class="text-sm font-semibold text-slate-200 mb-3">03. Specialized Teams & Universal Domains (20 Active Nodes)</h2>
           <div id="domainsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
         </div>
+
+        <!-- Governance Offices & 12 Technical Layers -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-slate-800/80">
+          <div class="lg:col-span-5 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">04. Central Governance Offices</h2>
+            <ul id="governanceOfficesList" class="space-y-1.5 text-xs text-slate-300 list-disc list-inside"></ul>
+          </div>
+          <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">05. Twelve Technical Architecture Layers</h2>
+            <div id="technicalLayersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
+          </div>
+        </div>
       </section>
 
       <!-- VIEW 5: UICP & REPRODUCIBILITY -->
@@ -466,6 +489,22 @@ export function renderDashboardHtml(): string {
             </p>
             <div id="reproList" class="space-y-3 max-h-80 overflow-y-auto text-xs">
               <div class="text-slate-500 py-8 text-center">No reproducibility records yet. Run a Collaborative Research task to generate one.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div class="lg:col-span-4 bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">UICP/0.1 Protocol Modules</h2>
+            <div id="uicpModulesList" class="space-y-2 text-xs"></div>
+          </div>
+          <div class="lg:col-span-8 bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-slate-100">Governance & Security Audit Trail</h2>
+              <button onclick="refreshReproducibility()" class="text-xs text-amber-400 hover:underline">Refresh</button>
+            </div>
+            <div id="auditLogList" class="space-y-2 max-h-72 overflow-y-auto text-xs">
+              <div class="text-slate-500 py-4">Loading audit trail...</div>
             </div>
           </div>
         </div>
@@ -727,6 +766,51 @@ export function renderDashboardHtml(): string {
         html += '</div></div>';
       }
 
+      // Cross-Model Comparison (Agreements & Disagreements)
+      if (report.comparison) {
+        const common = report.comparison.common_findings || [];
+        const conflicts = report.comparison.conflicts || [];
+        html += '<div class="pt-4 border-t border-slate-800/80">';
+        html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Cross-Model Comparison Engine</span>';
+        html += '<span class="text-xs font-mono-tabular text-amber-400">Agreement Score: ' + report.comparison.agreement_score + '</span></div>';
+        html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
+        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
+        html += '<div class="font-semibold text-emerald-400">Shared Agreements (' + common.length + ')</div>';
+        if (common.length) {
+          html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
+          common.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
+          html += '</ul>';
+        } else {
+          html += '<p class="text-slate-500">No exact overlapping themes detected across all three models.</p>';
+        }
+        html += '</div>';
+        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
+        html += '<div class="font-semibold text-amber-400">Disagreements & Open Tensions (' + conflicts.length + ')</div>';
+        if (conflicts.length) {
+          html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
+          conflicts.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
+          html += '</ul>';
+        } else {
+          html += '<p class="text-slate-500">No direct factual contradictions flagged; review individual unique findings.</p>';
+        }
+        html += '</div></div></div>';
+      }
+
+      // Intelligent Task Decomposition
+      if (report.agent_plan && report.agent_plan.subtasks && report.agent_plan.subtasks.length > 0) {
+        html += '<div class="pt-4 border-t border-slate-800/80">';
+        html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Task Decomposition (' + report.agent_plan.subtask_count + ' Subtasks)</span>';
+        html += '<span class="text-xs font-mono-tabular text-slate-400">' + esc(report.agent_plan.strategy) + '</span></div>';
+        html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">';
+        report.agent_plan.subtasks.forEach(st => {
+          html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1">';
+          html += '<div class="flex items-center justify-between gap-2"><span class="font-medium text-slate-100">' + esc(st.title) + '</span><span class="font-mono-tabular text-amber-400 shrink-0">' + esc(st.required_capability) + '</span></div>';
+          html += '<p class="text-slate-400">' + esc(st.description) + '</p>';
+          html += '</div>';
+        });
+        html += '</div></div>';
+      }
+
       // Auto-Detected Domain Teams
       if (report.domain_results && report.domain_results.length > 0) {
         html += '<div class="pt-4 border-t border-slate-800/80">';
@@ -744,10 +828,10 @@ export function renderDashboardHtml(): string {
         html += '</div></div>';
       }
 
-      // Transparent Decision Log & Reproducibility
+      // Transparent Decision Log, UICP Trace & Reproducibility
       if (report.decision_log && report.decision_log.length > 0) {
         html += '<div class="pt-4 border-t border-slate-800/80">';
-        html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Transparent Decision Trail & Node Handoffs</span>';
+        html += '<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><span class="text-xs font-medium text-slate-300">Transparent Decision Trail & UICP/0.1 Handoffs (' + (report.uicp_trace ? report.uicp_trace.length : 0) + ' envelopes)</span>';
         if (report.reproducibility) {
           html += '<span class="text-xs text-slate-400 font-mono-tabular">SHA-256: ' + esc(report.reproducibility.input_hash) + '</span>';
         }
@@ -902,23 +986,33 @@ export function renderDashboardHtml(): string {
       });
       document.getElementById('nodeTableBody').innerHTML = tblHtml;
 
-      // Render SVG Topology Graph (show core + filtered up to 24 nodes for visual clarity)
-      const graphNodes = filteredNodes.slice(0, 24);
+      // Render Dual-Ring SVG Topology Graph (Core Nodes inner ring, Domain Nodes outer ring)
+      const graphNodes = filteredNodes;
       const graphIds = new Set(graphNodes.map(n => n.node_id));
-      const width = 760;
-      const height = 420;
+      const width = 820;
+      const height = 490;
       const cx = width / 2;
       const cy = height / 2;
-      const radius = 155;
       const pos = {};
 
-      graphNodes.forEach((n, i) => {
-        const angle = (2 * Math.PI * i) / Math.max(graphNodes.length, 1) - Math.PI / 2;
-        pos[n.node_id] = {
-          x: cx + radius * Math.cos(angle),
-          y: cy + radius * Math.sin(angle)
-        };
-      });
+      const coreNodes = graphNodes.filter(n => n.node_type !== 'domain');
+      const domainNodes = graphNodes.filter(n => n.node_type === 'domain');
+
+      if (coreNodes.length > 0 && domainNodes.length > 0) {
+        coreNodes.forEach((n, i) => {
+          const angle = (2 * Math.PI * i) / coreNodes.length - Math.PI / 2;
+          pos[n.node_id] = { x: cx + 115 * Math.cos(angle), y: cy + 115 * Math.sin(angle) };
+        });
+        domainNodes.forEach((n, i) => {
+          const angle = (2 * Math.PI * i) / domainNodes.length - Math.PI / 2;
+          pos[n.node_id] = { x: cx + 210 * Math.cos(angle), y: cy + 210 * Math.sin(angle) };
+        });
+      } else {
+        graphNodes.forEach((n, i) => {
+          const angle = (2 * Math.PI * i) / Math.max(graphNodes.length, 1) - Math.PI / 2;
+          pos[n.node_id] = { x: cx + 185 * Math.cos(angle), y: cy + 185 * Math.sin(angle) };
+        });
+      }
 
       const typeColors = {
         ai_model: '#f59e0b',
@@ -932,24 +1026,26 @@ export function renderDashboardHtml(): string {
         verification: '#34d399'
       };
 
-      let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" class="w-full h-auto min-w-[600px]">';
+      let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" class="w-full h-auto min-w-[640px]">';
       // Draw edges
       allConns.forEach(c => {
         if (graphIds.has(c.source_node_id) && graphIds.has(c.target_node_id)) {
           const p1 = pos[c.source_node_id];
           const p2 = pos[c.target_node_id];
-          svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="#334155" stroke-width="1.2" stroke-opacity="0.85" />';
+          svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="#334155" stroke-width="1" stroke-opacity="0.65" />';
         }
       });
       // Draw nodes
       graphNodes.forEach(n => {
         const p = pos[n.node_id];
         const color = typeColors[n.node_type] || '#cbd5e1';
-        svg += '<g>';
-        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="10" fill="#0b0f17" stroke="' + color + '" stroke-width="2" />';
-        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.5" fill="' + color + '" />';
-        const labelY = p.y > cy ? p.y + 22 : p.y - 16;
-        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">' + esc(n.node_id) + '</text>';
+        const rOuter = n.node_type === 'domain' ? 7 : 9;
+        svg += '<g><title>' + esc(n.name) + ' (' + esc(n.node_id) + ')</title>';
+        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + rOuter + '" fill="#0b0f17" stroke="' + color + '" stroke-width="2" />';
+        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3" fill="' + color + '" />';
+        const labelY = p.y > cy ? p.y + 18 : p.y - 13;
+        const shortId = n.node_id.replace('domain-', 'dom-').replace('-001', '');
+        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-family="JetBrains Mono, monospace">' + esc(shortId) + '</text>';
         svg += '</g>';
       });
       svg += '</svg>';
@@ -1073,8 +1169,9 @@ export function renderDashboardHtml(): string {
     // ---------- VIEW 4: DEPARTMENTS & UNIVERSAL DOMAINS ----------
     async function refreshDomainsView() {
       try {
-        const [deptRes, domRes] = await Promise.all([fetch('/v1/departments'), fetch('/v1/domains')]);
-        const depts = await deptRes.json();
+        const [bpRes, domRes] = await Promise.all([fetch('/v1/blueprint'), fetch('/v1/domains')]);
+        const bp = await bpRes.json();
+        const depts = bp.departments || [];
         const domains = await domRes.json();
 
         let dHtml = '';
@@ -1082,10 +1179,27 @@ export function renderDashboardHtml(): string {
           dHtml += '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-2">';
           dHtml += '<div class="text-xs font-mono-tabular text-amber-400">0' + (idx + 1) + '</div>';
           dHtml += '<div class="text-sm font-semibold text-slate-100">' + esc(d.name) + '</div>';
+          if (d.leadership) {
+            dHtml += '<div class="text-xs text-slate-300 font-medium">' + esc(d.leadership) + '</div>';
+          }
           dHtml += '<p class="text-xs text-slate-400 leading-relaxed">' + esc(d.focus) + '</p>';
           dHtml += '</div>';
         });
         document.getElementById('departmentsGrid').innerHTML = dHtml;
+
+        let govHtml = '';
+        (bp.governance_offices || []).forEach(g => {
+          govHtml += '<li>' + esc(g) + '</li>';
+        });
+        document.getElementById('governanceOfficesList').innerHTML = govHtml;
+
+        let layerHtml = '';
+        (bp.technical_layers || []).forEach(l => {
+          layerHtml += '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80">';
+          layerHtml += '<div class="font-mono-tabular text-amber-400">L' + String(l.layer).padStart(2, '0') + ' · ' + esc(l.name) + '</div>';
+          layerHtml += '<div class="text-slate-400 mt-0.5">' + esc(l.role) + '</div></div>';
+        });
+        document.getElementById('technicalLayersGrid').innerHTML = layerHtml;
 
         const sel = document.getElementById('domainSelect');
         let optHtml = '';
@@ -1158,22 +1272,45 @@ export function renderDashboardHtml(): string {
     }
 
     async function refreshReproducibility() {
-      const res = await fetch('/v1/reproducibility');
-      const items = await res.json();
+      const [repRes, bpRes, audRes] = await Promise.all([
+        fetch('/v1/reproducibility'),
+        fetch('/v1/blueprint'),
+        fetch('/v1/audit?limit=30')
+      ]);
+      const items = await repRes.json();
+      const bp = await bpRes.json();
+      const audits = await audRes.json();
+
       const container = document.getElementById('reproList');
       if (!items.length) {
         container.innerHTML = '<div class="text-slate-500 py-8 text-center">No reproducibility records yet. Run a Collaborative Research task to generate one.</div>';
-        return;
+      } else {
+        let html = '';
+        items.slice().reverse().forEach(r => {
+          html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5">';
+          html += '<div class="flex items-center justify-between font-mono-tabular"><span class="text-slate-100 font-medium">' + esc(r.task_id) + '</span><span class="text-amber-400">SHA-256: ' + esc(r.input_hash) + '</span></div>';
+          html += '<div class="text-slate-400">Nodes: ' + esc(r.participating_nodes.join(', ')) + '</div>';
+          html += '<div class="text-slate-500 font-mono-tabular">' + r.connections_traversed.length + ' connections traversed · ' + esc(r.created_at) + '</div>';
+          html += '</div>';
+        });
+        container.innerHTML = html;
       }
-      let html = '';
-      items.slice().reverse().forEach(r => {
-        html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5">';
-        html += '<div class="flex items-center justify-between font-mono-tabular"><span class="text-slate-100 font-medium">' + esc(r.task_id) + '</span><span class="text-amber-400">SHA-256: ' + esc(r.input_hash) + '</span></div>';
-        html += '<div class="text-slate-400">Nodes: ' + esc(r.participating_nodes.join(', ')) + '</div>';
-        html += '<div class="text-slate-500 font-mono-tabular">' + r.connections_traversed.length + ' connections traversed · ' + esc(r.created_at) + '</div>';
-        html += '</div>';
+
+      let modHtml = '';
+      (bp.uicp_modules || []).forEach(m => {
+        modHtml += '<div class="flex items-center justify-between p-2 rounded bg-[#0b0f17] border border-slate-800/80">';
+        modHtml += '<span class="font-mono-tabular text-amber-400">' + esc(m.code) + '</span>';
+        modHtml += '<span class="text-slate-300">' + esc(m.name) + '</span></div>';
       });
-      container.innerHTML = html;
+      document.getElementById('uicpModulesList').innerHTML = modHtml;
+
+      let audHtml = '';
+      audits.forEach(a => {
+        audHtml += '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">';
+        audHtml += '<div><span class="font-mono-tabular text-emerald-400">' + esc(a.action) + '</span> · <span class="text-slate-200">' + esc(a.detail) + '</span></div>';
+        audHtml += '<span class="font-mono-tabular text-slate-500 shrink-0">' + esc(a.actor_node_id) + '</span></div>';
+      });
+      document.getElementById('auditLogList').innerHTML = audHtml || '<div class="text-slate-500 py-4">No audit events recorded yet.</div>';
     }
 
     // ---------- VIEW 6: COMPUTE & MARKETPLACE ----------

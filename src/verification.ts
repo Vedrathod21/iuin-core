@@ -75,16 +75,33 @@ export function compareResults(results: ModelResult[]): ComparisonSummary {
     }
   }
 
+  const conflicts: string[] = [];
+  const negativeMarkers = ['not ', 'never ', 'cannot ', 'avoid ', 'risk', 'conflict', 'fail', 'insufficient', 'unverified', 'limit'];
+
+  // Flag unique model findings that highlight distinct perspectives or caution/risk divergences
+  for (const r of completed) {
+    const modelUnique = unique[r.node_id] || [];
+    for (const item of modelUnique.slice(0, 2)) {
+      const lower = item.toLowerCase();
+      const hasTension = negativeMarkers.some((m) => lower.includes(m));
+      if (hasTension || completed.length > 1) {
+        conflicts.push(
+          `[${r.node_id}] ${hasTension ? 'Caution/divergence' : 'Unconfirmed unique claim'}: ${item}`
+        );
+      }
+    }
+  }
+
   const notes = [
-    'Comparison uses lexical overlap only (prototype limitation).',
-    'Semantic contradiction detection and independent evidence retrieval are future milestones.',
+    'Comparison uses lexical overlap and divergence heuristics (prototype limitation).',
+    'Semantic contradiction detection and independent evidence retrieval require human verification.',
     'Model agreement is not proof of truth.',
   ];
 
   return {
     common_findings: common,
     unique_findings: unique,
-    conflicts: [],
+    conflicts: conflicts.slice(0, 6),
     agreement_score: Math.round(agreement * 1000) / 1000,
     notes,
   };

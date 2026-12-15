@@ -1,7 +1,15 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { getSettings } from './src/config.js';
-import { getNodeRegistry, getCapabilityRegistry, FIVE_DEPARTMENTS } from './src/registry.js';
+import {
+  getNodeRegistry,
+  getCapabilityRegistry,
+  FIVE_DEPARTMENTS,
+  GOVERNANCE_OFFICES,
+  TWELVE_TECHNICAL_LAYERS,
+  UICP_MODULES,
+  getAuditLog,
+} from './src/registry.js';
 import { validateEnvelope, createTaskRequest } from './src/uicp.js';
 import { getAgentRouter } from './src/agents.js';
 import { getKnowledgeStore } from './src/knowledge.js';
@@ -133,6 +141,8 @@ app.get('/docs', (req: Request, res: Response) => {
           '/v1/nodes/{node_id}/heartbeat': { post: { summary: 'Send node heartbeat', responses: { '200': { description: 'Heartbeat response' } } } },
           '/v1/network': { get: { summary: 'Full 9-node-type network graph snapshot', responses: { '200': { description: 'Network snapshot' } } } },
           '/v1/departments': { get: { summary: 'List 5 major departments', responses: { '200': { description: 'Departments list' } } } },
+          '/v1/blueprint': { get: { summary: 'IUIN Master Blueprint governance, layers, and UICP modules', responses: { '200': { description: 'Blueprint reference' } } } },
+          '/v1/audit': { get: { summary: 'System audit event log', responses: { '200': { description: 'Audit events' } } } },
           '/v1/connections': {
             get: { summary: 'List UICP node connections', responses: { '200': { description: 'Connection list' } } },
             post: { summary: 'Create UICP node connection', responses: { '200': { description: 'Created connection' } } }
@@ -265,6 +275,21 @@ app.get('/v1/network', optionalApiKey, (req: Request, res: Response) => {
 
 app.get('/v1/departments', optionalApiKey, (req: Request, res: Response) => {
   res.json(FIVE_DEPARTMENTS);
+});
+
+app.get('/v1/blueprint', optionalApiKey, (req: Request, res: Response) => {
+  res.json({
+    version: '1.0',
+    departments: FIVE_DEPARTMENTS,
+    governance_offices: GOVERNANCE_OFFICES,
+    technical_layers: TWELVE_TECHNICAL_LAYERS,
+    uicp_modules: UICP_MODULES,
+  });
+});
+
+app.get('/v1/audit', optionalApiKey, (req: Request, res: Response) => {
+  const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+  res.json(getAuditLog().list(limit));
 });
 
 app.get('/v1/connections', optionalApiKey, (req: Request, res: Response) => {
@@ -421,6 +446,7 @@ app.post('/v1/knowledge/:record_id/verify', optionalApiKey, (req: Request, res: 
   if (!updated) {
     return res.status(404).json({ detail: 'Knowledge record not found' });
   }
+  getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
   res.json(updated);
 });
 
@@ -442,6 +468,7 @@ app.post('/v1/evidence/:evidence_id/review', optionalApiKey, (req: Request, res:
   if (!updated) {
     return res.status(404).json({ detail: 'Evidence record not found' });
   }
+  getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'EVIDENCE_REVIEWED', req.params.evidence_id, `Marked ${status}`);
   res.json(updated);
 });
 
@@ -556,6 +583,7 @@ app.post('/v1/marketplace', optionalApiKey, (req: Request, res: Response) => {
     publisher: body.publisher || 'community',
     license: body.license || 'Apache-2.0',
   });
+  getAuditLog().record(item.publisher, 'MARKETPLACE_PUBLISHED', item.listing_id, `Published ${item.listing_type} '${item.name}'`);
   res.json(item);
 });
 

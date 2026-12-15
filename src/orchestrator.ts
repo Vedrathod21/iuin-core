@@ -17,7 +17,7 @@ import { getDomainRouter } from './domains.js';
 import { getScheduler } from './distributed.js';
 import { getKnowledgeStore } from './knowledge.js';
 import { getMarketplace } from './marketplace.js';
-import { getNodeRegistry } from './registry.js';
+import { getNodeRegistry, getAuditLog } from './registry.js';
 import { getSettings } from './config.js';
 import { compareResults, generateVerificationNotes, buildExecutiveSummary } from './verification.js';
 import { createTaskRequest, createResultMessage } from './uicp.js';
@@ -353,9 +353,15 @@ export async function runCollaborativeTask(request: TaskRequest): Promise<Combin
   };
   store.saveReproducibility(reproducibility);
 
-  // Ensure registry knows nodes are active
+  // Ensure registry knows nodes are active & record audit event
   nodeReg.heartbeat('agent-planning-001');
   nodeReg.heartbeat('verification-001');
+  getAuditLog().record(
+    'node-user-001',
+    'TASK_EXECUTED',
+    taskId,
+    `Executed '${request.title}' across ${results.length} models and ${domainResults.length} domain nodes (SHA-256: ${inputHash})`
+  );
 
   // ----- Phase 7: Marketplace hints -----
   const marketplaceHints: string[] = [];
