@@ -1,4 +1,5 @@
 import { getSettings } from './config.js';
+import { executeModelWithGemini } from './gemini.js';
 import { ModelResult } from './types.js';
 
 export const MOCK_RESPONSES: Record<string, {
@@ -22,7 +23,7 @@ export const MOCK_RESPONSES: Record<string, {
       'Use capability-based routing for specialized subtasks.',
     ],
     limitations: [
-      'Mock analysis only; real-world model behaviour may differ.',
+      'Deterministic prototype output; switch to Gemini Live or configure external endpoints for dynamic inference.',
     ],
   },
   'model-b': {
@@ -40,7 +41,7 @@ export const MOCK_RESPONSES: Record<string, {
       'Record full provenance for every execution.',
     ],
     limitations: [
-      'Limited to three-model prototype scope.',
+      'Limited to three-model prototype scope in deterministic mode.',
     ],
   },
   'model-c': {
@@ -58,7 +59,7 @@ export const MOCK_RESPONSES: Record<string, {
       'Require evidence records before knowledge ingestion.',
     ],
     limitations: [
-      'No live external research retrieval in mock mode.',
+      'No live external research retrieval in deterministic prototype mode.',
     ],
   },
 };
@@ -109,23 +110,42 @@ export async function executeModel(
   title: string,
   question: string,
   context?: string,
-  constraints: string[] = []
+  constraints: string[] = [],
+  options?: {
+    executionMode?: 'gemini' | 'mock' | 'external';
+    professions?: string[];
+    availableResources?: string;
+  }
 ): Promise<ModelResult> {
   const settings = getSettings();
   const startTime = Date.now();
+  const mode = options?.executionMode || (settings.mock_mode ? 'mock' : 'external');
 
-  if (settings.mock_mode) {
+  if (mode === 'gemini') {
+    return executeModelWithGemini({
+      nodeId,
+      modelName,
+      title,
+      question,
+      context,
+      constraints,
+      professions: options?.professions,
+      availableResources: options?.availableResources,
+    });
+  }
+
+  if (mode === 'mock') {
     await new Promise((resolve) => setTimeout(resolve, 40));
     const data = MOCK_RESPONSES[nodeId] || MOCK_RESPONSES['model-a'];
     return {
       node_id: nodeId,
-      model_name: modelName,
+      model_name: `${modelName} (Deterministic Prototype)`,
       status: 'completed',
       findings: [...data.findings],
       risks: [...data.risks],
       recommendations: [...data.recommendations],
       limitations: [...data.limitations],
-      raw_text: `[MOCK] Analysis of: ${title}`,
+      raw_text: `[PROTOTYPE] Analysis of: ${title}`,
       latency_ms: 40 + Math.random() * 20,
     };
   }

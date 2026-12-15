@@ -17,6 +17,8 @@ import { getDomainRouter } from './src/domains.js';
 import { getWorkerPool } from './src/distributed.js';
 import { getMarketplace } from './src/marketplace.js';
 import { runCollaborativeTask, listTasks, getTask, cancelTask } from './src/orchestrator.js';
+import { generateReportDocx, generateReportPdf } from './src/exporter.js';
+import { isGeminiConfigured } from './src/gemini.js';
 import { renderDashboardHtml } from './src/ui.js';
 import { NodeType, NodeStatus, ListingType, VerificationStatus } from './src/types.js';
 
@@ -54,6 +56,7 @@ app.get('/health', (req: Request, res: Response) => {
     brand: settings.brand_name,
     project: settings.project_name,
     mock_mode: settings.mock_mode,
+    gemini_configured: isGeminiConfigured(),
     phases_active: [
       '1-models',
       '2-nodes-uicp',
@@ -63,6 +66,7 @@ app.get('/health', (req: Request, res: Response) => {
       '6-distributed',
       '7-marketplace',
       '8.1-infrastructure-foundation',
+      'uamie-1.0',
     ],
     timestamp: new Date().toISOString(),
   });
@@ -74,6 +78,7 @@ app.get('/ready', (req: Request, res: Response) => {
     version: settings.version,
     environment: settings.environment,
     mock_mode: settings.mock_mode,
+    gemini_configured: isGeminiConfigured(),
     authentication_required: settings.require_api_key,
     checks: { application: 'ok' },
   });
@@ -138,6 +143,8 @@ app.get('/docs', (req: Request, res: Response) => {
             post: { summary: 'Execute collaborative task (supports Idempotency-Key)', responses: { '200': { description: 'Task response' } } }
           },
           '/v1/tasks/{task_id}': { get: { summary: 'Get collaborative task report', responses: { '200': { description: 'Task report' } } } },
+          '/v1/tasks/{task_id}/export/docx': { get: { summary: 'Download collaborative task report as DOCX', responses: { '200': { description: 'DOCX file' } } } },
+          '/v1/tasks/{task_id}/export/pdf': { get: { summary: 'Download collaborative task report as PDF', responses: { '200': { description: 'PDF file' } } } },
           '/v1/tasks/{task_id}/cancel': { post: { summary: 'Cancel task', responses: { '200': { description: 'Cancelled task' } } } },
           '/v1/nodes': {
             get: { summary: 'List registered nodes', responses: { '200': { description: 'Node list' } } },
@@ -210,6 +217,38 @@ app.post('/v1/tasks/:task_id/cancel', optionalApiKey, (req: Request, res: Respon
   res.json({ task_id: updated.task_id, status: updated.status, report: updated });
 });
 
+app.get('/v1/tasks/:task_id/export/docx', optionalApiKey, async (req: Request, res: Response) => {
+  try {
+    const report = getTask(req.params.task_id);
+    if (!report) {
+      return res.status(404).json({ detail: 'Task not found' });
+    }
+    const buffer = await generateReportDocx(report);
+    getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.docx"`);
+    res.send(buffer);
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message || String(err) });
+  }
+});
+
+app.get('/v1/tasks/:task_id/export/pdf', optionalApiKey, async (req: Request, res: Response) => {
+  try {
+    const report = getTask(req.params.task_id);
+    if (!report) {
+      return res.status(404).json({ detail: 'Task not found' });
+    }
+    const buffer = await generateReportPdf(report);
+    getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.pdf"`);
+    res.send(buffer);
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message || String(err) });
+  }
+});
+
 app.post('/v1/tasks', optionalApiKey, async (req: Request, res: Response) => {
   try {
     const body = req.body || {};
@@ -223,6 +262,11 @@ app.post('/v1/tasks', optionalApiKey, async (req: Request, res: Response) => {
         question: body.question,
         context: body.context,
         constraints: Array.isArray(body.constraints) ? body.constraints : [],
+        professions: Array.isArray(body.professions) ? body.professions : [],
+        additional_requirements: body.additional_requirements,
+        available_resources: body.available_resources,
+        execution_mode: body.execution_mode,
+        enable_uamie: body.enable_uamie !== false,
         output_format: body.output_format || 'structured_research_report',
         use_agents: body.use_agents !== false,
         ingest_knowledge: body.ingest_knowledge !== false,
@@ -237,11 +281,12 @@ app.post('/v1/tasks', optionalApiKey, async (req: Request, res: Response) => {
       deduplicated,
       message: deduplicated
         ? 'Returned deduplicated task report for Idempotency-Key.'
-        : 'Collaborative task completed (Phases 1–8.1). Review verification notes carefully.',
+        : 'Collaborative task completed (IUIN Core + UAMIE v1.0). Review verification notes carefully.',
       report,
     });
   } catch (err: any) {
-    res.status(500).json({ detail: err.message || String(err) });
+    const statusCode = err?.status || (String(err?.message || '').includes('GEMINI_API_KEY') ? 400 : 500);
+    res.status(statusCode).json({ detail: err.message || String(err) });
   }
 });
 

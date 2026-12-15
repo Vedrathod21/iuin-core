@@ -187,9 +187,182 @@ export interface DomainResult {
   error?: string | null;
 }
 
+export interface CentralOfficeAssignment {
+  office_role: string;
+  assigned_to: string;
+  coordination_scope: string;
+}
+
+export interface ProfessionProfile {
+  profession: string;
+  node_id: string;
+  department: string;
+  primary_specialization: string;
+  secondary_capabilities: string[];
+  technical_responsibilities: string[];
+  tools_and_technologies: string[];
+  collaboration_connections: string[];
+  deliverables: string[];
+  quality_criteria: string[];
+}
+
+export interface MissingProfessionItem {
+  role: string;
+  priority: 'Essential' | 'Important' | 'Optional' | 'Future Enhancement';
+  department: string;
+  reason: string;
+  handling: 'Simulated perspective only — requires human professional review';
+}
+
+export interface WBSWorkPackage {
+  task_id: string;
+  task_name: string;
+  assigned_profession: string;
+  department: string;
+  parallel_track: string;
+  objective: string;
+  required_inputs: string[];
+  dependencies: string[];
+  execution_method: string;
+  expected_output: string;
+  verification_method: string;
+  completion_criteria: string;
+}
+
+export interface ParallelTrack {
+  track_id: string;
+  name: string;
+  professions: string[];
+  subtask_ids: string[];
+  can_run_in_parallel: boolean;
+}
+
+export interface InnovationProposal {
+  innovation_name: string;
+  problem_addressed: string;
+  concept: string;
+  working_principle: string;
+  required_technologies: string[];
+  implementation_method: string;
+  expected_benefits: string[];
+  limitations: string[];
+  feasibility: 'Proven' | 'Experimental';
+  validation_requirements: string;
+}
+
+export interface SimulationScenario {
+  scenario_id: string;
+  condition_type: string;
+  conditions: string;
+  assumptions: string[];
+  expected_behavior: string;
+  potential_failure: string;
+  impact: 'High' | 'Medium' | 'Low';
+  mitigation: string;
+  validation_method: string;
+  simulation_basis: string;
+}
+
+export interface ScenarioOption {
+  tier: 'A - Basic' | 'B - Optimized' | 'C - Advanced' | 'D - Future-Ready';
+  title: string;
+  summary: string;
+  feasibility_score: number;
+  performance_score: number;
+  cost_efficiency_score: number;
+  energy_efficiency_score: number;
+  complexity: 'Low' | 'Medium' | 'High' | 'Very High';
+  risks: string[];
+  scalability: string;
+}
+
+export interface KnowledgeGraphTriple {
+  source: string;
+  source_type: string;
+  relation: string;
+  target: string;
+  target_type: string;
+}
+
+export interface AuditFinding {
+  perspective: string;
+  finding: string;
+  severity: 'High' | 'Medium' | 'Low';
+  evidence: string;
+  technical_implications: string;
+  recommended_correction: string;
+  verification_status: string;
+}
+
+export interface MetaReviewSummary {
+  workflow_efficiency: string;
+  missing_capabilities_detected: string[];
+  parallelization_opportunities: string[];
+  output_compatibility: string;
+  justified_improvements: string[];
+}
+
+export interface DecisionEvidenceItem {
+  decision_id: string;
+  description: string;
+  alternatives_considered: string[];
+  selected_option: string;
+  selection_criteria: string;
+  evidence_classification:
+    | 'Established Fact'
+    | 'Source-Supported'
+    | 'Engineering Calculation'
+    | 'Estimate'
+    | 'Assumption'
+    | 'Hypothesis'
+    | 'Unverified Suggestion';
+  supporting_evidence: string;
+  assumptions: string[];
+  risks: string[];
+  responsible_role: string;
+  review_status: string;
+}
+
+export interface DeliverableGateItem {
+  deliverable: string;
+  status: 'COMPLETED' | 'PARTIALLY COMPLETED' | 'PROPOSED' | 'REQUIRES VALIDATION' | 'BLOCKED';
+  owner_role: string;
+  notes: string;
+}
+
+export interface UAMIEAnalysis {
+  engine_version: string;
+  ai_powered: boolean;
+  execution_label: string;
+  methodologies_selected: Array<{ name: string; rationale: string }>;
+  central_intelligence_office: CentralOfficeAssignment[];
+  professional_team: ProfessionProfile[];
+  missing_professions: MissingProfessionItem[];
+  parallel_tracks: ParallelTrack[];
+  wbs_tasks: WBSWorkPackage[];
+  tech_and_energy_intelligence: {
+    technology_integrations: string[];
+    energy_and_efficiency: string[];
+    sustainability_opportunities: string[];
+  };
+  innovation_lab: InnovationProposal[];
+  simulation_lab: SimulationScenario[];
+  scenarios: ScenarioOption[];
+  knowledge_graph: KnowledgeGraphTriple[];
+  audit_report: AuditFinding[];
+  meta_review: MetaReviewSummary;
+  decision_evidence_matrix: DecisionEvidenceItem[];
+  quality_control_gate: DeliverableGateItem[];
+}
+
 export interface CombinedReport {
   task_id: string;
   title: string;
+  question?: string;
+  professions?: string[];
+  additional_requirements?: string;
+  available_resources?: string;
+  execution_mode?: string;
   status: TaskStatus;
   created_at: string;
   completed_at: string;
@@ -209,6 +382,7 @@ export interface CombinedReport {
   decision_log?: DecisionLogEntry[];
   reproducibility?: ReproducibilityRecord | null;
   human_review_status?: string;
+  uamie?: UAMIEAnalysis | null;
 }
 
 export interface TaskRequest {
@@ -216,6 +390,11 @@ export interface TaskRequest {
   question: string;
   context?: string;
   constraints?: string[];
+  professions?: string[];
+  additional_requirements?: string;
+  available_resources?: string;
+  execution_mode?: 'gemini' | 'mock' | 'external';
+  enable_uamie?: boolean;
   output_format?: string;
   use_agents?: boolean;
   ingest_knowledge?: boolean;

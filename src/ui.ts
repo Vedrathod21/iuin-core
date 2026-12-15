@@ -4,7 +4,10 @@ export function renderDashboardHtml(): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IUIN — Infinity Universal Intelligence Network</title>
+  <title>IUIN Core - Cloud Dynasty</title>
+  <meta name="description" content="Infinity Universal Intelligence Network (IUIN) core collaborative multi-model intelligence engine." />
+  <meta property="og:title" content="IUIN Core - Cloud Dynasty" />
+  <meta property="og:description" content="Infinity Universal Intelligence Network (IUIN) core collaborative multi-model intelligence engine." />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -146,18 +149,38 @@ export function renderDashboardHtml(): string {
 
             <form id="taskForm" onsubmit="submitTask(event)" class="mt-5 space-y-4">
               <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Professions / Roles (comma-separated)</label>
+                <input id="taskProfessions" type="text" value="Systems Architect, Interior Architect, Electrical Engineer, Hospitality Designer" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
+              </div>
+
+              <div>
                 <label class="block text-xs font-medium text-slate-300 mb-1.5">Research Title</label>
                 <input id="taskTitle" type="text" required value="Sustainable Cloud Cafe & Low-Power Edge Telemetry" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
               </div>
 
               <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1.5">Research Question</label>
-                <textarea id="taskQuestion" rows="4" required class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400">How should we combine hospitality space planning, commercial kitchen ventilation, and FPGA-based low-power environmental sensing for a sustainable urban cafe?</textarea>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Main Task / Research Question</label>
+                <textarea id="taskQuestion" rows="3" required class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400">How should we combine hospitality space planning, commercial kitchen ventilation, and FPGA-based low-power environmental sensing for a sustainable urban cafe?</textarea>
               </div>
 
               <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1.5">Context</label>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Context & Additional Requirements</label>
                 <input id="taskContext" type="text" value="Interior acoustic zoning, low-VOC materials, digital logic sensor nodes" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-slate-300 mb-1.5">Available Resources</label>
+                  <input id="taskResources" type="text" value="Open-source stack, FPGA dev kit, CAD layouts" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-400" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-300 mb-1.5">Intelligence Mode</label>
+                  <select id="taskExecutionMode" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-400">
+                    <option value="gemini">Gemini Live Collaborative Engine</option>
+                    <option value="mock">Deterministic Prototype Mode</option>
+                    <option value="external">External OpenAI Endpoints</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -165,7 +188,11 @@ export function renderDashboardHtml(): string {
                 <input id="taskConstraints" type="text" value="ADA accessibility, Zero unverified claims, Budget transparency" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
               </div>
 
-              <div class="pt-2 grid grid-cols-2 gap-3 text-xs text-slate-300">
+              <div class="pt-2 grid grid-cols-2 gap-2.5 text-xs text-slate-300">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="taskEnableUamie" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                  <span>UAMIE v1.0 Org & Labs</span>
+                </label>
                 <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" id="taskUseAgents" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
                   <span>Planning & Research Agents</span>
@@ -178,9 +205,9 @@ export function renderDashboardHtml(): string {
                   <input type="checkbox" id="taskUseDistributed" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
                   <span>Distributed Worker Pool</span>
                 </label>
-                <label class="flex items-center gap-2 cursor-pointer">
+                <label class="flex items-center gap-2 cursor-pointer col-span-2">
                   <input type="checkbox" id="taskIngestKnowledge" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
-                  <span>Knowledge & Evidence Store</span>
+                  <span>Knowledge Graph & Human Evidence Gate</span>
                 </label>
               </div>
 
@@ -203,26 +230,40 @@ export function renderDashboardHtml(): string {
           </div>
 
           <!-- Orchestrator Report Output -->
-          <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-6 min-h-[520px] flex flex-col">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-800/80">
+          <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-6 min-h-[560px] flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
               <div>
                 <h2 class="text-base font-semibold text-slate-100">Combined Verification Report</h2>
                 <div id="reportMetaLine" class="text-xs text-slate-400 font-mono-tabular mt-0.5">
                   Awaiting task dispatch
                 </div>
               </div>
-              <div class="flex items-center gap-3">
-                <button onclick="toggleRawReport()" id="btnToggleRaw" class="hidden text-xs font-medium text-slate-300 hover:text-amber-400 transition-colors whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <a id="btnExportDocx" href="#" class="hidden px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0">
+                  Download DOCX
+                </a>
+                <a id="btnExportPdf" href="#" class="hidden px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0">
+                  Download PDF
+                </a>
+                <button onclick="toggleRawReport()" id="btnToggleRaw" class="hidden px-3 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:text-amber-400 transition-colors whitespace-nowrap shrink-0">
                   View JSON
                 </button>
               </div>
+            </div>
+
+            <!-- Report Sub-Tabs -->
+            <div id="reportSubTabs" class="hidden pt-4 pb-2 flex items-center gap-1 overflow-x-auto border-b border-slate-800/60">
+              <button onclick="switchReportTab('overview')" id="rtab-overview" class="px-3 py-1.5 rounded text-xs font-medium bg-slate-800 text-slate-100 whitespace-nowrap shrink-0">Overview & 3-Model Matrix</button>
+              <button onclick="switchReportTab('team')" id="rtab-team" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0">Professions & WBS</button>
+              <button onclick="switchReportTab('labs')" id="rtab-labs" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0">Innovation, Sim & Scenarios</button>
+              <button onclick="switchReportTab('audit')" id="rtab-audit" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0">Knowledge Graph & Audit</button>
             </div>
 
             <div id="reportContainer" class="py-6 flex-1">
               <div class="py-16 text-center space-y-3">
                 <p class="text-sm text-slate-300 font-medium">No collaborative report generated yet</p>
                 <p class="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                  Submit a task on the left to execute all three model nodes, detect relevant domain teams, compare outputs, and generate a reproducibility record for human review.
+                  Supply professions and a task on the left to execute all three model nodes, discover missing specialists, synthesize parallel WBS tracks, run Innovation & Simulation labs, and export DOCX or PDF deliverables.
                 </p>
               </div>
             </div>
@@ -684,14 +725,21 @@ export function renderDashboardHtml(): string {
       if (viewId === 'marketplace') refreshMarketplaceAndWorkers();
     }
 
+    let activeReportData = null;
+    let activeReportTab = 'overview';
+
     async function loadSystemSummary() {
       try {
         const res = await fetch('/health');
         if (!res.ok) return;
         const data = await res.json();
         const el = document.getElementById('systemHealthText');
+        const modeSelect = document.getElementById('taskExecutionMode');
+        if (modeSelect && !data.gemini_configured && data.mock_mode) {
+          modeSelect.value = 'mock';
+        }
         if (el) {
-          el.textContent = (data.mock_mode ? 'Mock Mode Active' : 'Live Model Endpoints') + ' · System ' + data.status;
+          el.textContent = (data.gemini_configured ? 'Gemini Live Ready' : 'Prototype Mode Ready') + ' · 20 Domain Teams · UAMIE v1.0';
         }
         refreshTaskHistory();
       } catch (_) {}
@@ -712,7 +760,7 @@ export function renderDashboardHtml(): string {
         items.slice(0, 8).forEach(t => {
           html += '<button onclick="loadTaskById(\\'' + esc(t.task_id) + '\\')" class="w-full text-left p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 hover:border-slate-600 transition-colors flex items-center justify-between gap-2">';
           html += '<div class="min-w-0"><div class="text-slate-200 font-medium truncate">' + esc(t.title) + '</div>';
-          html += '<div class="text-slate-500 font-mono-tabular">' + esc(t.task_id) + ' · ' + esc(t.human_review_status) + '</div></div>';
+          html += '<div class="text-slate-500 font-mono-tabular">' + esc(t.task_id) + ' · ' + esc(t.execution_mode || 'mock') + ' · ' + esc(t.human_review_status) + '</div></div>';
           html += '<span class="font-mono-tabular text-amber-400 shrink-0">' + esc(t.status) + '</span>';
           html += '</button>';
         });
@@ -732,13 +780,17 @@ export function renderDashboardHtml(): string {
       e.preventDefault();
       const btn = document.getElementById('btnSubmitTask');
       btn.disabled = true;
-      btn.textContent = 'Running Multi-Node Synthesis...';
+      btn.textContent = 'Coordinating Nodes & UAMIE Engine...';
 
       const payload = {
+        professions: document.getElementById('taskProfessions').value.split(',').map(s => s.trim()).filter(Boolean),
         title: document.getElementById('taskTitle').value,
         question: document.getElementById('taskQuestion').value,
         context: document.getElementById('taskContext').value,
+        available_resources: document.getElementById('taskResources').value,
+        execution_mode: document.getElementById('taskExecutionMode').value,
         constraints: document.getElementById('taskConstraints').value.split(',').map(s => s.trim()).filter(Boolean),
+        enable_uamie: document.getElementById('taskEnableUamie').checked,
         use_agents: document.getElementById('taskUseAgents').checked,
         use_domains: document.getElementById('taskUseDomains').checked,
         use_distributed: document.getElementById('taskUseDistributed').checked,
@@ -752,6 +804,11 @@ export function renderDashboardHtml(): string {
           body: JSON.stringify(payload)
         });
         const data = await res.json();
+        if (!res.ok) {
+          document.getElementById('reportContainer').innerHTML =
+            '<div class="p-4 border border-red-900/60 bg-red-950/30 rounded text-xs text-red-300">' + esc(data.detail || 'Execution failed') + '</div>';
+          return;
+        }
         renderTaskReport(data);
         refreshTaskHistory();
       } catch (err) {
@@ -763,11 +820,29 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    function switchReportTab(tab) {
+      activeReportTab = tab;
+      ['overview', 'team', 'labs', 'audit'].forEach(t => {
+        const el = document.getElementById('rtab-' + t);
+        if (!el) return;
+        if (t === tab) {
+          el.className = 'px-3 py-1.5 rounded text-xs font-medium bg-slate-800 text-slate-100 whitespace-nowrap shrink-0';
+        } else {
+          el.className = 'px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0';
+        }
+      });
+      if (activeReportData) renderActiveReportTab();
+    }
+
     function renderTaskReport(data) {
+      activeReportData = data;
       const container = document.getElementById('reportContainer');
       const rawPre = document.getElementById('reportRawJson');
       const metaLine = document.getElementById('reportMetaLine');
       const toggleBtn = document.getElementById('btnToggleRaw');
+      const subTabs = document.getElementById('reportSubTabs');
+      const docxBtn = document.getElementById('btnExportDocx');
+      const pdfBtn = document.getElementById('btnExportPdf');
 
       rawPre.textContent = JSON.stringify(data, null, 2);
       toggleBtn.classList.remove('hidden');
@@ -778,122 +853,292 @@ export function renderDashboardHtml(): string {
         return;
       }
 
-      metaLine.textContent = report.task_id + ' · Status: ' + report.status.toUpperCase() + ' · Agreement: ' + (report.comparison ? report.comparison.agreement_score : 0) + ' · ' + (report.human_review_status || 'UNVERIFIED');
+      subTabs.classList.remove('hidden');
+      docxBtn.classList.remove('hidden');
+      pdfBtn.classList.remove('hidden');
+      docxBtn.href = '/v1/tasks/' + encodeURIComponent(report.task_id) + '/export/docx';
+      pdfBtn.href = '/v1/tasks/' + encodeURIComponent(report.task_id) + '/export/pdf';
+
+      metaLine.textContent =
+        report.task_id +
+        ' · ' + report.status.toUpperCase() +
+        ' · Mode: ' + (report.execution_mode || 'mock') +
+        ' · Agreement: ' + (report.comparison ? report.comparison.agreement_score : 0) +
+        ' · ' + (report.human_review_status || 'UNVERIFIED');
+
+      renderActiveReportTab();
+    }
+
+    function renderActiveReportTab() {
+      const container = document.getElementById('reportContainer');
+      const report = activeReportData?.report;
+      if (!report) return;
+      const u = report.uamie;
 
       let html = '<div class="space-y-6 text-sm">';
 
-      // Executive Summary
-      html += '<div class="pb-5 border-b border-slate-800/80">';
-      html += '<div class="text-xs font-medium text-amber-400 mb-1.5">Executive Summary</div>';
-      html += '<p class="text-sm text-slate-200 leading-relaxed">' + esc(report.executive_summary) + '</p>';
-      html += '</div>';
-
-      // Human Review CTA if knowledge ingested
-      if (report.knowledge) {
-        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
-        html += '<div class="text-xs"><span class="font-medium text-slate-200">Verification Gate Pending</span><div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.knowledge.verification_status) + '</div></div>';
-        html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review & Verify Claims</button>';
-        html += '</div>';
-      }
-
-      // 3-Model Matrix
-      if (report.model_results && report.model_results.length > 0) {
-        html += '<div>';
-        html += '<div class="text-xs font-medium text-slate-300 mb-3">Independent Model Findings (' + report.model_results.length + ' Nodes)</div>';
-        html += '<div class="grid grid-cols-1 md:grid-cols-3 gap-4">';
-        report.model_results.forEach(m => {
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
-          html += '<div class="flex items-center justify-between text-xs"><span class="font-semibold text-slate-100">' + esc(m.model_name) + '</span><span class="font-mono-tabular text-slate-500">' + (m.latency_ms ? Math.round(m.latency_ms) + 'ms' : '-') + '</span></div>';
-          html += '<div class="text-xs text-slate-400 font-mono-tabular">' + esc(m.node_id) + ' · ' + esc(m.status) + '</div>';
-          html += '<ul class="list-disc list-inside text-xs text-slate-300 space-y-1 pt-1">';
-          (m.findings || []).slice(0, 2).forEach(f => {
-            html += '<li>' + esc(f) + '</li>';
-          });
-          html += '</ul></div>';
-        });
-        html += '</div></div>';
-      }
-
-      // Cross-Model Comparison (Agreements & Disagreements)
-      if (report.comparison) {
-        const common = report.comparison.common_findings || [];
-        const conflicts = report.comparison.conflicts || [];
-        html += '<div class="pt-4 border-t border-slate-800/80">';
-        html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Cross-Model Comparison Engine</span>';
-        html += '<span class="text-xs font-mono-tabular text-amber-400">Agreement Score: ' + report.comparison.agreement_score + '</span></div>';
-        html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
-        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
-        html += '<div class="font-semibold text-emerald-400">Shared Agreements (' + common.length + ')</div>';
-        if (common.length) {
-          html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
-          common.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
-          html += '</ul>';
-        } else {
-          html += '<p class="text-slate-500">No exact overlapping themes detected across all three models.</p>';
+      if (activeReportTab === 'overview') {
+        // Executive Summary
+        html += '<div class="pb-5 border-b border-slate-800/80">';
+        html += '<div class="text-xs font-medium text-amber-400 mb-1.5">Executive Summary</div>';
+        html += '<p class="text-sm text-slate-200 leading-relaxed">' + esc(report.executive_summary) + '</p>';
+        if (u) {
+          html += '<div class="text-xs text-slate-400 mt-2 font-mono-tabular">' + esc(u.engine_version) + ' · ' + esc(u.execution_label) + '</div>';
         }
         html += '</div>';
-        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
-        html += '<div class="font-semibold text-amber-400">Disagreements & Open Tensions (' + conflicts.length + ')</div>';
-        if (conflicts.length) {
-          html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
-          conflicts.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
-          html += '</ul>';
-        } else {
-          html += '<p class="text-slate-500">No direct factual contradictions flagged; review individual unique findings.</p>';
-        }
-        html += '</div></div></div>';
-      }
 
-      // Intelligent Task Decomposition
-      if (report.agent_plan && report.agent_plan.subtasks && report.agent_plan.subtasks.length > 0) {
-        html += '<div class="pt-4 border-t border-slate-800/80">';
-        html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Task Decomposition (' + report.agent_plan.subtask_count + ' Subtasks)</span>';
-        html += '<span class="text-xs font-mono-tabular text-slate-400">' + esc(report.agent_plan.strategy) + '</span></div>';
-        html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">';
-        report.agent_plan.subtasks.forEach(st => {
-          html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1">';
-          html += '<div class="flex items-center justify-between gap-2"><span class="font-medium text-slate-100">' + esc(st.title) + '</span><span class="font-mono-tabular text-amber-400 shrink-0">' + esc(st.required_capability) + '</span></div>';
-          html += '<p class="text-slate-400">' + esc(st.description) + '</p>';
+        // Human Review CTA
+        if (report.knowledge) {
+          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
+          html += '<div class="text-xs"><span class="font-medium text-slate-200">Verification Gate Pending</span><div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.knowledge.verification_status) + '</div></div>';
+          html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review & Verify Claims</button>';
           html += '</div>';
-        });
-        html += '</div></div>';
-      }
+        }
 
-      // Auto-Detected Domain Teams
-      if (report.domain_results && report.domain_results.length > 0) {
-        html += '<div class="pt-4 border-t border-slate-800/80">';
-        html += '<div class="text-xs font-medium text-slate-300 mb-3">Domain Intelligence Nodes Activated (' + report.domain_results.length + ')</div>';
-        html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
-        report.domain_results.forEach(d => {
-          html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1.5">';
-          html += '<div class="font-semibold text-slate-100">' + esc(d.domain_name) + '</div>';
-          html += '<div class="text-slate-400 font-mono-tabular">' + esc(d.domain_id) + '</div>';
-          if (d.recommendations && d.recommendations[0]) {
-            html += '<p class="text-slate-300 pt-1">' + esc(d.recommendations[0]) + '</p>';
+        // 3-Model Matrix
+        if (report.model_results && report.model_results.length > 0) {
+          html += '<div>';
+          html += '<div class="text-xs font-medium text-slate-300 mb-3">Independent Model Findings (' + report.model_results.length + ' Nodes)</div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-3 gap-4">';
+          report.model_results.forEach(m => {
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
+            html += '<div class="flex items-center justify-between gap-2 text-xs"><span class="font-semibold text-slate-100 truncate">' + esc(m.model_name) + '</span><span class="font-mono-tabular text-slate-500 shrink-0">' + (m.latency_ms ? Math.round(m.latency_ms) + 'ms' : '-') + '</span></div>';
+            html += '<div class="text-xs text-slate-400 font-mono-tabular">' + esc(m.node_id) + ' · ' + esc(m.status) + '</div>';
+            html += '<ul class="list-disc list-inside text-xs text-slate-300 space-y-1 pt-1">';
+            (m.findings || []).slice(0, 3).forEach(f => { html += '<li>' + esc(f) + '</li>'; });
+            html += '</ul>';
+            if (m.risks && m.risks.length) {
+              html += '<div class="pt-2 border-t border-slate-800/60 text-xs text-amber-300/90">Risk: ' + esc(m.risks[0]) + '</div>';
+            }
+            html += '</div>';
+          });
+          html += '</div></div>';
+        }
+
+        // Cross-Model Comparison
+        if (report.comparison) {
+          const common = report.comparison.common_findings || [];
+          const conflicts = report.comparison.conflicts || [];
+          html += '<div class="pt-4 border-t border-slate-800/80">';
+          html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Cross-Model Comparison Engine</span>';
+          html += '<span class="text-xs font-mono-tabular text-amber-400">Agreement Score: ' + report.comparison.agreement_score + '</span></div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
+          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
+          html += '<div class="font-semibold text-emerald-400">Shared Agreements (' + common.length + ')</div>';
+          if (common.length) {
+            html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
+            common.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
+            html += '</ul>';
+          } else {
+            html += '<p class="text-slate-500">Models approached the task from distinct perspectives; review unique findings below.</p>';
           }
           html += '</div>';
-        });
-        html += '</div></div>';
+          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
+          html += '<div class="font-semibold text-amber-400">Disagreements & Open Tensions (' + conflicts.length + ')</div>';
+          if (conflicts.length) {
+            html += '<ul class="list-disc list-inside text-slate-300 space-y-1">';
+            conflicts.slice(0, 4).forEach(c => { html += '<li>' + esc(c) + '</li>'; });
+            html += '</ul>';
+          } else {
+            html += '<p class="text-slate-500">No direct contradictions flagged.</p>';
+          }
+          html += '</div></div></div>';
+        }
+
+        // Domain Teams Activated
+        if (report.domain_results && report.domain_results.length > 0) {
+          html += '<div class="pt-4 border-t border-slate-800/80">';
+          html += '<div class="text-xs font-medium text-slate-300 mb-3">Domain Intelligence Nodes Activated (' + report.domain_results.length + ')</div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
+          report.domain_results.forEach(d => {
+            html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1.5">';
+            html += '<div class="font-semibold text-slate-100">' + esc(d.domain_name) + '</div>';
+            html += '<div class="text-slate-400 font-mono-tabular">' + esc(d.domain_id) + '</div>';
+            if (d.recommendations && d.recommendations[0]) {
+              html += '<p class="text-slate-300 pt-1">' + esc(d.recommendations[0]) + '</p>';
+            }
+            html += '</div>';
+          });
+          html += '</div></div>';
+        }
       }
 
-      // Transparent Decision Log, UICP Trace & Reproducibility
-      if (report.decision_log && report.decision_log.length > 0) {
-        html += '<div class="pt-4 border-t border-slate-800/80">';
-        html += '<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><span class="text-xs font-medium text-slate-300">Transparent Decision Trail & UICP/0.1 Handoffs (' + (report.uicp_trace ? report.uicp_trace.length : 0) + ' envelopes)</span>';
-        if (report.reproducibility) {
-          html += '<span class="text-xs text-slate-400 font-mono-tabular">SHA-256: ' + esc(report.reproducibility.input_hash) + '</span>';
+      if (activeReportTab === 'team') {
+        if (!u) {
+          html += '<div class="text-xs text-slate-400 py-8">UAMIE v1.0 engine was disabled for this task.</div>';
+        } else {
+          // Central Intelligence Office
+          html += '<div><div class="text-xs font-medium text-amber-400 mb-3">Central Intelligence Office Coordination</div>';
+          html += '<div class="border border-slate-800 rounded-md overflow-hidden"><table class="w-full text-left text-xs"><thead class="bg-[#0e1420] text-slate-400"><tr><th class="py-2.5 px-3 font-medium">Role</th><th class="py-2.5 px-3 font-medium">Assigned To</th><th class="py-2.5 px-3 font-medium">Scope</th></tr></thead><tbody class="divide-y divide-slate-800/70">';
+          (u.central_intelligence_office || []).forEach(c => {
+            html += '<tr class="bg-[#0b0f17]"><td class="py-2.5 px-3 font-medium text-slate-200">' + esc(c.office_role) + '</td><td class="py-2.5 px-3 font-mono-tabular text-amber-400">' + esc(c.assigned_to) + '</td><td class="py-2.5 px-3 text-slate-400">' + esc(c.coordination_scope) + '</td></tr>';
+          });
+          html += '</tbody></table></div></div>';
+
+          // Dynamic Professional Team Matrix
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Dynamic Professional Team Matrix (' + u.professional_team.length + ' Registered Nodes)</div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
+          u.professional_team.forEach(p => {
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2">';
+            html += '<div class="flex items-center justify-between gap-2"><span class="font-semibold text-slate-100">' + esc(p.profession) + '</span><span class="font-mono-tabular text-emerald-400">' + esc(p.node_id) + '</span></div>';
+            html += '<div class="text-slate-400">' + esc(p.department) + '</div>';
+            html += '<p class="text-slate-300">' + esc(p.primary_specialization) + '</p>';
+            html += '<div class="text-slate-400">Deliverables: ' + esc((p.deliverables || []).join(' · ')) + '</div>';
+            html += '</div>';
+          });
+          html += '</div></div>';
+
+          // Missing Profession Discovery
+          if (u.missing_professions && u.missing_professions.length) {
+            html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-amber-400 mb-3">Missing Profession Discovery Engine (' + u.missing_professions.length + ' Flagged)</div>';
+            html += '<div class="space-y-2">';
+            u.missing_professions.forEach(m => {
+              html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">';
+              html += '<div><span class="font-semibold text-slate-100">' + esc(m.role) + '</span> <span class="text-slate-400">· ' + esc(m.department) + '</span><div class="text-slate-400 mt-0.5">' + esc(m.reason) + '</div></div>';
+              html += '<span class="font-mono-tabular text-amber-400 shrink-0">' + esc(m.priority) + '</span>';
+              html += '</div>';
+            });
+            html += '</div></div>';
+          }
+
+          // Parallel Tracks & WBS
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Parallel Workflows & Work Breakdown Structure (' + u.wbs_tasks.length + ' Packages)</div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">';
+          (u.parallel_tracks || []).forEach(tr => {
+            html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1">';
+            html += '<div class="font-mono-tabular text-amber-400">' + esc(tr.track_id) + ' · ' + (tr.can_run_in_parallel ? 'Parallel' : 'Sequential Gate') + '</div>';
+            html += '<div class="font-medium text-slate-100">' + esc(tr.name) + '</div>';
+            html += '<div class="text-slate-400">' + esc((tr.subtask_ids || []).join(', ')) + '</div>';
+            html += '</div>';
+          });
+          html += '</div>';
+          html += '<div class="border border-slate-800 rounded-md overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-[#0e1420] text-slate-400"><tr><th class="py-2.5 px-3 font-medium">ID</th><th class="py-2.5 px-3 font-medium">Work Package</th><th class="py-2.5 px-3 font-medium">Assigned Role</th><th class="py-2.5 px-3 font-medium">Verification</th></tr></thead><tbody class="divide-y divide-slate-800/70">';
+          (u.wbs_tasks || []).forEach(w => {
+            html += '<tr class="bg-[#0b0f17]"><td class="py-2.5 px-3 font-mono-tabular text-amber-400 whitespace-nowrap">' + esc(w.task_id) + '</td><td class="py-2.5 px-3"><div class="font-medium text-slate-200">' + esc(w.task_name) + '</div><div class="text-slate-400">' + esc(w.objective) + '</div></td><td class="py-2.5 px-3 text-slate-300">' + esc(w.assigned_profession) + '</td><td class="py-2.5 px-3 text-slate-400">' + esc(w.verification_method) + '</td></tr>';
+          });
+          html += '</tbody></table></div></div>';
         }
-        html += '</div>';
-        html += '<div class="border border-slate-800 rounded-md overflow-hidden">';
-        html += '<table class="w-full text-left text-xs"><tbody class="divide-y divide-slate-800/70">';
-        report.decision_log.forEach(entry => {
-          html += '<tr class="bg-[#0b0f17]">';
-          html += '<td class="py-2 px-3 font-mono-tabular text-slate-500 w-10">' + entry.step + '</td>';
-          html += '<td class="py-2 px-3 font-mono-tabular text-amber-400 whitespace-nowrap">' + esc(entry.actor_node_id) + '</td>';
-          html += '<td class="py-2 px-3 text-slate-300">' + esc(entry.detail) + '</td>';
-          html += '</tr>';
-        });
-        html += '</tbody></table></div></div>';
+      }
+
+      if (activeReportTab === 'labs') {
+        if (!u) {
+          html += '<div class="text-xs text-slate-400 py-8">UAMIE v1.0 engine was disabled for this task.</div>';
+        } else {
+          // Scenario Comparison Chart (Inline SVG Grouped Bar Chart)
+          if (u.scenarios && u.scenarios.length) {
+            html += '<div><div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-amber-400">Scenario Development A–D Comparison</span><span class="text-xs text-slate-400 font-mono-tabular">Feasibility · Performance · Cost · Energy</span></div>';
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-4">';
+            html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">';
+            u.scenarios.forEach(sc => {
+              html += '<div class="p-3 rounded border border-slate-800/80 space-y-2 text-xs">';
+              html += '<div class="flex items-center justify-between"><span class="font-semibold text-slate-100">' + esc(sc.tier) + '</span><span class="font-mono-tabular text-slate-400">' + esc(sc.complexity) + '</span></div>';
+              html += '<div class="text-slate-300 font-medium">' + esc(sc.title) + '</div>';
+              html += '<p class="text-slate-400">' + esc(sc.summary) + '</p>';
+              const metrics = [
+                { label: 'Feasibility', val: sc.feasibility_score, color: '#10b981' },
+                { label: 'Performance', val: sc.performance_score, color: '#f59e0b' },
+                { label: 'Cost Eff.', val: sc.cost_efficiency_score, color: '#38bdf8' },
+                { label: 'Energy Eff.', val: sc.energy_efficiency_score, color: '#a78bfa' }
+              ];
+              metrics.forEach(mt => {
+                html += '<div class="space-y-0.5"><div class="flex justify-between font-mono-tabular text-[11px] text-slate-400"><span>' + mt.label + '</span><span>' + mt.val + '/100</span></div>';
+                html += '<div class="h-1.5 w-full bg-slate-800 rounded overflow-hidden"><div style="width:' + mt.val + '%; background:' + mt.color + '" class="h-full"></div></div></div>';
+              });
+              html += '</div>';
+            });
+            html += '</div></div></div>';
+          }
+
+          // Innovation Lab
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Innovation Lab Proposals (' + u.innovation_lab.length + ')</div>';
+          html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
+          (u.innovation_lab || []).forEach(inv => {
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1.5">';
+            html += '<div class="flex items-center justify-between gap-2"><span class="font-semibold text-slate-100">' + esc(inv.innovation_name) + '</span><span class="font-mono-tabular ' + (inv.feasibility === 'Proven' ? 'text-emerald-400' : 'text-amber-400') + '">' + esc(inv.feasibility) + '</span></div>';
+            html += '<p class="text-slate-300">' + esc(inv.concept) + '</p>';
+            html += '<div class="text-slate-400">Principle: ' + esc(inv.working_principle) + '</div>';
+            html += '<div class="text-slate-500">Validation: ' + esc(inv.validation_requirements) + '</div>';
+            html += '</div>';
+          });
+          html += '</div></div>';
+
+          // Simulation Lab
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Simulation Lab What-If Scenarios (Analytical / Hypothetical)</div>';
+          html += '<div class="space-y-2">';
+          (u.simulation_lab || []).forEach(sim => {
+            html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1">';
+            html += '<div class="flex items-center justify-between"><span class="font-mono-tabular text-amber-400">' + esc(sim.scenario_id) + ' · ' + esc(sim.condition_type) + '</span><span class="font-mono-tabular text-slate-400">' + esc(sim.impact) + ' impact</span></div>';
+            html += '<div class="text-slate-300">Expected: ' + esc(sim.expected_behavior) + '</div>';
+            html += '<div class="text-slate-400">Mitigation: ' + esc(sim.mitigation) + '</div>';
+            html += '</div>';
+          });
+          html += '</div></div>';
+
+          // Tech & Energy Intelligence
+          if (u.tech_and_energy_intelligence) {
+            html += '<div class="pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-slate-200">Technology Integration</div><ul class="list-disc list-inside text-slate-400 space-y-1">';
+            (u.tech_and_energy_intelligence.technology_integrations || []).forEach(x => { html += '<li>' + esc(x) + '</li>'; });
+            html += '</ul></div>';
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-slate-200">Energy & Efficiency Intelligence</div><ul class="list-disc list-inside text-slate-400 space-y-1">';
+            (u.tech_and_energy_intelligence.energy_and_efficiency || []).forEach(x => { html += '<li>' + esc(x) + '</li>'; });
+            html += '</ul></div></div>';
+          }
+        }
+      }
+
+      if (activeReportTab === 'audit') {
+        if (u) {
+          // Knowledge Graph Triples
+          html += '<div><div class="text-xs font-medium text-amber-400 mb-3">Semantic Knowledge Graph (' + u.knowledge_graph.length + ' Linked Relationships)</div>';
+          html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">';
+          (u.knowledge_graph || []).slice(0, 14).forEach(kg => {
+            html += '<div class="p-2 rounded border border-slate-800/70 font-mono-tabular text-[11px] text-slate-300 truncate" title="' + esc(kg.source + ' -> ' + kg.relation + ' -> ' + kg.target) + '">';
+            html += '<span class="text-slate-100">' + esc(kg.source) + '</span> <span class="text-amber-400">[' + esc(kg.relation) + ']</span> <span class="text-emerald-400">' + esc(kg.target) + '</span>';
+            html += '</div>';
+          });
+          html += '</div></div>';
+
+          // Audit Intelligence
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Independent Audit Intelligence Engine</div>';
+          html += '<div class="space-y-2">';
+          (u.audit_report || []).forEach(a => {
+            html += '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1">';
+            html += '<div class="flex items-center justify-between"><span class="font-semibold text-slate-100">' + esc(a.perspective) + '</span><span class="font-mono-tabular ' + (a.severity === 'High' ? 'text-red-400' : 'text-amber-400') + '">' + esc(a.severity) + ' · ' + esc(a.verification_status) + '</span></div>';
+            html += '<p class="text-slate-300">' + esc(a.finding) + '</p>';
+            html += '<div class="text-slate-400">Correction: ' + esc(a.recommended_correction) + '</div>';
+            html += '</div>';
+          });
+          html += '</div></div>';
+
+          // Quality Control Gate
+          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Final Quality Control Gate</div>';
+          html += '<div class="border border-slate-800 rounded-md overflow-hidden"><table class="w-full text-left text-xs"><tbody class="divide-y divide-slate-800/70">';
+          (u.quality_control_gate || []).forEach(q => {
+            html += '<tr class="bg-[#0b0f17]"><td class="py-2 px-3 font-medium text-slate-200">' + esc(q.deliverable) + '</td><td class="py-2 px-3 font-mono-tabular text-amber-400 whitespace-nowrap">' + esc(q.status) + '</td><td class="py-2 px-3 text-slate-400">' + esc(q.notes) + '</td></tr>';
+          });
+          html += '</tbody></table></div></div>';
+        }
+
+        // Transparent Decision Log & UICP Trace
+        if (report.decision_log && report.decision_log.length > 0) {
+          html += '<div class="pt-4 border-t border-slate-800/80">';
+          html += '<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><span class="text-xs font-medium text-slate-300">Transparent Decision Trail & UICP/0.1 Handoffs (' + (report.uicp_trace ? report.uicp_trace.length : 0) + ' envelopes)</span>';
+          if (report.reproducibility) {
+            html += '<span class="text-xs text-slate-400 font-mono-tabular">SHA-256: ' + esc(report.reproducibility.input_hash) + '</span>';
+          }
+          html += '</div>';
+          html += '<div class="border border-slate-800 rounded-md overflow-hidden max-h-72 overflow-y-auto">';
+          html += '<table class="w-full text-left text-xs"><tbody class="divide-y divide-slate-800/70">';
+          report.decision_log.forEach(entry => {
+            html += '<tr class="bg-[#0b0f17]">';
+            html += '<td class="py-2 px-3 font-mono-tabular text-slate-500 w-10">' + entry.step + '</td>';
+            html += '<td class="py-2 px-3 font-mono-tabular text-amber-400 whitespace-nowrap">' + esc(entry.actor_node_id) + '</td>';
+            html += '<td class="py-2 px-3 text-slate-300">' + esc(entry.detail) + '</td>';
+            html += '</tr>';
+          });
+          html += '</tbody></table></div></div>';
+        }
       }
 
       html += '</div>';
