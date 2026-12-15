@@ -3,6 +3,9 @@
   "version": "0.3.0",
   "description": "Infinity Universal Intelligence Network (IUIN) Core - Cloud Dynasty",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "main": "server.ts",
   "scripts": {
     "dev": "tsx server.ts",

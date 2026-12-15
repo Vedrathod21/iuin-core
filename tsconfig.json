@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "outDir": "./dist"
   },
-  "include": ["server.ts", "worker.ts", "src/**/*", "sandbox-runner/**/*"]
+  "include": ["server.ts", "worker.ts", "api/**/*", "src/**/*", "sandbox-runner/**/*"]
 }

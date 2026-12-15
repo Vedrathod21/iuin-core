@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
@@ -153,6 +154,9 @@ function resolveLocalArtifactDir(): string | null {
   if (custom) return path.resolve(custom);
   if (process.env.IUIN_DB_PATH?.trim() === ':memory:') {
     return null; // Keep in-memory during ephemeral unit tests
+  }
+  if (process.env.VERCEL) {
+    return path.join(os.tmpdir(), 'iuin-data', 'artifacts');
   }
   return path.resolve(process.cwd(), 'data', 'artifacts');
 }

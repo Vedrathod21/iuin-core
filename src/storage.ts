@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -13,6 +14,9 @@ export function registerPostgresStatusHook(fn: () => { active: boolean; pool_rea
 function resolveDbPath(): string {
   const configured = process.env.IUIN_DB_PATH?.trim();
   if (configured) return configured;
+  if (process.env.VERCEL) {
+    return path.join(os.tmpdir(), 'iuin-data', 'iuin.sqlite');
+  }
   return path.resolve(process.cwd(), 'data', 'iuin.sqlite');
 }
 

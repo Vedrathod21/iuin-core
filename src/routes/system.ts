@@ -207,28 +207,36 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
     const docsHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
-  <title>IUIN Core API Documentation</title>
+  <title>Cloud Dynasty · IUIN Core — API Documentation</title>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #0b1020; color: #e2e8f0; padding: 32px; }
-    .wrap { max-width: 960px; margin: 0 auto; }
-    h1 { font-size: 1.5rem; margin: 0 0 6px; }
-    .meta { color: #94a3b8; font-size: 0.9rem; margin-bottom: 24px; }
-    .meta a { color: #38bdf8; text-decoration: none; }
-    .endpoint { background: #131a2e; border: 1px solid #24304d; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px; }
-    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .method { font-weight: 700; font-size: 0.75rem; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; background: #1e293b; color: #38bdf8; }
-    .method.post { color: #34d399; }
-    .path { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.95rem; color: #f8fafc; }
-    .summary { color: #94a3b8; font-size: 0.88rem; margin-top: 6px; }
+    body { margin: 0; font-family: "Manrope", ui-sans-serif, system-ui, sans-serif; background: radial-gradient(ellipse 80% 50% at 20% 0%, rgba(49,93,145,0.16), transparent 60%), #030509; color: #D9E0E8; padding: 40px 24px; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    .kicker { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.72rem; letter-spacing: 0.2em; text-transform: uppercase; color: #C8A96B; margin-bottom: 8px; }
+    h1 { font-family: "Cormorant Garamond", Georgia, serif; font-size: 2.25rem; font-weight: 600; color: #F4F3EF; margin: 0 0 8px; letter-spacing: -0.01em; }
+    .meta { color: #929CAB; font-size: 0.9rem; margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid #252F3D; }
+    .meta a { color: #C8A96B; text-decoration: none; }
+    .meta a:hover { text-decoration: underline; }
+    .endpoint { background: linear-gradient(160deg, rgba(16,24,39,0.9), rgba(8,15,29,0.94)); border: 1px solid #252F3D; border-radius: 14px; padding: 14px 18px; margin-bottom: 12px; }
+    .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .method { font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 600; font-size: 0.72rem; padding: 3px 9px; border-radius: 8px; text-transform: uppercase; background: #080F1D; border: 1px solid #252F3D; color: #AAB7C8; }
+    .method.post { color: #C8A96B; border-color: rgba(200,169,107,0.4); }
+    .method.put, .method.patch { color: #6550A0; }
+    .method.delete { color: #f87171; }
+    .path { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.92rem; color: #F4F3EF; }
+    .summary { color: #929CAB; font-size: 0.88rem; margin-top: 8px; line-height: 1.5; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>IUIN Core — OpenAPI Reference</h1>
-    <div class="meta">Self-contained documentation viewer · Raw spec: <a href="/openapi.json">/openapi.json</a></div>
+    <div class="kicker">Cloud Dynasty · Beyond Boundaries. Beyond Time.</div>
+    <h1>Cloud Dynasty · IUIN Core — OpenAPI Reference</h1>
+    <div class="meta">Sovereign API specification viewer · Raw schema: <a href="/openapi.json">/openapi.json</a> · <a href="/">Return to Control Center</a></div>
     <div id="api-list">Loading specification...</div>
   </div>
   <script src="/docs-app.js" defer></script>

@@ -1,40 +1,169 @@
-# IUIN Core — Cloud Dynasty
+# 🚀 IUIN Core — Cloud Dynasty
 
-**Infinity Universal Intelligence Network**  
-**Cloud Dynasty** · **Phases 1–22 + UAMIE v1.0 + Stages E1–E5 + v1.0–v1.3 Active**
+> **Beyond Boundaries. Beyond Time.**  
+> **Infinity Universal Intelligence Network (IUIN)** · **Cloud Dynasty** (`v0.3.0`)
 
-> Beyond Boundaries. Beyond Time.
+---
 
-## Overview
+## 📌 What is this project?
 
-IUIN Core is a modular TypeScript / Node.js 22 collaborative intelligence platform connecting independent AI models, specialized agents, domain teams, autonomous cross-critique loops, scholarly NLI verification gates, isolated sandboxed tools, and hybrid FTS5/vector knowledge storage under the **UICP 0.1 / 0.2** protocol.
+**IUIN Core — Cloud Dynasty** is a modular TypeScript and Node.js 22 collaborative intelligence platform that connects independent AI models, specialized agents, and domain teams under the Universal Intelligence Collaboration Protocol (**UICP 0.1 / 0.2**). It helps developers, researchers, and organizations orchestrate multi-model reasoning, verify claims with scholarly grounding and human oversight, execute sandboxed tools, and manage persistent knowledge from a unified 15-View Control Center and REST/SSE API.
 
-## Quick Start
+---
+
+## 🎯 Problem Statement
+
+Many users and developers face challenges such as:
+
+- **Isolated single-model outputs** that lack cross-verification, perspective diversity, and structured disagreement tracking.
+- **Unverified AI claims and hallucinations** entering downstream reports without citation quality scoring, Natural Language Inference (NLI), or human-in-the-loop sign-off.
+- **Fragmented agent and tool orchestration** with no standardized cryptographic handoff protocol, audit trail, or sandbox isolation for untrusted code.
+- **Complex infrastructure setup** when moving between local development and horizontally scaled cluster deployments.
+
+---
+
+## ✨ Features
+
+- **3-Model Parallel Collaboration & UAMIE v1.0 Synthesis**: Executes collaborative intelligence tasks across Gemini, external OpenAI-compatible endpoints, and deterministic mock nodes with cross-model agreement scoring.
+- **Autonomous Multi-Agent Cross-Critique Loops**: Structured Proposer → Cross-Critic → Refiner consensus rounds with human approval gates (`src/critique.ts`).
+- **UICP 0.1 / 0.2 Protocol & Node Mesh**: Federated 9-type node mesh, 20 specialized domain teams across 5 departments, per-node Ed25519 key rotation, and replay-protected envelopes.
+- **Epistemic Verification & Scholarly Grounding**: Claims start `UNVERIFIED` until evaluated by Multi-Source NLI (`src/nli.ts`), live Crossref/arXiv checks (`src/scholarly.ts`), claim lineage tracking, or human reviewer sign-off.
+- **Hybrid RAG & Knowledge Lineage**: Local SQLite FTS5 / PostgreSQL `tsvector` + cosine RRF retrieval with versioned knowledge graphs (`src/knowledge.ts`, `src/neo4j.ts`).
+- **DAG Workflow Engine & Distributed Workers**: Multi-step dependency workflows (`src/workflows.ts`), remote worker leases with dead-letter queues (`src/distributed.ts`), and SSE real-time progress streaming (`src/events.ts`).
+- **Sandboxed Plugin Marketplace**: Isolated `node:vm` / `worker_threads` / WASM execution and optional `sandbox-runner/` sidecar with circuit-breaker protection.
+- **Cloud Dynasty 15-View Control Center & Export**: Built-in dark/light editorial control UI (`src/ui.ts`), interactive `/docs` OpenAPI viewer, TypeScript & Python SDKs (`sdk/`), and DOCX/PDF report exports.
+
+---
+
+## 🛠️ Tech Stack
+
+- **Runtime & Language**: Node.js `>= 22` (built-in `node:sqlite`), TypeScript `5.7`, ESM
+- **Backend & API**: Express `4.21`, Helmet CSP, CORS, `express-rate-limit`, `zod` validation, Server-Sent Events (SSE)
+- **AI & Verification**: `@google/genai`, OpenAI-compatible model hub, local/remote embeddings, Multi-Source NLI, Crossref & arXiv APIs
+- **Persistence & Cluster Backends**: Embedded SQLite WAL (schema v10) out of the box; optional PostgreSQL 16 + `pgvector`, Redis (`ioredis`), Neo4j, and MinIO / AWS S3
+- **Frontend & Export**: Server-rendered HTML + Tailwind CSS (Cloud Dynasty Celestial Sovereignty design system), `docx`, `pdfkit`
+- **Testing & Ops**: Vitest, Supertest, Playwright E2E, Docker, Docker Compose, Helm, Prometheus & Grafana (`ops/`)
+
+---
+
+## 📥 Installation
+
+1. **Clone the repository**
+
+   ```bash
+   git clone https://github.com/Vedrathod21/iuin-core.git
+   cd iuin-core
+   ```
+
+2. **Install dependencies**
+
+   ```bash
+   npm install
+   ```
+
+3. **Configure environment variables (optional for local development)**
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   > Out of the box, IUIN Core runs locally in `MOCK_MODE` using embedded SQLite WAL (`data/iuin.sqlite`) with zero external services required. Add `GEMINI_API_KEY` or external database URLs in `.env` when needed.
+
+---
+
+## 🚀 How to Use
+
+Start the development server (runs on port `3000` by default):
 
 ```bash
-npm install
-npm run dev              # http://localhost:3000 (15-View Control Center + API)
-npm test                 # Run Vitest + Supertest integration & security suites
-npm run lint             # TypeScript type-check (tsc --noEmit)
-npm run build            # Compile TypeScript to dist/
-npm start                # Production Node server (node dist/server.js)
-npm run test:e2e         # Playwright E2E across all 15 Control Center views
-npm run verify:cluster   # Validate Postgres/pgvector, Redis, Neo4j & MinIO S3 cluster ops
+npm run dev
 ```
 
-## Implemented Capabilities (Phases 1–22, Stages E1–E5, v1.0–v1.3)
+- **Control Center UI**: Open `http://localhost:3000/` to access the 15-View Cloud Dynasty Control Center.
+- **API Documentation**: Open `http://localhost:3000/docs` for the interactive endpoint reference, or `/openapi.json` for the OpenAPI specification.
+- **Health Check**: Query `http://localhost:3000/health` or `/ready`.
 
-- **Phases 1–22 + UAMIE v1.0**: 3-model parallel collaboration (`gemini`, `external`, `mock`), 9-type UICP Node Mesh, 20 Domain nodes across 5 Departments, UAMIE v1.0 synthesis, DOCX/PDF export, Model Hub (`src/modelHub.ts`), 10-agent router (`src/agents.ts`), DAG Workflow Engine (`src/workflows.ts`), Vector RAG (`src/knowledge.ts`), Remote Worker HTTP leases (`src/distributed.ts`), Tool Registry (`src/tools.ts`), Marketplace 2.0 (`src/marketplace.ts`), Scoped Memory (`src/memory.ts`), TypeScript/Python SDKs (`sdk/`), RBAC API keys, and Prometheus metrics.
-- **Stages E1–E5**: Authoritative PostgreSQL dual-repo reads (`src/repositories.ts`), async `202` task mode + SSE progress streaming (`src/events.ts`), SHA-256 hash-chained audit trail (`/v1/audit/verify`), persistent `model_telemetry`, per-node Ed25519 UICP 0.2 key rotation (`src/uicpKeys.ts`), Multi-Source NLI + citation quality (`src/nli.ts`), TTL retention & GDPR tenant purge (`src/retention.ts`), 15-View Control Center UI (`src/ui.ts`, `src/uiSections.ts`, `src/uiClientScript.ts`), and Helm/Prometheus/Grafana cluster manifests (`ops/`).
-- **v1.0-A to v1.0-D**: Domain route decomposition (`src/routes/*`), strict iframe-safe Helmet CSP with externalized `/ui-app.js` & `/docs-app.js`, Redis shared rate limiting (`src/rateLimitStore.ts`), `docker-compose.cluster.yml` MinIO S3 artifacts (`src/s3.ts`), Ed25519 Marketplace publisher keys & SemVer checks, `POST /v1/uicp/send`, Python UICP 0.2 worker (`sdk/python_uicp_worker.py`), live Crossref/arXiv scholarly grounding (`src/scholarly.ts`), and Playwright 15-view E2E (`e2e/control-center.spec.ts`).
-- **v1.1–v1.3**: Scoped/expiring API keys, strict CORS, 5-attempt/15m login lockout, DB-backed OIDC anti-replay, S3 path containment, dual-mode cursor pagination (`src/pagination.ts`), Hybrid SQLite FTS5 / PostgreSQL `tsvector` + Cosine RRF RAG (`/v1/knowledge/hybrid`), Autonomous Multi-Agent Cross-Critique Loops (`src/critique.ts`), and isolated `sandbox-runner/` WASM/JS microservice with circuit breaker and strict `/ready` health checks.
+Common development and verification commands:
 
-## Scope & Honest Boundaries
+```bash
+npm run lint             # Type-check with tsc --noEmit
+npm test                 # Run Vitest + Supertest integration & security tests
+npm run build            # Compile TypeScript to dist/
+npm start                # Run compiled production server (node dist/server.js)
+npm run test:e2e         # Run Playwright E2E suite across all 15 views
+npm run worker           # Start a standalone distributed worker process
+```
 
-- **Persistence**: Runs embedded SQLite WAL (`data/iuin.sqlite`, schema v10) out of the box; configure PostgreSQL 16 + `pgvector`, Redis, Neo4j, and MinIO S3 via environment variables or `docker-compose.cluster.yml` for horizontal multi-host scaling.
-- **Execution & Sandboxing**: Local workers run in-process by default while remote workers lease via `/v1/workers/:id/lease`; isolated JS/WASM plugins execute in `node:vm` / `worker_threads` or delegate to `sandbox-runner/` when `SANDBOX_RUNNER_URL` is configured.
-- **Verification**: All AI claims start `UNVERIFIED` until verified via Multi-Source NLI, scholarly Crossref/arXiv grounding, or human expert sign-off.
+---
 
-## Master Engineering Specifications
+## 🏗️ Project Architecture
 
-See [`documentation/README.md`](./documentation/README.md) for the complete 5-part IUIN v1.0 specification suite (SAS, UNS, UICP, Database & API, and Security/Verification/Governance).
+The project follows a modular architecture organized into four clear layers:
+
+- **Input Layer**:
+  Express routes (`src/routes/auth.ts`, `compute.ts`, `intelligence.ts`, `knowledge.ts`, `nodes.ts`, `system.ts`), OpenAPI schemas (`src/openapi.ts`), Helmet CSP / CORS / rate-limiting middleware (`src/app.ts`, `src/rateLimitStore.ts`), `zod` payload validators, and RBAC / OIDC authentication (`src/auth.ts`).
+
+- **Processing Layer**:
+  Multi-model orchestrator (`src/orchestrator.ts`), Gemini & model-hub clients (`src/gemini.ts`, `src/modelHub.ts`), UICP 0.1/0.2 node mesh and Ed25519 key manager (`src/nodeMesh.ts`, `src/uicpKeys.ts`), autonomous cross-critique engine (`src/critique.ts`), DAG workflow runner (`src/workflows.ts`), and distributed worker lease scheduler (`src/distributed.ts`).
+
+- **Logic Layer**:
+  Domain specialization registry (`src/domains.ts`), 10-agent router (`src/agents.ts`), hybrid RAG & vector indexing (`src/knowledge.ts`, `src/embeddings.ts`, `src/neo4j.ts`), epistemic verification via Multi-Source NLI (`src/nli.ts`), live scholarly grounding (`src/scholarly.ts`), sandboxed tool execution (`src/tools.ts`, `src/marketplace.ts`), SHA-256 hash-chained audit logs, and dual SQLite/PostgreSQL repositories (`src/repositories.ts`, `src/postgresStorage.ts`).
+
+- **Output Layer**:
+  Cloud Dynasty 15-View Control Center (`src/ui.ts`, `src/uiSections.ts`, `src/uiClientScript.ts`), interactive `/docs` portal, real-time SSE event stream (`src/events.ts`), structured JSON & cursor-paginated APIs (`src/pagination.ts`), DOCX/PDF/artifact exporters (`src/exporter.ts`, `src/s3.ts`), Prometheus/OpenTelemetry observability (`src/observability.ts`, `src/otel.ts`), and TypeScript/Python SDKs (`sdk/`).
+
+---
+
+## 💡 Why use this project?
+
+- **Zero-Friction Local Start, Cluster-Ready Scale**: Starts immediately with Node 22 built-in SQLite WAL and scales to PostgreSQL + `pgvector`, Redis, Neo4j, MinIO S3, and Kubernetes/Helm when ready.
+- **Verification-First Design**: Enforces epistemic accountability—outputs remain `UNVERIFIED` until backed by NLI consensus, scholarly citations, or human expert approval.
+- **Protocol & Security Built In**: Features Ed25519 signed UICP envelopes, SHA-256 hash-chained audit verification, scoped RBAC keys, SSRF defenses, and isolated WASM/VM tool execution.
+- **Complete Developer Toolkit**: Includes a 15-view UI, OpenAPI spec, TypeScript/Python SDKs, comprehensive test suites, and architecture ADRs in [`documentation/README.md`](./documentation/README.md).
+
+---
+
+## ❓ Frequently Asked Questions (FAQ)
+
+### What is this project?
+**IUIN Core — Cloud Dynasty** is an open-source collaborative AI orchestration and verification platform. It coordinates multiple models, agents, workflows, and verification gates through a unified API, SDKs, and 15-View Control Center.
+
+### Is this project free?
+Yes. IUIN Core — Cloud Dynasty is free and open-source under the **Apache License 2.0**. Note that connecting optional external paid LLM APIs (such as Gemini or third-party providers) uses your own API credentials and provider quotas.
+
+### How can I install it?
+Clone the repository, run `npm install`, optionally copy `.env.example` to `.env`, and run `npm run dev` to launch the server on port `3000`. See [`FAQ.md`](./FAQ.md) for detailed requirements and troubleshooting.
+
+### Can developers contribute?
+Yes! Contributions—from bug fixes and new domain modules to documentation and tests—are warmly welcome. Please review [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a Pull Request.
+
+### Is it suitable for beginners?
+Yes for exploring the UI and APIs—`MOCK_MODE` lets beginners run the entire 15-view workspace locally without configuring cloud databases or external API keys. Familiarity with TypeScript, Node.js, and REST APIs is helpful if you plan to extend core backend modules.
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome and appreciated! Please read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) for our workflow, coding standards, and pull request checklist.
+
+---
+
+## 🐛 Issues and Feedback
+
+Found a bug, edge case, or have a feature idea? Please open an issue on GitHub using our [Bug Report template](./.github/ISSUE_TEMPLATE/bug_report.md) with clear reproduction steps, environment details, and logs. For security vulnerabilities, please refer to [`SECURITY.md`](./SECURITY.md).
+
+---
+
+## 📄 License
+
+This project is licensed under the **Apache License, Version 2.0**. See [`LICENSE`](./LICENSE) for the full license text.
+
+---
+
+## ⭐ Support
+
+If you find **IUIN Core — Cloud Dynasty** useful or inspiring:
+
+- Star the repository on GitHub to help others discover it.
+- Share feedback or ideas through GitHub Issues and Discussions.
+- Explore [`AUTHOR/ABOUT.md`](./AUTHOR/ABOUT.md) to learn more about the creator and connect.

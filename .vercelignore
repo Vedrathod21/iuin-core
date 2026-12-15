@@ -1,0 +1,15 @@
+node_modules
+dist
+data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+!.env.example
+bun.lock
+e2e
+tests
+ops
+playwright-report
+test-results

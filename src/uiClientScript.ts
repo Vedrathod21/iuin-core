@@ -37,8 +37,8 @@ export function renderUiClientScript(): string {
       const viewId = rawViewId === 'ops' ? 'memory' : rawViewId;
       document.querySelectorAll('[id^="view-"]').forEach(el => el.classList.add('hidden'));
       document.querySelectorAll('.nav-item').forEach(btn => {
-        btn.classList.remove('active', 'text-slate-100');
-        btn.classList.add('text-slate-400');
+        btn.classList.remove('active', 'text-[#F4F3EF]');
+        btn.classList.add('text-[#929CAB]');
       });
 
       const target = document.getElementById('view-' + viewId);
@@ -46,12 +46,12 @@ export function renderUiClientScript(): string {
 
       const navBtn = document.getElementById('nav-' + viewId);
       if (navBtn) {
-        navBtn.classList.add('active', 'text-slate-100');
-        navBtn.classList.remove('text-slate-400');
+        navBtn.classList.add('active', 'text-[#F4F3EF]');
+        navBtn.classList.remove('text-[#929CAB]');
       }
 
       const bc = document.getElementById('breadcrumbLabel');
-      if (bc) bc.textContent = 'Infinity Universal Intelligence Network / ' + (VIEW_TITLES[viewId] || viewId);
+      if (bc) bc.textContent = 'Cloud Dynasty · IUIN Core / ' + (VIEW_TITLES[viewId] || viewId);
 
       if (viewId === 'network') refreshNetwork();
       if (viewId === 'knowledge-graph') refreshKnowledgeGraphView();
@@ -99,7 +99,7 @@ export function renderUiClientScript(): string {
         if (!box) return;
         box.innerHTML = domains.map(d =>
           '<label class="flex items-center gap-1.5 cursor-pointer truncate" title="' + esc(d.department) + '">' +
-            '<input type="checkbox" name="taskTargetDomain" value="' + esc(d.key) + '" class="rounded border-slate-700 bg-slate-900 text-amber-500 shrink-0" />' +
+            '<input type="checkbox" name="taskTargetDomain" value="' + esc(d.key) + '" class="rounded border-[#252F3D] bg-[#080F1D] text-[#C8A96B] shrink-0" />' +
             '<span class="truncate">' + (d.team_tier === 'specialized_team' ? '★ ' : '') + esc(d.name) + '</span>' +
           '</label>'
         ).join('');
@@ -118,14 +118,14 @@ export function renderUiClientScript(): string {
         const box = document.getElementById('taskHistoryList');
         if (!box) return;
         if (!items.length) {
-          box.innerHTML = '<div class="text-slate-500">No tasks executed yet.</div>';
+          box.innerHTML = '<div class="text-[#929CAB]">No tasks executed yet.</div>';
           return;
         }
         box.innerHTML = items.slice(0, 8).map(t =>
-          '<button onclick="loadTaskById(\\'' + esc(t.task_id) + '\\')" class="w-full text-left p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 hover:border-slate-600 transition-colors flex items-center justify-between gap-2">' +
-            '<div class="min-w-0"><div class="text-slate-200 font-medium truncate">' + esc(t.title) + '</div>' +
-            '<div class="text-slate-500 font-mono-tabular">' + esc(t.task_id) + ' · ' + esc(t.execution_mode || 'mock') + ' · ' + esc(t.human_review_status) + '</div></div>' +
-            '<span class="font-mono-tabular text-amber-400 shrink-0">' + esc(t.status) + '</span>' +
+          '<button onclick="loadTaskById(\\'' + esc(t.task_id) + '\\')" class="w-full text-left p-2.5 rounded bg-[#030509] border border-[#252F3D]/80 hover:border-[#AAB7C8]/50 transition-colors flex items-center justify-between gap-2">' +
+            '<div class="min-w-0"><div class="text-[#D9E0E8] font-medium truncate">' + esc(t.title) + '</div>' +
+            '<div class="text-[#929CAB] font-mono-tabular">' + esc(t.task_id) + ' · ' + esc(t.execution_mode || 'mock') + ' · ' + esc(t.human_review_status) + '</div></div>' +
+            '<span class="font-mono-tabular text-[#C8A96B] shrink-0">' + esc(t.status) + '</span>' +
           '</button>'
         ).join('');
       } catch (_) {}
@@ -191,8 +191,8 @@ export function renderUiClientScript(): string {
         const el = document.getElementById('rtab-' + t);
         if (!el) return;
         el.className = t === tab
-          ? 'px-3 py-1.5 rounded text-xs font-medium bg-slate-800 text-slate-100 whitespace-nowrap shrink-0'
-          : 'px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0';
+          ? 'px-3 py-1.5 rounded-[10px] text-xs font-medium bg-[#101827] border border-[#252F3D] text-[#F4F3EF] whitespace-nowrap shrink-0'
+          : 'px-3 py-1.5 rounded-[10px] text-xs font-medium text-[#929CAB] hover:text-[#F4F3EF] whitespace-nowrap shrink-0';
       });
       if (activeReportData) renderActiveReportTab();
     }
@@ -214,7 +214,7 @@ export function renderUiClientScript(): string {
 
       const report = data.report;
       if (!report) {
-        container.innerHTML = '<div class="text-xs text-slate-400">' + esc(data.detail || data.message) + '</div>';
+        container.innerHTML = '<div class="text-xs text-[#929CAB]">' + esc(data.detail || data.message) + '</div>';
         return;
       }
 
@@ -253,67 +253,67 @@ export function renderUiClientScript(): string {
             : (isRevisions ? 'bg-red-950/20 border-red-500/40' : 'bg-emerald-950/20 border-emerald-500/30');
           const statusCls = isVerifiedFinal
             ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300'
-            : (isRevisions ? 'px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-300' : 'px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300');
-          html += '<div class="p-4 rounded-md border space-y-3 ' + cardBorder + '">';
+            : (isRevisions ? 'px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-300' : 'px-2 py-0.5 rounded bg-[#C8A96B]/15 border border-[#C8A96B]/35 text-[#C8A96B]');
+          html += '<div class="p-4 rounded-[10px] border space-y-3 ' + cardBorder + '">';
           html += '<div class="flex flex-wrap items-center justify-between gap-2">';
           html += '<div class="text-xs font-semibold ' + (isVerifiedFinal ? 'text-emerald-300' : 'text-emerald-400') + '">Final Desired Outcome · Connected Node Synthesis</div>';
           html += '<div class="flex flex-wrap items-center gap-2"><span class="text-[11px] font-mono-tabular ' + statusCls + '">' + esc(fo.status) + '</span>';
           if (!isVerifiedFinal) {
             html += '<button id="btnFinalizeOutcome" onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Verify &amp; Finalize Outcome</button>';
           }
-          html += '<button onclick="traceActiveTaskOnTopology()" class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold">Trace Node Path ↗</button></div></div>';
-          html += '<p class="text-xs text-slate-200 leading-relaxed">' + esc(fo.synthesized_solution) + '</p>';
+          html += '<button onclick="traceActiveTaskOnTopology()" class="px-2.5 py-1 rounded cd-btn-gold text-[#030509] text-[11px] font-semibold">Trace Node Path ↗</button></div></div>';
+          html += '<p class="text-xs text-[#D9E0E8] leading-relaxed">' + esc(fo.synthesized_solution) + '</p>';
           if (fo.connected_pipeline_stages && fo.connected_pipeline_stages.length) {
             html += '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">';
             fo.connected_pipeline_stages.forEach(st => {
-              html += '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 text-[11px]"><div class="font-medium text-amber-300 truncate">' + esc(st.stage) + '</div><div class="text-slate-400 font-mono-tabular mt-0.5 truncate">' + esc((st.nodes || []).join(' · ')) + '</div></div>';
+              html += '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D]/80 text-[11px]"><div class="font-medium text-[#C8A96B] truncate">' + esc(st.stage) + '</div><div class="text-[#929CAB] font-mono-tabular mt-0.5 truncate">' + esc((st.nodes || []).join(' · ')) + '</div></div>';
             });
             html += '</div>';
           }
           if (fo.action_checklist && fo.action_checklist.length) {
-            html += '<div class="pt-2 border-t border-emerald-900/40"><div class="text-[11px] font-medium text-slate-300 mb-1">Actionable Execution Checklist</div><ul class="list-disc list-inside text-xs text-slate-300 space-y-0.5">';
+            html += '<div class="pt-2 border-t border-emerald-900/40"><div class="text-[11px] font-medium text-[#D9E0E8] mb-1">Actionable Execution Checklist</div><ul class="list-disc list-inside text-xs text-[#D9E0E8] space-y-0.5">';
             fo.action_checklist.forEach(item => { html += '<li>' + esc(item) + '</li>'; });
             html += '</ul></div>';
           }
           html += '</div>';
         }
 
-        html += '<div class="pb-5 border-b border-slate-800/80">';
-        html += '<div class="text-xs font-medium text-amber-400 mb-1.5">Executive Summary</div>';
-        html += '<p class="text-sm text-slate-200 leading-relaxed">' + esc(report.executive_summary) + '</p>';
-        if (u) html += '<div class="text-xs text-slate-400 mt-2 font-mono-tabular">' + esc(u.engine_version) + ' · ' + esc(u.execution_label) + '</div>';
+        html += '<div class="pb-5 border-b border-[#252F3D]/80">';
+        html += '<div class="text-xs font-medium text-[#C8A96B] mb-1.5">Executive Summary</div>';
+        html += '<p class="text-sm text-[#D9E0E8] leading-relaxed">' + esc(report.executive_summary) + '</p>';
+        if (u) html += '<div class="text-xs text-[#929CAB] mt-2 font-mono-tabular">' + esc(u.engine_version) + ' · ' + esc(u.execution_label) + '</div>';
         html += '</div>';
 
         if (report.knowledge) {
           const isVerified = report.human_review_status === 'HUMAN_REVIEWED' || report.knowledge.verification_status === 'HUMAN_REVIEWED' || report.knowledge.verification_status === 'VERIFIED';
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border ' + (isVerified ? 'border-emerald-700/60' : 'border-slate-800') + ' flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
-          html += '<div class="text-xs"><span class="font-medium ' + (isVerified ? 'text-emerald-400' : 'text-slate-200') + '">' + (isVerified ? 'Human Verification Gate Completed' : 'Verification Gate Pending') + '</span><div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.human_review_status || report.knowledge.verification_status) + '</div></div>';
+          html += '<div class="p-4 rounded-[10px] bg-[#030509] border ' + (isVerified ? 'border-emerald-700/60' : 'border-[#252F3D]') + ' flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
+          html += '<div class="text-xs"><span class="font-medium ' + (isVerified ? 'text-emerald-400' : 'text-[#D9E0E8]') + '">' + (isVerified ? 'Human Verification Gate Completed' : 'Verification Gate Pending') + '</span><div class="text-[#929CAB] font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.human_review_status || report.knowledge.verification_status) + '</div></div>';
           html += '<div class="flex flex-wrap items-center gap-2">';
           if (!isVerified) {
-            html += '<button onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap">Finalize Outcome</button>';
+            html += '<button onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-3.5 py-2 rounded-[10px] bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap">Finalize Outcome</button>';
           }
-          html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review &amp; Verify Claims</button></div></div>';
+          html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-[10px] cd-btn-gold text-[#030509] text-xs font-semibold whitespace-nowrap">Review &amp; Verify Claims</button></div></div>';
         }
 
         if (report.critique_summary) {
           const cs = report.critique_summary;
           const converged = cs.status === 'converged' || cs.status === 'approved';
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
-          html += '<div class="text-xs"><div class="font-medium ' + (converged ? 'text-emerald-400' : 'text-amber-300') + '">Autonomous Cross-Critique Consensus · ' + esc(cs.status) + '</div>';
-          html += '<div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(cs.session_id) + ' · score=' + esc(cs.final_consensus_score) + ' / ' + esc(cs.consensus_threshold) + ' · rounds=' + esc(cs.rounds_executed) + ' · blocking=' + esc(cs.blocking_issues_count) + '</div></div>';
-          html += '<button onclick="switchView(\\'agents\\')" class="px-3.5 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-semibold whitespace-nowrap shrink-0">Inspect in Multi-Agent Lab</button></div>';
+          html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
+          html += '<div class="text-xs"><div class="font-medium ' + (converged ? 'text-emerald-400' : 'text-[#C8A96B]') + '">Autonomous Cross-Critique Consensus · ' + esc(cs.status) + '</div>';
+          html += '<div class="text-[#929CAB] font-mono-tabular mt-0.5">' + esc(cs.session_id) + ' · score=' + esc(cs.final_consensus_score) + ' / ' + esc(cs.consensus_threshold) + ' · rounds=' + esc(cs.rounds_executed) + ' · blocking=' + esc(cs.blocking_issues_count) + '</div></div>';
+          html += '<button onclick="switchView(\\'agents\\')" class="px-3.5 py-2 rounded-[10px] border border-[#C8A96B]/45 text-[#C8A96B] hover:bg-[#C8A96B]/10 text-xs font-semibold whitespace-nowrap shrink-0">Inspect in Multi-Agent Lab</button></div>';
         }
 
         if (report.model_results && report.model_results.length > 0) {
-          html += '<div><div class="text-xs font-medium text-slate-300 mb-3">Independent Model Findings (' + report.model_results.length + ' Nodes)</div><div class="grid grid-cols-1 md:grid-cols-3 gap-4">';
+          html += '<div><div class="text-xs font-medium text-[#D9E0E8] mb-3">Independent Model Findings (' + report.model_results.length + ' Nodes)</div><div class="grid grid-cols-1 md:grid-cols-3 gap-4">';
           report.model_results.forEach(m => {
-            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2">';
-            html += '<div class="flex items-center justify-between gap-2 text-xs"><span class="font-semibold text-slate-100 truncate">' + esc(m.model_name) + '</span><span class="font-mono-tabular text-slate-500 shrink-0">' + (m.latency_ms ? Math.round(m.latency_ms) + 'ms' : '-') + '</span></div>';
-            html += '<div class="text-xs text-slate-400 font-mono-tabular">' + esc(m.node_id) + ' · ' + esc(m.status) + '</div>';
-            html += '<ul class="list-disc list-inside text-xs text-slate-300 space-y-1 pt-1">';
+            html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-2">';
+            html += '<div class="flex items-center justify-between gap-2 text-xs"><span class="font-semibold text-[#F4F3EF] truncate">' + esc(m.model_name) + '</span><span class="font-mono-tabular text-[#929CAB] shrink-0">' + (m.latency_ms ? Math.round(m.latency_ms) + 'ms' : '-') + '</span></div>';
+            html += '<div class="text-xs text-[#929CAB] font-mono-tabular">' + esc(m.node_id) + ' · ' + esc(m.status) + '</div>';
+            html += '<ul class="list-disc list-inside text-xs text-[#D9E0E8] space-y-1 pt-1">';
             (m.findings || []).slice(0, 3).forEach(f => { html += '<li>' + esc(f) + '</li>'; });
             html += '</ul>';
-            if (m.risks && m.risks.length) html += '<div class="pt-2 border-t border-slate-800/60 text-xs text-amber-300/90">Risk: ' + esc(m.risks[0]) + '</div>';
+            if (m.risks && m.risks.length) html += '<div class="pt-2 border-t border-[#252F3D]/60 text-xs text-[#C8A96B]/90">Risk: ' + esc(m.risks[0]) + '</div>';
             html += '</div>';
           });
           html += '</div></div>';
@@ -322,27 +322,27 @@ export function renderUiClientScript(): string {
         if (report.comparison) {
           const common = report.comparison.common_findings || [];
           const conflicts = report.comparison.conflicts || [];
-          html += '<div class="pt-4 border-t border-slate-800/80">';
-          html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-slate-300">Cross-Model Comparison Engine</span><span class="text-xs font-mono-tabular text-amber-400">Agreement Score: ' + report.comparison.agreement_score + '</span></div>';
+          html += '<div class="pt-4 border-t border-[#252F3D]/80">';
+          html += '<div class="flex items-center justify-between mb-3"><span class="text-xs font-medium text-[#D9E0E8]">Cross-Model Comparison Engine</span><span class="text-xs font-mono-tabular text-[#C8A96B]">Agreement Score: ' + report.comparison.agreement_score + '</span></div>';
           html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2"><div class="font-semibold text-emerald-400">Shared Agreements (' + common.length + ')</div>' + (common.length ? '<ul class="list-disc list-inside text-slate-300 space-y-1">' + common.slice(0, 4).map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '<p class="text-slate-500">Models approached the task from distinct perspectives.</p>') + '</div>';
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2"><div class="font-semibold text-amber-400">Disagreements & Open Tensions (' + conflicts.length + ')</div>' + (conflicts.length ? '<ul class="list-disc list-inside text-slate-300 space-y-1">' + conflicts.slice(0, 4).map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '<p class="text-slate-500">No direct contradictions flagged.</p>') + '</div></div></div>';
+          html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-2"><div class="font-semibold text-emerald-400">Shared Agreements (' + common.length + ')</div>' + (common.length ? '<ul class="list-disc list-inside text-[#D9E0E8] space-y-1">' + common.slice(0, 4).map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '<p class="text-[#929CAB]">Models approached the task from distinct perspectives.</p>') + '</div>';
+          html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-2"><div class="font-semibold text-[#C8A96B]">Disagreements & Open Tensions (' + conflicts.length + ')</div>' + (conflicts.length ? '<ul class="list-disc list-inside text-[#D9E0E8] space-y-1">' + conflicts.slice(0, 4).map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '<p class="text-[#929CAB]">No direct contradictions flagged.</p>') + '</div></div></div>';
         }
       }
 
       if (activeReportTab === 'team') {
         if (!u) {
-          html += '<div class="text-xs text-slate-400 py-8">UAMIE v1.0 engine was disabled for this task.</div>';
+          html += '<div class="text-xs text-[#929CAB] py-8">UAMIE v1.0 engine was disabled for this task.</div>';
         } else {
-          html += '<div><div class="text-xs font-medium text-amber-400 mb-3">Central Intelligence Office Coordination</div><div class="border border-slate-800 rounded-md overflow-hidden"><table class="w-full text-left text-xs"><thead class="bg-[#0e1420] text-slate-400"><tr><th class="py-2.5 px-3 font-medium">Role</th><th class="py-2.5 px-3 font-medium">Assigned To</th><th class="py-2.5 px-3 font-medium">Scope</th></tr></thead><tbody class="divide-y divide-slate-800/70">';
+          html += '<div><div class="text-xs font-medium text-[#C8A96B] mb-3">Central Intelligence Office Coordination</div><div class="border border-[#252F3D] rounded-[10px] overflow-hidden"><table class="w-full text-left text-xs"><thead class="bg-[#080F1D] text-[#929CAB]"><tr><th class="py-2.5 px-3 font-medium">Role</th><th class="py-2.5 px-3 font-medium">Assigned To</th><th class="py-2.5 px-3 font-medium">Scope</th></tr></thead><tbody class="divide-y divide-[#252F3D]/70">';
           (u.central_intelligence_office || []).forEach(c => {
-            html += '<tr class="bg-[#0b0f17]"><td class="py-2.5 px-3 font-medium text-slate-200">' + esc(c.office_role) + '</td><td class="py-2.5 px-3 font-mono-tabular text-amber-400">' + esc(c.assigned_to) + '</td><td class="py-2.5 px-3 text-slate-400">' + esc(c.coordination_scope) + '</td></tr>';
+            html += '<tr class="bg-[#030509]"><td class="py-2.5 px-3 font-medium text-[#D9E0E8]">' + esc(c.office_role) + '</td><td class="py-2.5 px-3 font-mono-tabular text-[#C8A96B]">' + esc(c.assigned_to) + '</td><td class="py-2.5 px-3 text-[#929CAB]">' + esc(c.coordination_scope) + '</td></tr>';
           });
           html += '</tbody></table></div></div>';
 
-          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Dynamic Professional Team Matrix (' + u.professional_team.length + ' Registered Nodes)</div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
+          html += '<div class="pt-4 border-t border-[#252F3D]/80"><div class="text-xs font-medium text-[#D9E0E8] mb-3">Dynamic Professional Team Matrix (' + u.professional_team.length + ' Registered Nodes)</div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
           u.professional_team.forEach(p => {
-            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-semibold text-slate-100">' + esc(p.profession) + '</span><span class="font-mono-tabular text-emerald-400">' + esc(p.node_id) + '</span></div><div class="text-slate-400">' + esc(p.department) + '</div><p class="text-slate-300">' + esc(p.primary_specialization) + '</p></div>';
+            html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] text-xs space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-semibold text-[#F4F3EF]">' + esc(p.profession) + '</span><span class="font-mono-tabular text-emerald-400">' + esc(p.node_id) + '</span></div><div class="text-[#929CAB]">' + esc(p.department) + '</div><p class="text-[#D9E0E8]">' + esc(p.primary_specialization) + '</p></div>';
           });
           html += '</div></div>';
         }
@@ -350,18 +350,18 @@ export function renderUiClientScript(): string {
 
       if (activeReportTab === 'labs') {
         if (!u) {
-          html += '<div class="text-xs text-slate-400 py-8">UAMIE v1.0 engine was disabled for this task.</div>';
+          html += '<div class="text-xs text-[#929CAB] py-8">UAMIE v1.0 engine was disabled for this task.</div>';
         } else {
           if (u.scenarios && u.scenarios.length) {
-            html += '<div><div class="text-xs font-medium text-amber-400 mb-3">Scenario Development A–D Comparison</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-3">';
+            html += '<div><div class="text-xs font-medium text-[#C8A96B] mb-3">Scenario Development A–D Comparison</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-3">';
             u.scenarios.forEach(sc => {
-              html += '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 space-y-2 text-xs"><div class="flex items-center justify-between"><span class="font-semibold text-slate-100">' + esc(sc.tier) + '</span><span class="font-mono-tabular text-slate-400">' + esc(sc.complexity) + '</span></div><div class="text-slate-300 font-medium">' + esc(sc.title) + '</div><p class="text-slate-400">' + esc(sc.summary) + '</p></div>';
+              html += '<div class="p-3 rounded bg-[#030509] border border-[#252F3D] space-y-2 text-xs"><div class="flex items-center justify-between"><span class="font-semibold text-[#F4F3EF]">' + esc(sc.tier) + '</span><span class="font-mono-tabular text-[#929CAB]">' + esc(sc.complexity) + '</span></div><div class="text-[#D9E0E8] font-medium">' + esc(sc.title) + '</div><p class="text-[#929CAB]">' + esc(sc.summary) + '</p></div>';
             });
             html += '</div></div>';
           }
-          html += '<div class="pt-4 border-t border-slate-800/80"><div class="text-xs font-medium text-slate-300 mb-3">Innovation Lab (' + (u.innovation_lab || []).length + ')</div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
+          html += '<div class="pt-4 border-t border-[#252F3D]/80"><div class="text-xs font-medium text-[#D9E0E8] mb-3">Innovation Lab (' + (u.innovation_lab || []).length + ')</div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">';
           (u.innovation_lab || []).forEach(inv => {
-            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-1.5"><div class="flex items-center justify-between"><span class="font-semibold text-slate-100">' + esc(inv.innovation_name) + '</span><span class="font-mono-tabular text-amber-400">' + esc(inv.feasibility) + '</span></div><p class="text-slate-300">' + esc(inv.concept) + '</p></div>';
+            html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] text-xs space-y-1.5"><div class="flex items-center justify-between"><span class="font-semibold text-[#F4F3EF]">' + esc(inv.innovation_name) + '</span><span class="font-mono-tabular text-[#C8A96B]">' + esc(inv.feasibility) + '</span></div><p class="text-[#D9E0E8]">' + esc(inv.concept) + '</p></div>';
           });
           html += '</div></div>';
         }
@@ -369,10 +369,10 @@ export function renderUiClientScript(): string {
 
       if (activeReportTab === 'audit') {
         if (report.decision_log && report.decision_log.length > 0) {
-          html += '<div><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><span class="text-xs font-medium text-slate-300">Transparent Decision Trail & UICP Handoffs (' + (report.uicp_trace ? report.uicp_trace.length : 0) + ' envelopes)</span>' + (report.reproducibility ? '<span class="text-xs text-slate-400 font-mono-tabular">SHA-256: ' + esc(report.reproducibility.input_hash) + '</span>' : '') + '</div>';
-          html += '<div class="border border-slate-800 rounded-md overflow-hidden max-h-72 overflow-y-auto"><table class="w-full text-left text-xs"><tbody class="divide-y divide-slate-800/70">';
+          html += '<div><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><span class="text-xs font-medium text-[#D9E0E8]">Transparent Decision Trail & UICP Handoffs (' + (report.uicp_trace ? report.uicp_trace.length : 0) + ' envelopes)</span>' + (report.reproducibility ? '<span class="text-xs text-[#929CAB] font-mono-tabular">SHA-256: ' + esc(report.reproducibility.input_hash) + '</span>' : '') + '</div>';
+          html += '<div class="border border-[#252F3D] rounded-[10px] overflow-hidden max-h-72 overflow-y-auto"><table class="w-full text-left text-xs"><tbody class="divide-y divide-[#252F3D]/70">';
           report.decision_log.forEach(entry => {
-            html += '<tr class="bg-[#0b0f17]"><td class="py-2 px-3 font-mono-tabular text-slate-500 w-10">' + entry.step + '</td><td class="py-2 px-3 font-mono-tabular text-amber-400 whitespace-nowrap">' + esc(entry.actor_node_id) + '</td><td class="py-2 px-3 text-slate-300">' + esc(entry.detail) + '</td></tr>';
+            html += '<tr class="bg-[#030509]"><td class="py-2 px-3 font-mono-tabular text-[#929CAB] w-10">' + entry.step + '</td><td class="py-2 px-3 font-mono-tabular text-[#C8A96B] whitespace-nowrap">' + esc(entry.actor_node_id) + '</td><td class="py-2 px-3 text-[#D9E0E8]">' + esc(entry.detail) + '</td></tr>';
           });
           html += '</tbody></table></div></div>';
         }
@@ -476,15 +476,15 @@ export function renderUiClientScript(): string {
       if (!node || !box) return;
       const conns = (networkCache.connections || []).filter(c => c.source_node_id === nodeId || c.target_node_id === nodeId);
       box.classList.remove('hidden');
-      let html = '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">';
-      html += '<div><span class="font-semibold text-slate-100">' + esc(node.name) + '</span> <span class="font-mono-tabular text-amber-400 ml-2">' + esc(node.node_id) + '</span></div>';
-      html += '<button onclick="setConnSourceFromInspector(\\'' + esc(node.node_id) + '\\')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">Use as Link Source</button></div>';
-      html += '<div class="text-slate-300">' + esc(node.description) + '</div>';
-      html += '<div class="text-slate-400 font-mono-tabular">Type: ' + esc(node.node_type) + ' · Connected Links: ' + conns.length + '</div>';
+      let html = '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#252F3D]">';
+      html += '<div><span class="font-semibold text-[#F4F3EF]">' + esc(node.name) + '</span> <span class="font-mono-tabular text-[#C8A96B] ml-2">' + esc(node.node_id) + '</span></div>';
+      html += '<button onclick="setConnSourceFromInspector(\\'' + esc(node.node_id) + '\\')" class="px-2.5 py-1 rounded bg-[#101827] hover:bg-[#252F3D] text-[#D9E0E8] text-[11px]">Use as Link Source</button></div>';
+      html += '<div class="text-[#D9E0E8]">' + esc(node.description) + '</div>';
+      html += '<div class="text-[#929CAB] font-mono-tabular">Type: ' + esc(node.node_type) + ' · Connected Links: ' + conns.length + '</div>';
       if (conns.length) {
         html += '<div class="flex flex-wrap gap-1.5 pt-1">' + conns.slice(0, 12).map(c => {
           const arrow = c.source_node_id === nodeId ? '→ ' + c.target_node_id : '← ' + c.source_node_id;
-          return '<span class="px-2 py-0.5 rounded bg-[#111827] border border-slate-800 font-mono-tabular text-[11px] text-slate-300">' + esc(arrow) + ' (' + esc(c.relation_type) + ')</span>';
+          return '<span class="px-2 py-0.5 rounded bg-[#101827] border border-[#252F3D] font-mono-tabular text-[11px] text-[#D9E0E8]">' + esc(arrow) + ' (' + esc(c.relation_type) + ')</span>';
         }).join('') + '</div>';
       }
       box.innerHTML = html;
@@ -571,24 +571,24 @@ export function renderUiClientScript(): string {
       else if (allNodes.length > 1) tgtSel.selectedIndex = 1;
 
       document.getElementById('connectionsList').innerHTML = allConns.map(c =>
-        '<div class="py-2 px-2.5 rounded bg-[#0b0f17] border border-slate-800/80 flex items-center justify-between gap-2">' +
-          '<div class="min-w-0"><div class="font-mono-tabular text-slate-200 truncate">' + esc(c.source_node_id) + ' → ' + esc(c.target_node_id) + '</div>' +
-          '<div class="text-slate-500 truncate">' + esc(c.relation_type) + ' · ' + esc(c.protocol) + '</div></div>' +
-          '<button onclick="deleteConnection(\\'' + esc(c.connection_id) + '\\')" class="text-slate-500 hover:text-red-400 shrink-0">Remove</button>' +
+        '<div class="py-2 px-2.5 rounded bg-[#030509] border border-[#252F3D]/80 flex items-center justify-between gap-2">' +
+          '<div class="min-w-0"><div class="font-mono-tabular text-[#D9E0E8] truncate">' + esc(c.source_node_id) + ' → ' + esc(c.target_node_id) + '</div>' +
+          '<div class="text-[#929CAB] truncate">' + esc(c.relation_type) + ' · ' + esc(c.protocol) + '</div></div>' +
+          '<button onclick="deleteConnection(\\'' + esc(c.connection_id) + '\\')" class="text-[#929CAB] hover:text-red-400 shrink-0">Remove</button>' +
         '</div>'
-      ).join('') || '<div class="text-slate-500">No active connections.</div>';
+      ).join('') || '<div class="text-[#929CAB]">No active connections.</div>';
 
       document.getElementById('nodeTableBody').innerHTML = filteredNodes.map(n => {
-        const statusColor = n.status === 'active' ? 'text-emerald-400' : (n.status === 'suspended' ? 'text-amber-400' : 'text-red-400');
+        const statusColor = n.status === 'active' ? 'text-emerald-400' : (n.status === 'suspended' ? 'text-[#C8A96B]' : 'text-red-400');
         const toggleLabel = n.status === 'active' ? 'Suspend' : 'Activate';
-        return '<tr class="hover:bg-slate-800/30">' +
-          '<td class="py-3 px-4"><div class="font-medium text-slate-100">' + esc(n.name) + '</div><div class="font-mono-tabular text-slate-500">' + esc(n.node_id) + '</div></td>' +
-          '<td class="py-3 px-4 font-mono-tabular text-slate-300">' + esc(n.node_type) + '</td>' +
-          '<td class="py-3 px-4 text-slate-400">' + esc((n.capabilities || []).join(' · ')) + '</td>' +
+        return '<tr class="hover:bg-[#101827]/70">' +
+          '<td class="py-3 px-4"><div class="font-medium text-[#F4F3EF]">' + esc(n.name) + '</div><div class="font-mono-tabular text-[#929CAB]">' + esc(n.node_id) + '</div></td>' +
+          '<td class="py-3 px-4 font-mono-tabular text-[#D9E0E8]">' + esc(n.node_type) + '</td>' +
+          '<td class="py-3 px-4 text-[#929CAB]">' + esc((n.capabilities || []).join(' · ')) + '</td>' +
           '<td class="py-3 px-4 font-mono-tabular ' + statusColor + '">' + esc(n.status) + '</td>' +
           '<td class="py-3 px-4 text-right space-x-3 whitespace-nowrap">' +
-            '<button onclick="pingNodeHeartbeat(\\'' + esc(n.node_id) + '\\')" class="text-amber-400 hover:underline">Ping</button>' +
-            '<button onclick="toggleNodeLifecycle(\\'' + esc(n.node_id) + '\\', \\'' + esc(n.status) + '\\')" class="text-slate-300 hover:text-slate-100 hover:underline">' + toggleLabel + '</button>' +
+            '<button onclick="pingNodeHeartbeat(\\'' + esc(n.node_id) + '\\')" class="text-[#C8A96B] hover:underline">Ping</button>' +
+            '<button onclick="toggleNodeLifecycle(\\'' + esc(n.node_id) + '\\', \\'' + esc(n.status) + '\\')" class="text-[#D9E0E8] hover:text-[#F4F3EF] hover:underline">' + toggleLabel + '</button>' +
           '</td></tr>';
       }).join('');
 
@@ -626,7 +626,7 @@ export function renderUiClientScript(): string {
         });
       }
 
-      const typeColors = { ai_model:'#f59e0b', ai_agent:'#38bdf8', human:'#10b981', research:'#a78bfa', tool:'#94a3b8', compute:'#fb7185', domain:'#2dd4bf', knowledge:'#fbbf24', verification:'#34d399' };
+      const typeColors = { ai_model:'#C8A96B', ai_agent:'#60a5fa', human:'#34d399', research:'#a78bfa', tool:'#AAB7C8', compute:'#fb7185', domain:'#2dd4bf', knowledge:'#F4F3EF', verification:'#10b981' };
       let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" class="w-full h-auto min-w-[680px]">';
       allConns.forEach(c => {
         if (graphIds.has(c.source_node_id) && graphIds.has(c.target_node_id)) {
@@ -635,27 +635,27 @@ export function renderUiClientScript(): string {
           const isTraced = tracedTaskContext && tracedTaskContext.edges.has(edgeKey);
           const isSelectedEdge = selectedTopologyNodeId && (c.source_node_id === selectedTopologyNodeId || c.target_node_id === selectedTopologyNodeId);
           const active = isTraced || isSelectedEdge;
-          const stroke = active ? '#f59e0b' : '#334155';
+          const stroke = active ? '#C8A96B' : '#252F3D';
           const sw = active ? '2' : '1';
-          const op = (tracedTaskContext || selectedTopologyNodeId) ? (active ? '0.95' : '0.14') : '0.55';
+          const op = (tracedTaskContext || selectedTopologyNodeId) ? (active ? '0.95' : '0.16') : '0.65';
           svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + stroke + '" stroke-width="' + sw + '" stroke-opacity="' + op + '" />';
         }
       });
       graphNodes.forEach(n => {
         const p = pos[n.node_id];
-        const color = typeColors[n.node_type] || '#cbd5e1';
+        const color = typeColors[n.node_type] || '#D9E0E8';
         const isFocus = (tracedTaskContext && tracedTaskContext.nodes.has(n.node_id)) || (selectedTopologyNodeId && neighborSet.has(n.node_id));
         const nodeOpacity = (tracedTaskContext || selectedTopologyNodeId) ? (isFocus ? '1' : '0.28') : '1';
         const rOuter = n.node_id === 'final-outcome-001' ? 11 : 8;
         svg += '<g onclick="inspectNetworkNode(\\'' + esc(n.node_id) + '\\')" style="cursor:pointer" opacity="' + nodeOpacity + '"><title>' + esc(n.name) + '</title>';
         if (selectedTopologyNodeId === n.node_id || (tracedTaskContext && tracedTaskContext.nodes.has(n.node_id))) {
-          svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (rOuter + 4) + '" fill="none" stroke="#f59e0b" stroke-width="1.5" />';
+          svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (rOuter + 4) + '" fill="none" stroke="#C8A96B" stroke-width="1.5" />';
         }
-        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + rOuter + '" fill="#0b0f17" stroke="' + color + '" stroke-width="2" />';
+        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + rOuter + '" fill="#030509" stroke="' + color + '" stroke-width="2" />';
         svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3" fill="' + color + '" />';
         const labelY = p.y > cy ? p.y + 18 : p.y - 13;
         const shortId = n.node_id.replace('domain-', 'dom-').replace('dept-', 'dept:').replace('-001', '');
-        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="JetBrains Mono, monospace">' + esc(shortId) + '</text></g>';
+        svg += '<text x="' + p.x.toFixed(1) + '" y="' + labelY.toFixed(1) + '" text-anchor="middle" fill="#D9E0E8" font-size="8" font-family="IBM Plex Mono, monospace">' + esc(shortId) + '</text></g>';
       });
       svg += '</svg>';
       document.getElementById('networkSvgContainer').innerHTML = svg;
@@ -690,11 +690,11 @@ export function renderUiClientScript(): string {
       const relEdges = (kgCache.edges || []).filter(e => e.source === nodeId || e.target === nodeId);
       ins.classList.remove('hidden');
       ins.innerHTML =
-        '<div class="flex items-center justify-between border-b border-slate-800 pb-2"><span class="font-semibold text-amber-300">' + esc(node.label || node.id) + '</span><span class="font-mono-tabular text-slate-400">' + esc(node.kind || 'entity') + '</span></div>' +
-        '<div class="text-slate-300">Connected Relationships (' + relEdges.length + '):</div>' +
+        '<div class="flex items-center justify-between border-b border-[#252F3D] pb-2"><span class="font-semibold text-[#C8A96B]">' + esc(node.label || node.id) + '</span><span class="font-mono-tabular text-[#929CAB]">' + esc(node.kind || 'entity') + '</span></div>' +
+        '<div class="text-[#D9E0E8]">Connected Relationships (' + relEdges.length + '):</div>' +
         '<div class="flex flex-wrap gap-1.5">' + (relEdges.length ? relEdges.slice(0, 12).map(e =>
-          '<span class="px-2 py-0.5 rounded bg-[#111827] border border-slate-800 font-mono-tabular text-[11px] text-slate-300">' + esc(e.source + ' [' + (e.relation || e.label || 'linked') + '] ' + e.target) + '</span>'
-        ).join('') : '<span class="text-slate-500">No linked triples yet.</span>') + '</div>';
+          '<span class="px-2 py-0.5 rounded bg-[#101827] border border-[#252F3D] font-mono-tabular text-[11px] text-[#D9E0E8]">' + esc(e.source + ' [' + (e.relation || e.label || 'linked') + '] ' + e.target) + '</span>'
+        ).join('') : '<span class="text-[#929CAB]">No linked triples yet.</span>') + '</div>';
       renderKgGraph();
     }
 
@@ -707,7 +707,7 @@ export function renderUiClientScript(): string {
 
       const box = document.getElementById('kgSvgContainer');
       if (!nodes.length) {
-        box.innerHTML = '<div class="py-16 text-center text-xs text-slate-500">Knowledge graph is empty. Run a Collaborative Research task or ingest a document on the right.</div>';
+        box.innerHTML = '<div class="py-16 text-center text-xs text-[#929CAB]">Knowledge graph is empty. Run a Collaborative Research task or ingest a document on the right.</div>';
         return;
       }
 
@@ -723,8 +723,8 @@ export function renderUiClientScript(): string {
       const edgeColor = (rel) => {
         if (rel === 'SUPPORTS') return '#10b981';
         if (rel === 'CONTRADICTS') return '#f43f5e';
-        if (rel === 'SUPERSEDES') return '#f59e0b';
-        return '#475569';
+        if (rel === 'SUPERSEDES') return '#C8A96B';
+        return '#315D91';
       };
 
       let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" class="w-full h-auto min-w-[600px]">';
@@ -734,20 +734,20 @@ export function renderUiClientScript(): string {
         const rel = e.relation || e.label || '';
         const isLineage = rel === 'SUPPORTS' || rel === 'CONTRADICTS' || rel === 'SUPERSEDES';
         const isSel = selectedKgNode && (e.source === selectedKgNode || e.target === selectedKgNode);
-        const op = selectedKgNode ? (isSel ? '0.98' : '0.15') : (isLineage ? '0.85' : '0.5');
-        const stroke = isSel && !isLineage ? '#f59e0b' : edgeColor(rel);
+        const op = selectedKgNode ? (isSel ? '0.98' : '0.15') : (isLineage ? '0.85' : '0.55');
+        const stroke = isSel && !isLineage ? '#C8A96B' : edgeColor(rel);
         const dash = rel === 'CONTRADICTS' ? ' stroke-dasharray="4 2"' : '';
         svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + stroke + '" stroke-width="' + ((isSel || isLineage) ? '2' : '1.2') + '" stroke-opacity="' + op + '"' + dash + ' />';
       });
       Object.values(pos).forEach(p => {
         const isSel = selectedKgNode === p.id;
         const kind = p.node.type || p.node.kind || 'entity';
-        const col = kind === 'domain' ? '#2dd4bf' : (kind === 'scholarly_source' ? '#a855f7' : (kind === 'claim' ? '#f59e0b' : '#38bdf8'));
+        const col = kind === 'domain' ? '#2dd4bf' : (kind === 'scholarly_source' ? '#6550A0' : (kind === 'claim' ? '#C8A96B' : '#AAB7C8'));
         const verTag = p.node.version ? (' (v' + p.node.version + ')') : '';
         svg += '<g onclick="inspectKgNode(\\'' + esc(p.id) + '\\')" style="cursor:pointer">';
-        if (isSel) svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="none" stroke="#f59e0b" stroke-width="1.5" />';
-        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8" fill="#0b0f17" stroke="' + col + '" stroke-width="2" />';
-        svg += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 18).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="JetBrains Mono, monospace">' + esc(String(p.node.label || p.id).slice(0, 16) + verTag) + '</text></g>';
+        if (isSel) svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="none" stroke="#C8A96B" stroke-width="1.5" />';
+        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8" fill="#030509" stroke="' + col + '" stroke-width="2" />';
+        svg += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 18).toFixed(1) + '" text-anchor="middle" fill="#D9E0E8" font-size="8" font-family="IBM Plex Mono, monospace">' + esc(String(p.node.label || p.id).slice(0, 16) + verTag) + '</text></g>';
       });
       svg += '</svg>';
       box.innerHTML = svg;
@@ -768,10 +768,10 @@ export function renderUiClientScript(): string {
         const scoreLabel = mode === 'hybrid'
           ? ('hybrid=' + esc(h.hybrid_score) + ' · sim=' + esc(h.similarity_score) + ' · bm25=' + esc(h.bm25_score))
           : ('sim=' + esc(h.similarity_score));
-        return '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 space-y-1">' +
-          '<div class="flex justify-between gap-2 font-mono-tabular"><span class="text-slate-100 truncate">' + esc(h.record?.title || h.record_id) + '</span><span class="text-amber-400 shrink-0">' + scoreLabel + '</span></div>' +
-          '<div class="text-slate-400 truncate">' + esc(h.snippet || h.record?.content || '') + '</div></div>';
-      }).join('') : '<div class="text-slate-500">No RAG hits found.</div>';
+        return '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] space-y-1">' +
+          '<div class="flex justify-between gap-2 font-mono-tabular"><span class="text-[#F4F3EF] truncate">' + esc(h.record?.title || h.record_id) + '</span><span class="text-[#C8A96B] shrink-0">' + scoreLabel + '</span></div>' +
+          '<div class="text-[#929CAB] truncate">' + esc(h.snippet || h.record?.content || '') + '</div></div>';
+      }).join('') : '<div class="text-[#929CAB]">No RAG hits found.</div>';
     }
 
     async function ingestKgDocument() {
@@ -811,18 +811,18 @@ export function renderUiClientScript(): string {
         });
         const d = await res.json();
         if (!res.ok) { out.textContent = 'Error: ' + (d.detail || 'failed'); return; }
-        const badgeColor = d.consensus_label === 'entailed' ? 'text-emerald-400' : (d.consensus_label === 'contradicted' ? 'text-red-400' : 'text-amber-400');
+        const badgeColor = d.consensus_label === 'entailed' ? 'text-emerald-400' : (d.consensus_label === 'contradicted' ? 'text-red-400' : 'text-[#C8A96B]');
         out.innerHTML =
-          '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#252F3D]">' +
             '<span class="font-semibold ' + badgeColor + '">Consensus: ' + esc(d.consensus_label.toUpperCase()) + ' (' + Math.round((d.aggregate_confidence || 0) * 100) + '%) → ' + esc(d.recommended_status) + '</span>' +
-            '<span class="font-mono-tabular text-slate-400">Avg Citation Quality: ' + esc(d.average_citation_quality) + ' (' + esc(d.multi_id || d.verification_id) + ')</span>' +
+            '<span class="font-mono-tabular text-[#929CAB]">Avg Citation Quality: ' + esc(d.average_citation_quality) + ' (' + esc(d.multi_id || d.verification_id) + ')</span>' +
           '</div>' +
           '<div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">' +
             (d.source_verdicts || []).map(v =>
-              '<div class="p-2.5 rounded bg-[#111827] border border-slate-800 space-y-1">' +
-                '<div class="flex justify-between font-mono-tabular"><span class="text-slate-100">' + esc(v.source_id) + ' · ' + esc(v.label) + '</span><span class="text-amber-400">CQ=' + esc(v.citation_quality?.overall_score) + '</span></div>' +
-                '<div class="text-slate-400 truncate">' + esc(v.source_uri || 'inline evidence') + '</div>' +
-                '<div class="text-slate-300">' + esc(v.rationale) + '</div>' +
+              '<div class="p-2.5 rounded bg-[#101827] border border-[#252F3D] space-y-1">' +
+                '<div class="flex justify-between font-mono-tabular"><span class="text-[#F4F3EF]">' + esc(v.source_id) + ' · ' + esc(v.label) + '</span><span class="text-[#C8A96B]">CQ=' + esc(v.citation_quality?.overall_score) + '</span></div>' +
+                '<div class="text-[#929CAB] truncate">' + esc(v.source_uri || 'inline evidence') + '</div>' +
+                '<div class="text-[#D9E0E8]">' + esc(v.rationale) + '</div>' +
               '</div>'
             ).join('') +
           '</div>';
@@ -835,13 +835,13 @@ export function renderUiClientScript(): string {
       const authors = Array.isArray(ref.authors) && ref.authors.length ? ref.authors.slice(0, 4).join(', ') : 'Unknown authors';
       const idLabel = ref.doi ? ('DOI: ' + ref.doi) : (ref.arxiv_id ? ('arXiv: ' + ref.arxiv_id) : ref.identifier);
       const citeStr = (ref.citation_count !== null && ref.citation_count !== undefined) ? (' · citations=' + ref.citation_count) : '';
-      return '<div class="p-3 rounded bg-[#111827] border border-slate-800 space-y-1">' +
+      return '<div class="p-3 rounded bg-[#101827] border border-[#252F3D] space-y-1">' +
         '<div class="flex flex-wrap items-center justify-between gap-2">' +
-          '<span class="font-semibold text-slate-100">' + esc(ref.title || idLabel) + '</span>' +
-          '<span class="font-mono-tabular text-[11px] ' + (ref.reachable ? 'text-emerald-400' : 'text-amber-400') + '">' + esc(ref.provider.toUpperCase()) + ' · ' + esc(idLabel) + esc(citeStr) + '</span>' +
+          '<span class="font-semibold text-[#F4F3EF]">' + esc(ref.title || idLabel) + '</span>' +
+          '<span class="font-mono-tabular text-[11px] ' + (ref.reachable ? 'text-emerald-400' : 'text-[#C8A96B]') + '">' + esc(ref.provider.toUpperCase()) + ' · ' + esc(idLabel) + esc(citeStr) + '</span>' +
         '</div>' +
-        '<div class="text-slate-400">' + esc(authors) + (ref.venue ? ' · ' + esc(ref.venue) : '') + '</div>' +
-        (ref.abstract ? '<div class="text-slate-300 leading-relaxed">' + esc(ref.abstract.slice(0, 280)) + (ref.abstract.length > 280 ? '...' : '') + '</div>' : '') +
+        '<div class="text-[#929CAB]">' + esc(authors) + (ref.venue ? ' · ' + esc(ref.venue) : '') + '</div>' +
+        (ref.abstract ? '<div class="text-[#D9E0E8] leading-relaxed">' + esc(ref.abstract.slice(0, 280)) + (ref.abstract.length > 280 ? '...' : '') + '</div>' : '') +
         (ref.error ? '<div class="text-rose-400 font-mono-tabular">' + esc(ref.error) + '</div>' : '') +
       '</div>';
     }
@@ -884,8 +884,8 @@ export function renderUiClientScript(): string {
         if (!res.ok) { out.textContent = 'Error: ' + (data.detail || 'Search failed'); return; }
         const refs = data.results || [];
         out.innerHTML = refs.length
-          ? '<div class="font-mono-tabular text-slate-400 pb-1">Found ' + refs.length + ' scholarly references</div>' + refs.map(renderScholarlyRefCard).join('')
-          : '<div class="text-slate-400">No scholarly hits returned for query.</div>';
+          ? '<div class="font-mono-tabular text-[#929CAB] pb-1">Found ' + refs.length + ' scholarly references</div>' + refs.map(renderScholarlyRefCard).join('')
+          : '<div class="text-[#929CAB]">No scholarly hits returned for query.</div>';
       } catch (err) {
         out.textContent = 'Scholarly search failed: ' + err.message;
       }
@@ -917,13 +917,13 @@ export function renderUiClientScript(): string {
         const refs = data.scholarly_references || [];
         let html = '';
         if (mn) {
-          const badgeColor = mn.consensus_label === 'entailed' ? 'text-emerald-400' : (mn.consensus_label === 'contradicted' ? 'text-red-400' : 'text-amber-400');
-          html += '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">' +
+          const badgeColor = mn.consensus_label === 'entailed' ? 'text-emerald-400' : (mn.consensus_label === 'contradicted' ? 'text-red-400' : 'text-[#C8A96B]');
+          html += '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#252F3D]">' +
             '<span class="font-semibold ' + badgeColor + '">Grounded Consensus: ' + esc(mn.consensus_label.toUpperCase()) + ' (' + Math.round((mn.aggregate_confidence || 0) * 100) + '%) → ' + esc(mn.recommended_status) + '</span>' +
-            '<span class="font-mono-tabular text-slate-400">Avg CQ: ' + esc(mn.average_citation_quality) + ' · Sources: ' + (mn.source_verdicts || []).length + '</span>' +
+            '<span class="font-mono-tabular text-[#929CAB]">Avg CQ: ' + esc(mn.average_citation_quality) + ' · Sources: ' + (mn.source_verdicts || []).length + '</span>' +
           '</div>';
         } else {
-          html += '<div class="text-amber-400 pb-1">No reachable scholarly abstracts matched; check identifier or network access.</div>';
+          html += '<div class="text-[#C8A96B] pb-1">No reachable scholarly abstracts matched; check identifier or network access.</div>';
         }
         html += refs.map(renderScholarlyRefCard).join('');
         out.innerHTML = html;
@@ -983,13 +983,13 @@ export function renderUiClientScript(): string {
         }
         if (out) {
           out.innerHTML =
-            '<div class="flex flex-wrap justify-between gap-2 pb-1 border-b border-slate-800">' +
+            '<div class="flex flex-wrap justify-between gap-2 pb-1 border-b border-[#252F3D]">' +
               '<span class="text-emerald-400">' + (d.dry_run ? 'DRY-RUN' : 'EXECUTED') + ' · ' + esc(d.run_id) + '</span>' +
-              '<span class="text-slate-400">checked=' + esc(d.checked_count) + ' · updated=' + esc(d.updated_count) + ' · contradicted=' + esc(d.contradicted_count) + ' · edges=' + esc(d.edges_created) + '</span>' +
+              '<span class="text-[#929CAB]">checked=' + esc(d.checked_count) + ' · updated=' + esc(d.updated_count) + ' · contradicted=' + esc(d.contradicted_count) + ' · edges=' + esc(d.edges_created) + '</span>' +
             '</div>' +
             '<div class="pt-1 space-y-1">' +
               (d.details || []).slice(0, 6).map(item =>
-                '<div class="text-[11px] text-slate-300">' + esc(item.record_id) + ' [' + esc(item.outcome) + ']: ' + esc(item.previous_status) + ' -> ' + esc(item.new_status) + ' · ' + esc(item.reason) + '</div>'
+                '<div class="text-[11px] text-[#D9E0E8]">' + esc(item.record_id) + ' [' + esc(item.outcome) + ']: ' + esc(item.previous_status) + ' -> ' + esc(item.new_status) + ' · ' + esc(item.reason) + '</div>'
               ).join('') +
             '</div>';
         }
@@ -1020,16 +1020,16 @@ export function renderUiClientScript(): string {
       document.getElementById('knowledgeCountLabel').textContent = items.length + ' records';
       const container = document.getElementById('knowledgeListContainer');
       if (!items.length) {
-        container.innerHTML = '<div class="p-6 text-xs text-slate-500">No knowledge records indexed yet.</div>';
+        container.innerHTML = '<div class="p-6 text-xs text-[#929CAB]">No knowledge records indexed yet.</div>';
         return;
       }
       container.innerHTML = items.map(k => {
         const active = k.record_id === selectedKnowledgeId;
         const ver = k.metadata && k.metadata.version ? ('v' + k.metadata.version) : 'v1';
         const supTag = k.metadata && k.metadata.superseded_by ? ' · superseded' : '';
-        return '<button onclick="loadKnowledgeDetail(\\'' + esc(k.record_id) + '\\')" class="w-full text-left p-4 hover:bg-slate-800/40 transition-colors ' + (active ? 'bg-slate-800/60' : '') + '">' +
-          '<div class="font-medium text-sm text-slate-100">' + esc(k.title) + '</div>' +
-          '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(k.record_id) + ' · ' + esc(ver) + esc(supTag) + ' · ' + esc(k.verification_status) + ' · ' + (k.claims ? k.claims.length : 0) + ' claims</div></button>';
+        return '<button onclick="loadKnowledgeDetail(\\'' + esc(k.record_id) + '\\')" class="w-full text-left p-4 hover:bg-[#101827]/70 transition-colors ' + (active ? 'bg-[#101827]' : '') + '">' +
+          '<div class="font-medium text-sm text-[#F4F3EF]">' + esc(k.title) + '</div>' +
+          '<div class="text-xs text-[#929CAB] font-mono-tabular mt-1">' + esc(k.record_id) + ' · ' + esc(ver) + esc(supTag) + ' · ' + esc(k.verification_status) + ' · ' + (k.claims ? k.claims.length : 0) + ' claims</div></button>';
       }).join('');
     }
 
@@ -1045,32 +1045,32 @@ export function renderUiClientScript(): string {
       const panel = document.getElementById('verificationDetailPanel');
       const verLabel = 'v' + ((rec.metadata && rec.metadata.version) || (lin && lin.version) || 1);
       const latestTag = (lin && lin.superseded_by) ? ('Superseded by ' + lin.superseded_by) : 'Latest Version';
-      let html = '<div class="space-y-6"><div class="pb-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-start justify-between gap-4">';
-      html += '<div><h2 class="text-base font-semibold text-slate-100">' + esc(rec.title) + ' <span class="text-xs font-mono-tabular text-amber-400">(' + esc(verLabel) + ')</span></h2>';
-      html += '<div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(rec.record_id) + ' · Status: ' + esc(rec.verification_status) + ' · ' + esc(latestTag) + '</div></div>';
-      html += '<button onclick="approveFullRecord(\\'' + esc(rec.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0">Sign Off Record</button></div>';
-      html += '<p class="text-xs text-slate-300 leading-relaxed">' + esc(rec.content) + '</p>';
+      let html = '<div class="space-y-6"><div class="pb-4 border-b border-[#252F3D]/80 flex flex-col sm:flex-row sm:items-start justify-between gap-4">';
+      html += '<div><h2 class="text-base font-semibold text-[#F4F3EF]">' + esc(rec.title) + ' <span class="text-xs font-mono-tabular text-[#C8A96B]">(' + esc(verLabel) + ')</span></h2>';
+      html += '<div class="text-xs text-[#929CAB] font-mono-tabular mt-1">' + esc(rec.record_id) + ' · Status: ' + esc(rec.verification_status) + ' · ' + esc(latestTag) + '</div></div>';
+      html += '<button onclick="approveFullRecord(\\'' + esc(rec.record_id) + '\\')" class="px-3.5 py-2 rounded-[10px] bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0">Sign Off Record</button></div>';
+      html += '<p class="text-xs text-[#D9E0E8] leading-relaxed">' + esc(rec.content) + '</p>';
       if (lin && Array.isArray(lin.edges) && lin.edges.length > 0) {
-        html += '<div class="p-3 rounded-md bg-[#0b0f17] border border-slate-800 space-y-2"><div class="text-xs font-semibold text-slate-300">Versioned Claim Lineage (' + lin.edges.length + ' edges · supports=' + esc(lin.summary?.supports ?? 0) + ', contradicts=' + esc(lin.summary?.contradicts ?? 0) + ', supersedes=' + esc(lin.summary?.supersedes ?? 0) + ')</div>';
+        html += '<div class="p-3 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-2"><div class="text-xs font-semibold text-[#D9E0E8]">Versioned Claim Lineage (' + lin.edges.length + ' edges · supports=' + esc(lin.summary?.supports ?? 0) + ', contradicts=' + esc(lin.summary?.contradicts ?? 0) + ', supersedes=' + esc(lin.summary?.supersedes ?? 0) + ')</div>';
         html += '<div class="space-y-1">' + lin.edges.slice(0, 6).map(e => {
-          const relCol = e.relation_type === 'SUPPORTS' ? 'text-emerald-400' : (e.relation_type === 'CONTRADICTS' ? 'text-rose-400' : 'text-amber-400');
-          return '<div class="text-[11px] font-mono-tabular text-slate-300"><span class="' + relCol + '">' + esc(e.relation_type) + '</span> (' + Math.round((e.confidence || 0) * 100) + '%) → ' + esc(e.target_record_id || e.target_uri || 'inline') + ' · ' + esc(e.rationale || e.target_claim_text || '') + '</div>';
+          const relCol = e.relation_type === 'SUPPORTS' ? 'text-emerald-400' : (e.relation_type === 'CONTRADICTS' ? 'text-rose-400' : 'text-[#C8A96B]');
+          return '<div class="text-[11px] font-mono-tabular text-[#D9E0E8]"><span class="' + relCol + '">' + esc(e.relation_type) + '</span> (' + Math.round((e.confidence || 0) * 100) + '%) → ' + esc(e.target_record_id || e.target_uri || 'inline') + ' · ' + esc(e.rationale || e.target_claim_text || '') + '</div>';
         }).join('') + '</div></div>';
       }
-      html += '<div class="space-y-3"><h3 class="text-xs font-semibold text-slate-300">Extracted Claims & Evidence (' + (rec.evidence || []).length + ')</h3>';
+      html += '<div class="space-y-3"><h3 class="text-xs font-semibold text-[#D9E0E8]">Extracted Claims & Evidence (' + (rec.evidence || []).length + ')</h3>';
       (rec.evidence || []).forEach(ev => {
         const claimText = ev.data && ev.data.claim_text ? ev.data.claim_text : ev.claim_id;
-        html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-3">';
-        html += '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2"><p class="text-xs font-medium text-slate-100">' + esc(claimText) + '</p>';
-        html += '<span class="text-xs font-mono-tabular shrink-0 text-amber-400">' + esc(ev.verification_status) + '</span></div>';
-        html += '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-800/60">';
-        html += '<input id="uri-' + esc(ev.evidence_id) + '" type="text" placeholder="Citation URI" value="' + esc(ev.source_uri || '') + '" class="sm:col-span-4 bg-[#111827] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200" />';
-        html += '<input id="note-' + esc(ev.evidence_id) + '" type="text" placeholder="Expert review note" class="sm:col-span-4 bg-[#111827] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200" />';
+        html += '<div class="p-4 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-3">';
+        html += '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2"><p class="text-xs font-medium text-[#F4F3EF]">' + esc(claimText) + '</p>';
+        html += '<span class="text-xs font-mono-tabular shrink-0 text-[#C8A96B]">' + esc(ev.verification_status) + '</span></div>';
+        html += '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[#252F3D]/60">';
+        html += '<input id="uri-' + esc(ev.evidence_id) + '" type="text" placeholder="Citation URI" value="' + esc(ev.source_uri || '') + '" class="sm:col-span-4 bg-[#101827] border border-[#252F3D] rounded px-2.5 py-1.5 text-xs text-[#D9E0E8]" />';
+        html += '<input id="note-' + esc(ev.evidence_id) + '" type="text" placeholder="Expert review note" class="sm:col-span-4 bg-[#101827] border border-[#252F3D] rounded px-2.5 py-1.5 text-xs text-[#D9E0E8]" />';
         html += '<div class="sm:col-span-4 flex gap-1.5">';
-        html += '<button onclick="runClaimNliCheck(\\'' + esc(rec.record_id) + '\\', \\'' + esc(ev.evidence_id) + '\\')" class="py-1.5 px-2.5 rounded border border-amber-500/40 text-amber-300 text-xs font-medium">NLI</button>';
+        html += '<button onclick="runClaimNliCheck(\\'' + esc(rec.record_id) + '\\', \\'' + esc(ev.evidence_id) + '\\')" class="py-1.5 px-2.5 rounded border border-[#C8A96B]/45 text-[#C8A96B] text-xs font-medium">NLI</button>';
         html += '<button onclick="reviewEvidenceItem(\\'' + esc(ev.evidence_id) + '\\', \\'SUPPORTED\\')" class="flex-1 py-1.5 px-2 rounded bg-emerald-600/90 text-white text-xs font-medium">Approve</button>';
         html += '<button onclick="reviewEvidenceItem(\\'' + esc(ev.evidence_id) + '\\', \\'CONTRADICTED\\')" class="flex-1 py-1.5 px-2 rounded border border-red-800 text-red-300 text-xs font-medium">Reject</button>';
-        html += '</div></div><div id="nli-res-' + esc(ev.evidence_id) + '" class="hidden text-[11px] font-mono-tabular p-2 rounded bg-[#111827] border border-slate-800 text-slate-300"></div></div>';
+        html += '</div></div><div id="nli-res-' + esc(ev.evidence_id) + '" class="hidden text-[11px] font-mono-tabular p-2 rounded bg-[#101827] border border-[#252F3D] text-[#D9E0E8]"></div></div>';
       });
       html += '</div></div>';
       panel.innerHTML = html;
@@ -1130,27 +1130,27 @@ export function renderUiClientScript(): string {
       const domains = await domRes.json();
 
       document.getElementById('departmentsGrid').innerHTML = (bp.departments || []).map((d, idx) =>
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-2"><div class="text-xs font-mono-tabular text-amber-400">0' + (idx + 1) + '</div><div class="text-sm font-semibold text-slate-100">' + esc(d.name) + '</div><p class="text-xs text-slate-400">' + esc(d.focus) + '</p></div>'
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4 space-y-2"><div class="text-xs font-mono-tabular text-[#C8A96B]">0' + (idx + 1) + '</div><div class="text-sm font-semibold text-[#F4F3EF]">' + esc(d.name) + '</div><p class="text-xs text-[#929CAB]">' + esc(d.focus) + '</p></div>'
       ).join('');
       document.getElementById('governanceOfficesList').innerHTML = (bp.governance_offices || []).map(g => '<li>' + esc(g) + '</li>').join('');
       document.getElementById('technicalLayersGrid').innerHTML = (bp.technical_layers || []).map(l =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80"><div class="font-mono-tabular text-amber-400">L' + String(l.layer).padStart(2, '0') + ' · ' + esc(l.name) + '</div><div class="text-slate-400 mt-0.5">' + esc(l.role) + '</div></div>'
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D]/80"><div class="font-mono-tabular text-[#C8A96B]">L' + String(l.layer).padStart(2, '0') + ' · ' + esc(l.name) + '</div><div class="text-[#929CAB] mt-0.5">' + esc(l.role) + '</div></div>'
       ).join('');
       document.getElementById('roadmapPhasesGrid').innerHTML = (bp.engineering_roadmap || bp.roadmap_phases || []).map(p =>
-        '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800/80 space-y-1"><div class="flex justify-between font-mono-tabular"><span class="text-amber-400">Phase ' + esc(p.phase) + '</span><span class="text-emerald-400">' + esc(p.status) + '</span></div><div class="font-medium text-slate-100">' + esc(p.title) + '</div></div>'
+        '<div class="p-3 rounded bg-[#030509] border border-[#252F3D]/80 space-y-1"><div class="flex justify-between font-mono-tabular"><span class="text-[#C8A96B]">Phase ' + esc(p.phase) + '</span><span class="text-emerald-400">' + esc(p.status) + '</span></div><div class="font-medium text-[#F4F3EF]">' + esc(p.title) + '</div></div>'
       ).join('');
       document.getElementById('proposedStackList').innerHTML = (bp.proposed_stack || []).map(s =>
-        '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800/80"><div class="font-medium text-amber-400">' + esc(s.layer) + '</div><div class="text-slate-300">' + esc((s.stack || []).join(' · ')) + '</div></div>'
+        '<div class="p-3 rounded bg-[#030509] border border-[#252F3D]/80"><div class="font-medium text-[#C8A96B]">' + esc(s.layer) + '</div><div class="text-[#D9E0E8]">' + esc((s.stack || []).join(' · ')) + '</div></div>'
       ).join('');
       document.getElementById('domainTemplateList').innerHTML = (bp.domain_node_template || []).map((mod, i) =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800/80 text-slate-300"><span class="font-mono-tabular text-amber-400">' + String(i + 1).padStart(2, '0') + '.</span> ' + esc(mod) + '</div>'
+        '<div class="p-2 rounded bg-[#030509] border border-[#252F3D]/80 text-[#D9E0E8]"><span class="font-mono-tabular text-[#C8A96B]">' + String(i + 1).padStart(2, '0') + '.</span> ' + esc(mod) + '</div>'
       ).join('');
       document.getElementById('completionMatrixGrid').innerHTML = (bp.completion_matrix || []).map(item =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200 truncate">' + esc(item.area) + '</div></div><span class="font-mono-tabular text-[11px] text-emerald-400">' + esc(item.runtime_status) + '</span></div>'
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D]/80 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-[#D9E0E8] truncate">' + esc(item.area) + '</div></div><span class="font-mono-tabular text-[11px] text-emerald-400">' + esc(item.runtime_status) + '</span></div>'
       ).join('');
       document.getElementById('domainSelect').innerHTML = domains.map(dom => '<option value="' + esc(dom.key) + '">' + esc(dom.name) + '</option>').join('');
       document.getElementById('domainsGrid').innerHTML = domains.map(dom =>
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-5 flex flex-col justify-between space-y-3"><div><div class="text-sm font-semibold text-slate-100">' + esc(dom.name) + '</div><div class="text-xs text-slate-400 mt-1">' + esc(dom.department) + '</div><div class="text-xs text-slate-500 mt-2">' + esc((dom.specializations || []).join(' · ')) + '</div></div><div class="pt-3 border-t border-slate-800/80 flex justify-between text-xs"><span class="font-mono-tabular text-slate-500">' + esc(dom.domain_id) + '</span><button onclick="quickRunDomain(\\'' + esc(dom.key) + '\\')" class="text-amber-400 hover:underline">Run Node</button></div></div>'
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-5 flex flex-col justify-between space-y-3"><div><div class="text-sm font-semibold text-[#F4F3EF]">' + esc(dom.name) + '</div><div class="text-xs text-[#929CAB] mt-1">' + esc(dom.department) + '</div><div class="text-xs text-[#929CAB] mt-2">' + esc((dom.specializations || []).join(' · ')) + '</div></div><div class="pt-3 border-t border-[#252F3D]/80 flex justify-between text-xs"><span class="font-mono-tabular text-[#929CAB]">' + esc(dom.domain_id) + '</span><button onclick="quickRunDomain(\\'' + esc(dom.key) + '\\')" class="text-[#C8A96B] hover:underline">Run Node</button></div></div>'
       ).join('');
     }
 
@@ -1170,14 +1170,14 @@ export function renderUiClientScript(): string {
       const box = document.getElementById('uicpKeysList');
       if (!box) return;
       box.innerHTML = keys.length ? keys.map(k => {
-        const badge = k.status === 'active' ? 'text-emerald-400' : (k.status === 'grace' ? 'text-amber-400' : 'text-rose-400');
-        return '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex flex-wrap items-center justify-between gap-2">' +
-          '<div class="min-w-0"><span class="font-semibold text-slate-100">' + esc(k.node_id) + '</span> · <span class="font-mono-tabular text-slate-400">' + esc(k.key_id) + ' (v' + esc(k.version) + ')</span>' +
-          '<div class="font-mono-tabular text-[11px] text-slate-500 truncate">fp: ' + esc(k.fingerprint_sha256) + '</div></div>' +
+        const badge = k.status === 'active' ? 'text-emerald-400' : (k.status === 'grace' ? 'text-[#C8A96B]' : 'text-rose-400');
+        return '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex flex-wrap items-center justify-between gap-2">' +
+          '<div class="min-w-0"><span class="font-semibold text-[#F4F3EF]">' + esc(k.node_id) + '</span> · <span class="font-mono-tabular text-[#929CAB]">' + esc(k.key_id) + ' (v' + esc(k.version) + ')</span>' +
+          '<div class="font-mono-tabular text-[11px] text-[#929CAB] truncate">fp: ' + esc(k.fingerprint_sha256) + '</div></div>' +
           '<div class="flex items-center gap-3 shrink-0"><span class="font-mono-tabular ' + badge + '">' + esc(k.status) + '</span>' +
           (k.status !== 'revoked' ? '<button onclick="revokeEd25519Key(\\'' + esc(k.key_id) + '\\')" class="text-rose-400 hover:underline">Revoke</button>' : '') +
           '</div></div>';
-      }).join('') : '<div class="text-slate-500">No Ed25519 keys provisioned yet. Click Provision above to create a federated node keypair.</div>';
+      }).join('') : '<div class="text-[#929CAB]">No Ed25519 keys provisioned yet. Click Provision above to create a federated node keypair.</div>';
     }
 
     async function provisionEd25519Key() {
@@ -1211,15 +1211,15 @@ export function renderUiClientScript(): string {
         });
         const data = await res.json();
         if (!res.ok) {
-          resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
+          resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
           resBox.textContent = data.detail || 'Ed25519 sign failed';
           return;
         }
         document.getElementById('uicpInput').value = JSON.stringify(data, null, 2);
-        resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-emerald-950/50 border border-emerald-800 text-emerald-300';
+        resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-emerald-950/50 border border-emerald-800 text-emerald-300';
         resBox.textContent = 'Signed UICP/0.2 envelope with Ed25519 key ' + (data.security_context?.key_id || '');
       } catch (err) {
-        resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
+        resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
         resBox.textContent = err.message;
       }
     }
@@ -1238,14 +1238,14 @@ export function renderUiClientScript(): string {
         });
         const data = await res.json();
         if (data.valid) {
-          resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-emerald-950/50 border border-emerald-800 text-emerald-300';
+          resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-emerald-950/50 border border-emerald-800 text-emerald-300';
           resBox.textContent = 'Valid UICP/' + (body.protocol_version || '0.1') + ' envelope' + (data.signature_alg ? ' [' + data.signature_alg + ' verified]' : '');
         } else {
-          resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300 whitespace-pre-wrap';
+          resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300 whitespace-pre-wrap';
           resBox.textContent = (data.error_code ? '[' + data.error_code + '] ' : '') + data.errors.join('\\n');
         }
       } catch (err) {
-        resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
+        resBox.className = 'p-3 rounded-[10px] text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
         resBox.textContent = 'JSON parse error: ' + err.message;
       }
     }
@@ -1268,16 +1268,16 @@ export function renderUiClientScript(): string {
       const audits = await audRes.json();
 
       document.getElementById('reproList').innerHTML = items.length ? items.slice().reverse().map(r =>
-        '<div class="p-3.5 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="flex justify-between font-mono-tabular"><span class="text-slate-100">' + esc(r.task_id) + '</span><span class="text-amber-400">' + esc(String(r.input_hash).slice(0, 16)) + '…</span></div><div class="text-slate-400">Nodes: ' + esc(r.participating_nodes.join(', ')) + '</div></div>'
-      ).join('') : '<div class="text-slate-500 py-8 text-center">No reproducibility records yet.</div>';
+        '<div class="p-3.5 rounded-[10px] bg-[#030509] border border-[#252F3D] space-y-1.5"><div class="flex justify-between font-mono-tabular"><span class="text-[#F4F3EF]">' + esc(r.task_id) + '</span><span class="text-[#C8A96B]">' + esc(String(r.input_hash).slice(0, 16)) + '…</span></div><div class="text-[#929CAB]">Nodes: ' + esc(r.participating_nodes.join(', ')) + '</div></div>'
+      ).join('') : '<div class="text-[#929CAB] py-8 text-center">No reproducibility records yet.</div>';
 
       document.getElementById('uicpModulesList').innerHTML = (bp.uicp_modules || []).map(m =>
-        '<div class="flex items-center justify-between p-2 rounded bg-[#0b0f17] border border-slate-800/80"><span class="font-mono-tabular text-amber-400">' + esc(m.code) + '</span><span class="text-slate-300">' + esc(m.name) + '</span></div>'
+        '<div class="flex items-center justify-between p-2 rounded bg-[#030509] border border-[#252F3D]/80"><span class="font-mono-tabular text-[#C8A96B]">' + esc(m.code) + '</span><span class="text-[#D9E0E8]">' + esc(m.name) + '</span></div>'
       ).join('');
 
       document.getElementById('auditLogList').innerHTML = audits.length ? audits.map(a =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 flex justify-between gap-2"><div><span class="font-mono-tabular text-emerald-400">' + esc(a.action) + '</span> · <span class="text-slate-200">' + esc(a.detail) + '</span></div><span class="font-mono-tabular text-slate-500 shrink-0">' + esc(a.actor_node_id) + '</span></div>'
-      ).join('') : '<div class="text-slate-500 py-4">No audit events recorded yet.</div>';
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D]/80 flex justify-between gap-2"><div><span class="font-mono-tabular text-emerald-400">' + esc(a.action) + '</span> · <span class="text-[#D9E0E8]">' + esc(a.detail) + '</span></div><span class="font-mono-tabular text-[#929CAB] shrink-0">' + esc(a.actor_node_id) + '</span></div>'
+      ).join('') : '<div class="text-[#929CAB] py-4">No audit events recorded yet.</div>';
     }
 
     // ---------- VIEW 7: VISUAL DAG WORKFLOW BUILDER ----------
@@ -1364,10 +1364,10 @@ export function renderUiClientScript(): string {
       if (toSel) { toSel.innerHTML = optHtml; if (dagStepsState.length > 1) toSel.selectedIndex = dagStepsState.length - 1; }
 
       listBox.innerHTML = dagStepsState.map(s =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2">' +
-          '<div class="min-w-0"><div class="font-medium text-slate-200 truncate">' + esc(s.name) + (s.requires_approval ? ' <span class="text-amber-400">[GATE]</span>' : '') + '</div>' +
-          '<div class="font-mono-tabular text-[11px] text-slate-500 truncate">' + esc(s.agent_id) + ' · deps: ' + esc(s.depends_on.join(', ') || 'root') + '</div></div>' +
-          '<button onclick="removeDagStep(\\'' + esc(s.step_id) + '\\')" class="text-slate-500 hover:text-red-400 shrink-0">Remove</button>' +
+        '<div class="p-2 rounded bg-[#030509] border border-[#252F3D] flex items-center justify-between gap-2">' +
+          '<div class="min-w-0"><div class="font-medium text-[#D9E0E8] truncate">' + esc(s.name) + (s.requires_approval ? ' <span class="text-[#C8A96B]">[GATE]</span>' : '') + '</div>' +
+          '<div class="font-mono-tabular text-[11px] text-[#929CAB] truncate">' + esc(s.agent_id) + ' · deps: ' + esc(s.depends_on.join(', ') || 'root') + '</div></div>' +
+          '<button onclick="removeDagStep(\\'' + esc(s.step_id) + '\\')" class="text-[#929CAB] hover:text-red-400 shrink-0">Remove</button>' +
         '</div>'
       ).join('');
 
@@ -1390,16 +1390,16 @@ export function renderUiClientScript(): string {
         s.depends_on.forEach(dep => {
           const p1 = pos[dep];
           if (p1 && p2) {
-            svg += '<line x1="' + (p1.x + 68) + '" y1="' + p1.y + '" x2="' + (p2.x - 68) + '" y2="' + p2.y + '" stroke="#f59e0b" stroke-width="1.6" stroke-opacity="0.7" />';
+            svg += '<line x1="' + (p1.x + 68) + '" y1="' + p1.y + '" x2="' + (p2.x - 68) + '" y2="' + p2.y + '" stroke="#C8A96B" stroke-width="1.6" stroke-opacity="0.72" />';
           }
         });
       });
       dagStepsState.forEach(s => {
         const p = pos[s.step_id];
-        const stroke = s.requires_approval ? '#f59e0b' : '#38bdf8';
-        svg += '<g><rect x="' + (p.x - 68) + '" y="' + (p.y - 24) + '" width="136" height="48" rx="6" fill="#111827" stroke="' + stroke + '" stroke-width="1.5" />';
-        svg += '<text x="' + p.x + '" y="' + (p.y - 3) + '" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="600">' + esc(s.name.slice(0, 19)) + '</text>';
-        svg += '<text x="' + p.x + '" y="' + (p.y + 12) + '" text-anchor="middle" fill="#94a3b8" font-size="8" font-family="JetBrains Mono, monospace">' + esc(s.agent_id.replace('agent-', '').replace('-001', '')) + (s.requires_approval ? ' · GATE' : '') + '</text></g>';
+        const stroke = s.requires_approval ? '#C8A96B' : '#315D91';
+        svg += '<g><rect x="' + (p.x - 68) + '" y="' + (p.y - 24) + '" width="136" height="48" rx="10" fill="#101827" stroke="' + stroke + '" stroke-width="1.5" />';
+        svg += '<text x="' + p.x + '" y="' + (p.y - 3) + '" text-anchor="middle" fill="#F4F3EF" font-size="10" font-weight="600">' + esc(s.name.slice(0, 19)) + '</text>';
+        svg += '<text x="' + p.x + '" y="' + (p.y + 12) + '" text-anchor="middle" fill="#929CAB" font-size="8" font-family="IBM Plex Mono, monospace">' + esc(s.agent_id.replace('agent-', '').replace('-001', '')) + (s.requires_approval ? ' · GATE' : '') + '</text></g>';
       });
       svg += '</svg>';
       svgBox.innerHTML = svg;
@@ -1421,8 +1421,8 @@ export function renderUiClientScript(): string {
       const items = await res.json();
       document.getElementById('workflowsList').innerHTML = items.length ? items.map(wf => {
         const awaiting = (wf.steps || []).find(s => s.status === 'awaiting_approval');
-        return '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-2"><div class="flex justify-between gap-2"><span class="font-semibold text-slate-100">' + esc(wf.title) + '</span><span class="font-mono-tabular text-amber-400">' + esc(wf.status) + '</span></div><div class="text-slate-400 font-mono-tabular">' + esc((wf.steps || []).map(s => s.step_id + ':' + s.status).join(' → ')) + '</div>' + (awaiting ? '<button onclick="approveWorkflowGate(\\'' + esc(wf.workflow_id) + '\\', \\'' + esc(awaiting.step_id) + '\\')" class="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold">Approve Human Gate (' + esc(awaiting.step_id) + ')</button>' : '') + '</div>';
-      }).join('') : '<div class="text-slate-500">No workflows launched yet.</div>';
+        return '<div class="p-4 rounded bg-[#030509] border border-[#252F3D] space-y-2"><div class="flex justify-between gap-2"><span class="font-semibold text-[#F4F3EF]">' + esc(wf.title) + '</span><span class="font-mono-tabular text-[#C8A96B]">' + esc(wf.status) + '</span></div><div class="text-[#929CAB] font-mono-tabular">' + esc((wf.steps || []).map(s => s.step_id + ':' + s.status).join(' → ')) + '</div>' + (awaiting ? '<button onclick="approveWorkflowGate(\\'' + esc(wf.workflow_id) + '\\', \\'' + esc(awaiting.step_id) + '\\')" class="px-3 py-1.5 rounded cd-btn-gold text-[#030509] font-semibold">Approve Human Gate (' + esc(awaiting.step_id) + ')</button>' : '') + '</div>';
+      }).join('') : '<div class="text-[#929CAB]">No workflows launched yet.</div>';
     }
 
     async function approveWorkflowGate(wfId, stepId) {
@@ -1447,11 +1447,11 @@ export function renderUiClientScript(): string {
           : 'Sandbox: local worker_threads + vm';
       }
       document.getElementById('registeredToolsList').innerHTML = tools.map(t =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between"><span class="font-mono-tabular text-amber-400">' + esc(t.tool_id) + '</span><span class="text-slate-400 truncate ml-2">' + esc(t.description) + '</span></div>'
+        '<div class="p-2 rounded bg-[#030509] border border-[#252F3D] flex justify-between"><span class="font-mono-tabular text-[#C8A96B]">' + esc(t.tool_id) + '</span><span class="text-[#929CAB] truncate ml-2">' + esc(t.description) + '</span></div>'
       ).join('');
       document.getElementById('sandboxExecutionsList').innerHTML = execs.length ? execs.slice(0, 8).map(e =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between font-mono-tabular"><span>' + esc(e.listing_id || e.plugin_id) + ' (' + esc(e.sandbox_mode || e.engine) + ')</span><span class="text-emerald-400">' + esc(e.status) + '</span></div>'
-      ).join('') : '<div class="text-slate-500">No sandbox executions logged yet.</div>';
+        '<div class="p-2 rounded bg-[#030509] border border-[#252F3D] flex justify-between font-mono-tabular"><span>' + esc(e.listing_id || e.plugin_id) + ' (' + esc(e.sandbox_mode || e.engine) + ')</span><span class="text-emerald-400">' + esc(e.status) + '</span></div>'
+      ).join('') : '<div class="text-[#929CAB]">No sandbox executions logged yet.</div>';
     }
 
     async function runSelectedTool() {
@@ -1501,18 +1501,18 @@ export function renderUiClientScript(): string {
       const sum = tel.summary || {};
 
       document.getElementById('modelTelemetrySummaryGrid').innerHTML =
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Total Model Calls</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(sum.total_calls ?? 0) + '</div></div>' +
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Total Tokens</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(sum.total_tokens ?? 0) + '</div></div>' +
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Estimated Spend (USD)</div><div class="text-2xl font-bold font-mono-tabular text-amber-400 mt-1">$' + esc(Number(sum.total_cost_usd || 0).toFixed(4)) + '</div></div>' +
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Avg Latency</div><div class="text-2xl font-bold font-mono-tabular text-emerald-400 mt-1">' + esc(Math.round(sum.avg_latency_ms || 0)) + ' ms</div></div>';
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Total Model Calls</div><div class="text-2xl font-bold font-mono-tabular text-[#F4F3EF] mt-1">' + esc(sum.total_calls ?? 0) + '</div></div>' +
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Total Tokens</div><div class="text-2xl font-bold font-mono-tabular text-[#F4F3EF] mt-1">' + esc(sum.total_tokens ?? 0) + '</div></div>' +
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Estimated Spend (USD)</div><div class="text-2xl font-bold font-mono-tabular text-[#C8A96B] mt-1">$' + esc(Number(sum.total_cost_usd || 0).toFixed(4)) + '</div></div>' +
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Avg Latency</div><div class="text-2xl font-bold font-mono-tabular text-emerald-400 mt-1">' + esc(Math.round(sum.avg_latency_ms || 0)) + ' ms</div></div>';
 
       document.getElementById('modelHubList').innerHTML = models.map(m =>
-        '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-2"><div class="flex justify-between"><span class="font-semibold text-slate-100">' + esc(m.display_name) + '</span><span class="font-mono-tabular text-amber-400">' + esc(m.health_status) + '</span></div><div class="text-slate-400 font-mono-tabular">' + esc(m.provider) + ' · ' + esc(m.model_name) + ' · ' + esc(m.avg_latency_ms) + 'ms</div><button onclick="benchmarkHubModel(\\'' + esc(m.model_id) + '\\')" class="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200">Probe Health</button></div>'
+        '<div class="p-4 rounded bg-[#030509] border border-[#252F3D] space-y-2"><div class="flex justify-between"><span class="font-semibold text-[#F4F3EF]">' + esc(m.display_name) + '</span><span class="font-mono-tabular text-[#C8A96B]">' + esc(m.health_status) + '</span></div><div class="text-[#929CAB] font-mono-tabular">' + esc(m.provider) + ' · ' + esc(m.model_name) + ' · ' + esc(m.avg_latency_ms) + 'ms</div><button onclick="benchmarkHubModel(\\'' + esc(m.model_id) + '\\')" class="px-2.5 py-1 rounded border border-[#252F3D] hover:bg-[#101827] text-[#D9E0E8]">Probe Health</button></div>'
       ).join('');
 
       document.getElementById('modelTelemetryFeed').innerHTML = (tel.entries || []).slice(0, 12).map(e =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex justify-between font-mono-tabular"><span class="text-slate-200">' + esc(e.model_id) + ' · ' + esc(e.model_name) + '</span><span class="text-slate-400">' + esc(e.total_tokens) + ' tok · ' + esc(e.latency_ms) + 'ms · $' + esc(Number(e.estimated_cost_usd || 0).toFixed(5)) + '</span></div>'
-      ).join('') || '<div class="text-slate-500">No model call telemetry recorded yet.</div>';
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex justify-between font-mono-tabular"><span class="text-[#D9E0E8]">' + esc(e.model_id) + ' · ' + esc(e.model_name) + '</span><span class="text-[#929CAB]">' + esc(e.total_tokens) + ' tok · ' + esc(e.latency_ms) + 'ms · $' + esc(Number(e.estimated_cost_usd || 0).toFixed(5)) + '</span></div>'
+      ).join('') || '<div class="text-[#929CAB]">No model call telemetry recorded yet.</div>';
     }
 
     async function benchmarkHubModel(id) { await fetch('/v1/models/' + encodeURIComponent(id) + '/benchmark', { method: 'POST' }); refreshModelsAndAgents(); }
@@ -1541,7 +1541,7 @@ export function renderUiClientScript(): string {
         if (prev) sel.value = prev;
       }
       document.getElementById('agentEcosystemList').innerHTML = cachedAgentsList.map(a =>
-        '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-slate-100">' + esc(a.name) + '</div><div class="text-slate-400">' + esc(a.role) + '</div><div class="text-slate-500 font-mono-tabular">Tools: ' + esc((a.allowed_tools || []).join(', ') || 'none') + ' · Runs: ' + esc(a.runs_completed) + '</div></div>'
+        '<div class="p-4 rounded bg-[#030509] border border-[#252F3D] space-y-1.5"><div class="font-semibold text-[#F4F3EF]">' + esc(a.name) + '</div><div class="text-[#929CAB]">' + esc(a.role) + '</div><div class="text-[#929CAB] font-mono-tabular">Tools: ' + esc((a.allowed_tools || []).join(', ') || 'none') + ' · Runs: ' + esc(a.runs_completed) + '</div></div>'
       ).join('');
       const critBox = document.getElementById('critiqueSessionsList');
       if (critBox) {
@@ -1552,17 +1552,17 @@ export function renderUiClientScript(): string {
             : '';
           const statusColor = c.status === 'converged' || c.status === 'approved'
             ? 'text-emerald-400'
-            : (c.status === 'rejected' ? 'text-rose-400' : 'text-amber-400');
-          return '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5">' +
+            : (c.status === 'rejected' ? 'text-rose-400' : 'text-[#C8A96B]');
+          return '<div class="p-3 rounded bg-[#030509] border border-[#252F3D] space-y-1.5">' +
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
-              '<span class="font-semibold text-slate-100">' + esc(c.title) + '</span>' +
+              '<span class="font-semibold text-[#F4F3EF]">' + esc(c.title) + '</span>' +
               '<span class="font-mono-tabular ' + statusColor + '">' + esc(c.status) + ' · score=' + esc(c.final_consensus_score) + ' · rounds=' + esc((c.rounds || []).length) + '</span>' +
             '</div>' +
-            '<div class="text-slate-400 truncate">' + esc(c.final_proposal || c.question) + '</div>' +
-            (criticLine ? '<div class="text-[11px] font-mono-tabular text-slate-500">' + criticLine + '</div>' : '') +
-            (c.status === 'awaiting_human_gate' ? '<div class="flex items-center gap-2 pt-1"><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', true)" class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap shrink-0">Approve Gate</button><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', false)" class="px-2.5 py-1 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 font-medium whitespace-nowrap shrink-0">Reject Gate</button></div>' : '') +
+            '<div class="text-[#929CAB] truncate">' + esc(c.final_proposal || c.question) + '</div>' +
+            (criticLine ? '<div class="text-[11px] font-mono-tabular text-[#929CAB]">' + criticLine + '</div>' : '') +
+            (c.status === 'awaiting_human_gate' ? '<div class="flex items-center gap-2 pt-1"><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', true)" class="px-2.5 py-1 rounded cd-btn-gold text-[#030509] font-semibold whitespace-nowrap shrink-0">Approve Gate</button><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', false)" class="px-2.5 py-1 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 font-medium whitespace-nowrap shrink-0">Reject Gate</button></div>' : '') +
           '</div>';
-        }).join('') : '<div class="text-slate-500">No cross-critique sessions run yet.</div>';
+        }).join('') : '<div class="text-[#929CAB]">No cross-critique sessions run yet.</div>';
       }
     }
 
@@ -1648,13 +1648,13 @@ export function renderUiClientScript(): string {
 
       const workers = await wRes.json();
       document.getElementById('workersTableBody').innerHTML = workers.map(w =>
-        '<tr class="hover:bg-slate-800/30"><td class="py-3 px-4"><div class="font-medium text-slate-100">' + esc(w.name) + '</div><div class="font-mono-tabular text-slate-500">' + esc(w.worker_id) + '</div></td><td class="py-3 px-4 text-slate-300">' + esc(w.region) + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.cpu_cores + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.memory_gb + ' GB</td><td class="py-3 px-4 font-mono-tabular text-right">' + (w.has_gpu ? w.gpu_memory_gb + ' GB' : 'None') + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.tasks_completed + '</td><td class="py-3 px-4 font-mono-tabular text-right text-emerald-400">' + esc(w.status) + '</td></tr>'
+        '<tr class="hover:bg-[#101827]/70"><td class="py-3 px-4"><div class="font-medium text-[#F4F3EF]">' + esc(w.name) + '</div><div class="font-mono-tabular text-[#929CAB]">' + esc(w.worker_id) + '</div></td><td class="py-3 px-4 text-[#D9E0E8]">' + esc(w.region) + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.cpu_cores + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.memory_gb + ' GB</td><td class="py-3 px-4 font-mono-tabular text-right">' + (w.has_gpu ? w.gpu_memory_gb + ' GB' : 'None') + '</td><td class="py-3 px-4 font-mono-tabular text-right">' + w.tasks_completed + '</td><td class="py-3 px-4 font-mono-tabular text-right text-emerald-400">' + esc(w.status) + '</td></tr>'
       ).join('');
 
       const dlq = dlqRes.ok ? await dlqRes.json() : [];
       document.getElementById('workerDlqList').innerHTML = dlq.length ? dlq.map(d =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-rose-900/50 flex justify-between gap-2"><div class="min-w-0"><div class="font-mono-tabular text-rose-300 truncate">' + esc(d.dlq_id) + '</div><div class="text-slate-400 truncate">' + esc(d.last_error) + '</div></div><button onclick="requeueDlqJob(\\'' + esc(d.dlq_id) + '\\')" class="text-amber-400 hover:underline shrink-0">Requeue</button></div>'
-      ).join('') : '<div class="text-slate-500">Dead-letter queue is empty.</div>';
+        '<div class="p-2.5 rounded bg-[#030509] border border-rose-900/50 flex justify-between gap-2"><div class="min-w-0"><div class="font-mono-tabular text-rose-300 truncate">' + esc(d.dlq_id) + '</div><div class="text-[#929CAB] truncate">' + esc(d.last_error) + '</div></div><button onclick="requeueDlqJob(\\'' + esc(d.dlq_id) + '\\')" class="text-[#C8A96B] hover:underline shrink-0">Requeue</button></div>'
+      ).join('') : '<div class="text-[#929CAB]">Dead-letter queue is empty.</div>';
 
       renderMarketplaceGrid(await mRes.json());
     }
@@ -1672,8 +1672,8 @@ export function renderUiClientScript(): string {
 
     function renderMarketplaceGrid(items) {
       document.getElementById('marketplaceGrid').innerHTML = items.length ? items.map(m =>
-        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-5 flex flex-col justify-between space-y-3"><div><div class="text-sm font-semibold text-slate-100">' + esc(m.name) + '</div><div class="text-xs text-slate-400 font-mono-tabular mt-1">' + esc(m.listing_type) + ' · v' + esc(m.version) + ' · ' + esc(m.publisher) + '</div><p class="text-xs text-slate-300 mt-2">' + esc(m.description) + '</p></div><div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs"><span class="font-mono-tabular text-slate-400">Review: ' + esc(m.security_review) + '</span><button onclick="installMarketListing(\\'' + esc(m.listing_id) + '\\')" class="text-amber-400 hover:underline font-semibold">Install</button></div></div>'
-      ).join('') : '<div class="text-xs text-slate-500">No matching listings found.</div>';
+        '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-5 flex flex-col justify-between space-y-3"><div><div class="text-sm font-semibold text-[#F4F3EF]">' + esc(m.name) + '</div><div class="text-xs text-[#929CAB] font-mono-tabular mt-1">' + esc(m.listing_type) + ' · v' + esc(m.version) + ' · ' + esc(m.publisher) + '</div><p class="text-xs text-[#D9E0E8] mt-2">' + esc(m.description) + '</p></div><div class="pt-3 border-t border-[#252F3D]/80 flex items-center justify-between text-xs"><span class="font-mono-tabular text-[#929CAB]">Review: ' + esc(m.security_review) + '</span><button onclick="installMarketListing(\\'' + esc(m.listing_id) + '\\')" class="text-[#C8A96B] hover:underline font-semibold">Install</button></div></div>'
+      ).join('') : '<div class="text-xs text-[#929CAB]">No matching listings found.</div>';
     }
 
     async function installMarketListing(id) {
@@ -1699,8 +1699,8 @@ export function renderUiClientScript(): string {
       const arts = await listRes.json();
       document.getElementById('s3StatusBanner').textContent = 'Object Storage Backend: ' + (st.mode || 'local_filesystem') + ' · Bucket: ' + (st.bucket || 'local') + ' · Artifacts: ' + arts.length;
       document.getElementById('artifactsList').innerHTML = arts.length ? arts.map(a =>
-        '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-100 truncate">' + esc(a.filename) + '</div><div class="font-mono-tabular text-slate-500">' + esc(a.artifact_id) + ' · ' + esc(a.storage_backend) + ' · ' + esc(a.size_bytes) + ' B</div></div><a href="/v1/artifacts/' + encodeURIComponent(a.artifact_id) + '/download" class="px-3 py-1.5 rounded border border-slate-700 hover:bg-slate-800 text-amber-300 shrink-0">Download</a></div>'
-      ).join('') : '<div class="text-slate-500">No artifacts stored yet. Persist a report from Collaborative Research or upload one on the left.</div>';
+        '<div class="p-3 rounded bg-[#030509] border border-[#252F3D] flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-[#F4F3EF] truncate">' + esc(a.filename) + '</div><div class="font-mono-tabular text-[#929CAB]">' + esc(a.artifact_id) + ' · ' + esc(a.storage_backend) + ' · ' + esc(a.size_bytes) + ' B</div></div><a href="/v1/artifacts/' + encodeURIComponent(a.artifact_id) + '/download" class="px-3 py-1.5 rounded border border-[#252F3D] hover:bg-[#101827] text-[#C8A96B] shrink-0">Download</a></div>'
+      ).join('') : '<div class="text-[#929CAB]">No artifacts stored yet. Persist a report from Collaborative Research or upload one on the left.</div>';
     }
 
     async function uploadCustomArtifact() {
@@ -1723,12 +1723,12 @@ export function renderUiClientScript(): string {
       const runs = runRes.ok ? await runRes.json() : [];
 
       document.getElementById('memoryEntriesList').innerHTML = memories.length ? memories.slice(0, 15).map(m =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex justify-between gap-2"><div class="min-w-0"><div class="font-mono-tabular text-amber-400">[' + esc(m.scope) + '] ' + esc(m.key_name) + '</div><div class="text-slate-400 truncate">' + esc(JSON.stringify(m.value)) + '</div></div></div>'
-      ).join('') : '<div class="text-slate-500">No memory records yet.</div>';
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex justify-between gap-2"><div class="min-w-0"><div class="font-mono-tabular text-[#C8A96B]">[' + esc(m.scope) + '] ' + esc(m.key_name) + '</div><div class="text-[#929CAB] truncate">' + esc(JSON.stringify(m.value)) + '</div></div></div>'
+      ).join('') : '<div class="text-[#929CAB]">No memory records yet.</div>';
 
       document.getElementById('retentionRunsList').innerHTML = runs.length ? runs.map(r =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between font-mono-tabular"><span>' + esc(r.run_id) + (r.dry_run ? ' [dry-run]' : '') + '</span><span class="text-slate-400">' + esc(r.completed_at.slice(0, 19)) + '</span></div>'
-      ).join('') : '<div class="text-slate-500">No retention sweeps recorded yet.</div>';
+        '<div class="p-2 rounded bg-[#030509] border border-[#252F3D] flex justify-between font-mono-tabular"><span>' + esc(r.run_id) + (r.dry_run ? ' [dry-run]' : '') + '</span><span class="text-[#929CAB]">' + esc(r.completed_at.slice(0, 19)) + '</span></div>'
+      ).join('') : '<div class="text-[#929CAB]">No retention sweeps recorded yet.</div>';
     }
 
     async function storeMemoryEntry() {
@@ -1777,12 +1777,12 @@ export function renderUiClientScript(): string {
       const kRes = await fetch('/v1/security/keys');
       const keys = kRes.ok ? await kRes.json() : [];
       document.getElementById('rbacKeysList').innerHTML = keys.length ? keys.map(k =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2">' +
-          '<div class="min-w-0"><span>' + esc(k.label) + ' <span class="text-amber-400 font-mono-tabular">(' + esc(k.role) + ')</span></span>' +
-          '<div class="text-[11px] font-mono-tabular text-slate-500 truncate">scopes=' + esc((k.scopes || ['*']).join(',')) + (k.expires_at ? (' · exp=' + esc(String(k.expires_at).slice(0, 10))) : '') + '</div></div>' +
-          '<span class="font-mono-tabular text-slate-400 shrink-0">' + (k.active ? 'active' : 'revoked') + '</span>' +
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex items-center justify-between gap-2">' +
+          '<div class="min-w-0"><span>' + esc(k.label) + ' <span class="text-[#C8A96B] font-mono-tabular">(' + esc(k.role) + ')</span></span>' +
+          '<div class="text-[11px] font-mono-tabular text-[#929CAB] truncate">scopes=' + esc((k.scopes || ['*']).join(',')) + (k.expires_at ? (' · exp=' + esc(String(k.expires_at).slice(0, 10))) : '') + '</div></div>' +
+          '<span class="font-mono-tabular text-[#929CAB] shrink-0">' + (k.active ? 'active' : 'revoked') + '</span>' +
         '</div>'
-      ).join('') : '<div class="text-slate-500">No scoped API keys issued yet.</div>';
+      ).join('') : '<div class="text-[#929CAB]">No scoped API keys issued yet.</div>';
     }
 
     async function issueNewRbacKey() {
@@ -1819,11 +1819,11 @@ export function renderUiClientScript(): string {
       const container = document.getElementById('liveEventsFeed');
       if (!container) return;
       if (!liveEventsBuffer.length) {
-        container.innerHTML = '<div class="text-slate-500">No events captured yet.</div>';
+        container.innerHTML = '<div class="text-[#929CAB]">No events captured yet.</div>';
         return;
       }
       container.innerHTML = liveEventsBuffer.slice(0, 30).map(ev =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 space-y-1"><div class="flex justify-between gap-2"><span class="font-mono-tabular text-amber-400">' + esc(ev.type) + '</span><span class="font-mono-tabular text-slate-500">' + esc((ev.timestamp || '').slice(11, 19)) + '</span></div><div class="text-slate-200">' + esc(ev.summary) + '</div><div class="text-slate-500 font-mono-tabular">actor=' + esc(ev.actor) + ' · target=' + esc(ev.target_id) + '</div></div>'
+        '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] space-y-1"><div class="flex justify-between gap-2"><span class="font-mono-tabular text-[#C8A96B]">' + esc(ev.type) + '</span><span class="font-mono-tabular text-[#929CAB]">' + esc((ev.timestamp || '').slice(11, 19)) + '</span></div><div class="text-[#D9E0E8]">' + esc(ev.summary) + '</div><div class="text-[#929CAB] font-mono-tabular">actor=' + esc(ev.actor) + ' · target=' + esc(ev.target_id) + '</div></div>'
       ).join('');
     }
 
@@ -1864,26 +1864,26 @@ export function renderUiClientScript(): string {
         if (mRes.ok) {
           const metrics = await mRes.json();
           document.getElementById('opsMetricsGrid').innerHTML =
-            '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Requests Served</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(metrics.total_requests) + '</div></div>' +
-            '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Error Rate</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(((metrics.error_rate || 0) * 100).toFixed(2)) + '%</div></div>' +
-            '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Heap Used</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(metrics.process_memory_mb?.heap_used) + ' MB</div></div>' +
-            '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Tasks / Nodes</div><div class="text-2xl font-bold font-mono-tabular text-amber-400 mt-1">' + esc(metrics.storage?.record_counts?.tasks) + ' / ' + esc(metrics.storage?.record_counts?.nodes) + '</div></div>';
+            '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Requests Served</div><div class="text-2xl font-bold font-mono-tabular text-[#F4F3EF] mt-1">' + esc(metrics.total_requests) + '</div></div>' +
+            '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Error Rate</div><div class="text-2xl font-bold font-mono-tabular text-[#F4F3EF] mt-1">' + esc(((metrics.error_rate || 0) * 100).toFixed(2)) + '%</div></div>' +
+            '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Heap Used</div><div class="text-2xl font-bold font-mono-tabular text-[#F4F3EF] mt-1">' + esc(metrics.process_memory_mb?.heap_used) + ' MB</div></div>' +
+            '<div class="bg-[#101827] border border-[#252F3D] rounded-[14px] p-4"><div class="text-xs text-[#929CAB]">Tasks / Nodes</div><div class="text-2xl font-bold font-mono-tabular text-[#C8A96B] mt-1">' + esc(metrics.storage?.record_counts?.tasks) + ' / ' + esc(metrics.storage?.record_counts?.nodes) + '</div></div>';
         }
         if (clusterRes.ok) {
           const c = await clusterRes.json();
           const stageEl = document.getElementById('clusterDeploymentStage');
           if (stageEl) stageEl.textContent = (c.region || 'us-central1') + ' · ' + (c.deployment_stage || 'unknown');
           const storageSchemaVer = c.active_primary_storage?.schema_version ?? c.active_primary_storage?.migrations_applied?.length ?? 10;
-          const sqliteRow = '<div class="p-2.5 rounded bg-[#0b0f17] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-slate-100">sqlite_wal (Primary Local)</div><div class="text-slate-400">schema v' + esc(storageSchemaVer) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
+          const sqliteRow = '<div class="p-2.5 rounded bg-[#030509] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-[#F4F3EF]">sqlite_wal (Primary Local)</div><div class="text-[#929CAB]">schema v' + esc(storageSchemaVer) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
           const externalRows = (c.external_backends || []).map(b =>
-            '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200">' + esc(b.backend) + '</div><div class="text-slate-500 truncate">' + esc(b.detail) + '</div></div><span class="font-mono-tabular text-slate-400 shrink-0">' + esc(b.status) + '</span></div>'
+            '<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-[#D9E0E8]">' + esc(b.backend) + '</div><div class="text-[#929CAB] truncate">' + esc(b.detail) + '</div></div><span class="font-mono-tabular text-[#929CAB] shrink-0">' + esc(b.status) + '</span></div>'
           ).join('');
           const sbx = c.sandbox_sidecar;
-          const sidecarRow = sbx ? ('<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200">sandbox_sidecar</div><div class="text-slate-500 truncate">circuit=' + esc(sbx.circuit_state || 'closed') + ' · fallback=' + esc(Boolean(sbx.fallback_on_open)) + '</div></div><span class="font-mono-tabular text-slate-400 shrink-0">' + (sbx.configured ? 'configured' : 'local') + '</span></div>') : '';
+          const sidecarRow = sbx ? ('<div class="p-2.5 rounded bg-[#030509] border border-[#252F3D] flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-[#D9E0E8]">sandbox_sidecar</div><div class="text-[#929CAB] truncate">circuit=' + esc(sbx.circuit_state || 'closed') + ' · fallback=' + esc(Boolean(sbx.fallback_on_open)) + '</div></div><span class="font-mono-tabular text-[#929CAB] shrink-0">' + (sbx.configured ? 'configured' : 'local') + '</span></div>') : '';
           document.getElementById('clusterBackendsList').innerHTML = sqliteRow + externalRows + sidecarRow;
           const flags = c.environment_flags || {};
           document.getElementById('clusterEnvFlags').innerHTML = Object.keys(flags).map(k =>
-            '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between"><span class="text-slate-400 font-mono-tabular">' + esc(k) + '</span><span class="font-mono-tabular text-amber-400">' + esc(flags[k]) + '</span></div>'
+            '<div class="p-2 rounded bg-[#030509] border border-[#252F3D] flex justify-between"><span class="text-[#929CAB] font-mono-tabular">' + esc(k) + '</span><span class="font-mono-tabular text-[#C8A96B]">' + esc(flags[k]) + '</span></div>'
           ).join('');
         }
         if (eventsRes.ok) { liveEventsBuffer = await eventsRes.json(); renderLiveEvents(); }
@@ -1913,6 +1913,25 @@ export function renderUiClientScript(): string {
       const data = await res.json();
       box.textContent = data.sql || JSON.stringify(data, null, 2);
     }
+
+    let cdScrollRaf = null;
+    function updateCelestialScrollProgress() {
+      const bar = document.getElementById('cdScrollProgress');
+      if (!bar) return;
+      const doc = document.documentElement;
+      const scrollTop = window.scrollY || doc.scrollTop || 0;
+      const maxScroll = Math.max(1, doc.scrollHeight - doc.clientHeight);
+      const pct = Math.min(100, Math.max(0, (scrollTop / maxScroll) * 100));
+      bar.style.width = pct.toFixed(2) + '%';
+    }
+    window.addEventListener('scroll', () => {
+      if (cdScrollRaf) return;
+      cdScrollRaf = requestAnimationFrame(() => {
+        cdScrollRaf = null;
+        updateCelestialScrollProgress();
+      });
+    }, { passive: true });
+    updateCelestialScrollProgress();
 
     loadSystemSummary();`;
 }
