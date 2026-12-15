@@ -12,3 +12,8 @@ dist
 build
 *.egg-info
 tests
+node_modules
+data
+*.sqlite*
+bun.lock
+

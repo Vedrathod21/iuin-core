@@ -3,7 +3,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY tsconfig.json server.ts ./
+COPY tsconfig.json server.ts worker.ts ./
 COPY src/ ./src/
 COPY sdk/ ./sdk/
 RUN npm run build
@@ -19,6 +19,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev && addgroup -S appgroup && adduser -S -u 10001 -G appgroup appuser
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/sdk ./sdk
+COPY database/ ./database/
 RUN mkdir -p /app/data && chown -R appuser:appgroup /app
 
 USER 10001:10001

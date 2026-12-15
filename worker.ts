@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { initDb } from './src/storage.js';
+import { getDb } from './src/storage.js';
 import { getPostgresAdapter } from './src/postgresStorage.js';
 import { getRedisQueueBridge, RemoteWorkerRunner } from './src/workerRuntime.js';
 
@@ -8,7 +8,7 @@ async function main() {
   const mode = controlUrl ? 'http' : 'embedded';
 
   if (mode === 'embedded') {
-    initDb();
+    getDb();
     await getPostgresAdapter().init().catch(() => false);
     await getRedisQueueBridge().init().catch(() => false);
   }

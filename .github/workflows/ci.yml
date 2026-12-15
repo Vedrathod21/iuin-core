@@ -2,9 +2,9 @@ name: IUIN Core CI/CD
 
 on:
   push:
-    branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -18,9 +18,15 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: TypeScript typecheck
         run: npm run lint
@@ -37,7 +43,10 @@ jobs:
         run: npm run test:chaos
 
       - name: Build production bundle
-        run: npm run build
+        run: |
+          npm run build
+          test -f dist/server.js
+          test -f dist/worker.js
 
   helm-and-docker:
     name: Validate Helm Chart & Container Build
@@ -55,4 +64,5 @@ jobs:
           helm template iuin-core ops/helm/iuin-core -f ops/helm/iuin-core/values-multi-region.yaml > /dev/null
 
       - name: Validate Docker build
-        run: docker build --check . || docker build -t iuin-core:ci .
+        run: docker build -t iuin-core:ci .
+
