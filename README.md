@@ -41,3 +41,8 @@ npm start          # Production Node server
 - **Persistence**: Uses embedded SQLite WAL (`data/iuin.sqlite`) out of the box; configure external PostgreSQL/Redis clusters when scaling horizontally across multiple server hosts.
 - **Simulated vs. Remote Workers**: Default local workers run in-process; remote workers connect via the authenticated `/v1/workers/:id/lease` HTTP queue protocol.
 - **Verification**: All AI claims start `UNVERIFIED` until human expert review or verified evidence attachment.
+
+## Master Engineering Specifications
+
+See [`documentation/README.md`](./documentation/README.md) for the complete 5-part IUIN v1.0 specification suite (SAS, UNS, UICP, Database & API, and Security/Verification/Governance).
+
