@@ -18,12 +18,11 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci || npm install
           else
             npm install
           fi
@@ -55,6 +54,33 @@ jobs:
           npm run build
           test -f dist/server.js
           test -f dist/worker.js
+
+  browser-e2e:
+    name: Control Center Browser E2E (15 Views)
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies & Chromium
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci || npm install
+          else
+            npm install
+          fi
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite across all 15 views
+        env:
+          CI: "true"
+        run: npm run test:e2e
 
   cluster-integration:
     name: Live Cluster Integration (Postgres, Redis, Neo4j, MinIO)
@@ -93,17 +119,6 @@ jobs:
           - 7474:7474
           - 7687:7687
 
-      minio:
-        image: minio/minio:RELEASE.2025-02-18T16-25-55Z
-        env:
-          MINIO_ROOT_USER: iuinminio
-          MINIO_ROOT_PASSWORD: iuinminiosecret
-        ports:
-          - 9000:9000
-        options: >-
-          --entrypoint /bin/sh
-          -c "minio server /data"
-
     steps:
       - uses: actions/checkout@v4
 
@@ -112,24 +127,27 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci || npm install
           else
             npm install
           fi
 
-      - name: Wait for Neo4j & initialize MinIO bucket
+      - name: Wait for Neo4j & start MinIO S3 bucket
         run: |
           for i in $(seq 1 30); do
             if curl -sf http://localhost:7474 >/dev/null; then break; fi
             sleep 2
           done
+          docker run -d --name ci-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=iuinminio \
+            -e MINIO_ROOT_PASSWORD=iuinminiosecret \
+            minio/minio:RELEASE.2025-02-18T16-25-55Z server /data
           for i in $(seq 1 20); do
-            if curl -sf http://localhost:9000/minio/health/live >/dev/null; then break; fi
+            if curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; then break; fi
             sleep 2
           done
           docker run --rm --network host minio/mc:RELEASE.2025-02-15T10-36-16Z \
@@ -151,6 +169,10 @@ jobs:
           S3_SECRET_ACCESS_KEY: iuinminiosecret
           S3_FORCE_PATH_STYLE: "true"
         run: npx vitest run tests/cluster_integration.live.test.ts
+
+      - name: Stop MinIO container
+        if: always()
+        run: docker rm -f ci-minio || true
 
   helm-and-docker:
     name: Validate Helm Chart & Container Build

@@ -18,3 +18,5 @@ build/
 node_modules/
 data/
 *.sqlite*
+test-results/
+playwright-report/

@@ -2,7 +2,7 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY tsconfig.json server.ts worker.ts ./
 COPY src/ ./src/
 COPY sdk/ ./sdk/
@@ -16,7 +16,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=dev && addgroup -S appgroup && adduser -S -u 10001 -G appgroup appuser
+RUN (if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi) && addgroup -S appgroup && adduser -S -u 10001 -G appgroup appuser
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/sdk ./sdk
 COPY database/ ./database/
