@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import { MarketplaceListing, ListingType, ListingStatus, NodeType } from './types.js';
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { marketplaceRepository } from './repositories.js';
 import { secureId } from './security.js';
 import { getAuditLog, getNodeRegistry } from './registry.js';
 import { getPluginSandbox, validatePluginSource, SandboxExecutionResult } from './sandbox.js';
@@ -13,6 +15,18 @@ export interface MarketplacePluginBundle {
   permissions?: string[];
   timeout_ms?: number;
   max_memory_mb?: number;
+}
+
+export interface MarketplacePublisherKey {
+  pub_key_id: string;
+  publisher_id: string;
+  tenant_id: string;
+  algorithm: 'Ed25519';
+  public_key_pem: string;
+  fingerprint_sha256: string;
+  status: 'active' | 'revoked';
+  created_at: string;
+  revoked_at: string | null;
 }
 
 export interface MarketplaceReview {
@@ -29,15 +43,79 @@ export interface MarketplaceInstall {
   installed_by: string;
   version: string;
   manifest_sha256: string;
+  signature_status?: string;
   installed_at: string;
 }
 
-function computeManifestDigest(listing: { name: string; version: string; capabilities: string[] }): string {
+function computeBundleDigest(bundle?: MarketplacePluginBundle): string | null {
+  if (!bundle) return null;
+  const material = JSON.stringify({
+    runtime: bundle.runtime,
+    wasm_base64: bundle.wasm_base64 || null,
+    code: bundle.code || null,
+    export_fn: bundle.export_fn || null,
+  });
+  return crypto.createHash('sha256').update(material).digest('hex');
+}
+
+export function canonicalMarketplaceManifestPayload(listing: {
+  name: string;
+  version: string;
+  publisher?: string;
+  capabilities: string[];
+  plugin_bundle?: MarketplacePluginBundle;
+}): string {
+  return JSON.stringify({
+    name: listing.name,
+    version: listing.version,
+    publisher: listing.publisher || 'community',
+    capabilities: [...listing.capabilities].sort(),
+    bundle_sha256: computeBundleDigest(listing.plugin_bundle),
+  });
+}
+
+function computeManifestDigest(listing: {
+  name: string;
+  version: string;
+  publisher?: string;
+  capabilities: string[];
+  plugin_bundle?: MarketplacePluginBundle;
+}): string {
   return crypto
     .createHash('sha256')
-    .update(JSON.stringify({ name: listing.name, version: listing.version, capabilities: listing.capabilities }))
+    .update(canonicalMarketplaceManifestPayload(listing))
     .digest('hex')
     .slice(0, 16);
+}
+
+export function signMarketplaceManifest(
+  listing: {
+    name: string;
+    version: string;
+    publisher?: string;
+    capabilities: string[];
+    plugin_bundle?: MarketplacePluginBundle;
+  },
+  privateKeyPem: string
+): string {
+  const payload = canonicalMarketplaceManifestPayload(listing);
+  return crypto.sign(null, Buffer.from(payload, 'utf8'), privateKeyPem).toString('base64');
+}
+
+function satisfiesSimpleSemver(version: string, constraint?: string): boolean {
+  if (!constraint) return true;
+  const cleanV = version.replace(/^v/i, '').split('-')[0].split('.').map(Number);
+  const c = constraint.trim();
+  const opMatch = c.match(/^(\^|~|>=|=)?v?(\d+)\.(\d+)\.(\d+)$/);
+  if (!opMatch || cleanV.length < 3 || cleanV.some(Number.isNaN)) return version === c;
+  const [, op, majS, minS, patS] = opMatch;
+  const req = [Number(majS), Number(minS), Number(patS)];
+  const cmp =
+    cleanV[0] !== req[0] ? cleanV[0] - req[0] : cleanV[1] !== req[1] ? cleanV[1] - req[1] : cleanV[2] - req[2];
+  if (op === '^') return cleanV[0] === req[0] && cmp >= 0;
+  if (op === '~') return cleanV[0] === req[0] && cleanV[1] === req[1] && cmp >= 0;
+  if (op === '>=') return cmp >= 0;
+  return cmp === 0;
 }
 
 export class MarketplaceCatalog {
@@ -57,6 +135,9 @@ export class MarketplaceCatalog {
     getDb()
       .prepare('INSERT OR REPLACE INTO marketplace_listings (listing_id, data_json) VALUES (?, ?)')
       .run(item.listing_id, JSON.stringify(item));
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertMarketplaceListing(item).catch(() => {});
+    }
   }
 
   private seedDefaults() {
@@ -185,6 +266,164 @@ export class MarketplaceCatalog {
     return items;
   }
 
+  async listAsync(filters?: { listing_type?: ListingType; status?: ListingStatus }): Promise<MarketplaceListing[]> {
+    let items = await marketplaceRepository.listAsync();
+    if (filters?.listing_type) {
+      items = items.filter((x) => x.listing_type === filters.listing_type);
+    }
+    const status = filters?.status || ListingStatus.PUBLISHED;
+    return items.filter((x) => x.status === status);
+  }
+
+  registerPublisherKey(params: {
+    publisher_id: string;
+    public_key_pem?: string;
+    tenant_id?: string;
+    actor_id?: string;
+  }): { key: MarketplacePublisherKey; private_key_pem: string | null } {
+    let publicKeyPem = params.public_key_pem?.trim() || '';
+    let privateKeyPem: string | null = null;
+    if (!publicKeyPem) {
+      const pair = crypto.generateKeyPairSync('ed25519', {
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      });
+      publicKeyPem = pair.publicKey;
+      privateKeyPem = pair.privateKey;
+    } else {
+      const keyObj = crypto.createPublicKey(publicKeyPem);
+      if (keyObj.asymmetricKeyType !== 'ed25519') {
+        throw new Error('Publisher key must use Ed25519 algorithm');
+      }
+    }
+    const fingerprint = crypto.createHash('sha256').update(publicKeyPem).digest('hex').slice(0, 32);
+    const key: MarketplacePublisherKey = {
+      pub_key_id: secureId('mpk'),
+      publisher_id: params.publisher_id,
+      tenant_id: params.tenant_id || 'default',
+      algorithm: 'Ed25519',
+      public_key_pem: publicKeyPem,
+      fingerprint_sha256: fingerprint,
+      status: 'active',
+      created_at: new Date().toISOString(),
+      revoked_at: null,
+    };
+    getDb()
+      .prepare(
+        `INSERT INTO marketplace_publisher_keys
+          (pub_key_id, publisher_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, created_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        key.pub_key_id,
+        key.publisher_id,
+        key.tenant_id,
+        key.algorithm,
+        key.public_key_pem,
+        key.fingerprint_sha256,
+        key.status,
+        key.created_at,
+        key.revoked_at
+      );
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertMarketplacePublisherKey(key).catch(() => {});
+    }
+    getAuditLog().record(
+      params.actor_id || params.publisher_id,
+      'MARKETPLACE_PUBLISHER_KEY_REGISTERED',
+      key.pub_key_id,
+      `Registered Ed25519 publisher key for ${key.publisher_id}`,
+      'public',
+      key.tenant_id
+    );
+    return { key, private_key_pem: privateKeyPem };
+  }
+
+  listPublisherKeys(publisherId?: string): MarketplacePublisherKey[] {
+    const rows = publisherId
+      ? (getDb()
+          .prepare('SELECT * FROM marketplace_publisher_keys WHERE publisher_id = ? ORDER BY created_at DESC')
+          .all(publisherId) as any[])
+      : (getDb().prepare('SELECT * FROM marketplace_publisher_keys ORDER BY created_at DESC').all() as any[]);
+    return rows.map((r) => ({
+      pub_key_id: r.pub_key_id,
+      publisher_id: r.publisher_id,
+      tenant_id: r.tenant_id,
+      algorithm: 'Ed25519',
+      public_key_pem: r.public_key_pem,
+      fingerprint_sha256: r.fingerprint_sha256,
+      status: r.status,
+      created_at: r.created_at,
+      revoked_at: r.revoked_at || null,
+    }));
+  }
+
+  revokePublisherKey(pubKeyId: string, actorId: string = 'admin'): MarketplacePublisherKey | null {
+    const row = getDb()
+      .prepare('SELECT * FROM marketplace_publisher_keys WHERE pub_key_id = ?')
+      .get(pubKeyId) as any;
+    if (!row) return null;
+    const revokedAt = new Date().toISOString();
+    getDb()
+      .prepare("UPDATE marketplace_publisher_keys SET status = 'revoked', revoked_at = ? WHERE pub_key_id = ?")
+      .run(revokedAt, pubKeyId);
+    const updated: MarketplacePublisherKey = {
+      pub_key_id: row.pub_key_id,
+      publisher_id: row.publisher_id,
+      tenant_id: row.tenant_id,
+      algorithm: 'Ed25519',
+      public_key_pem: row.public_key_pem,
+      fingerprint_sha256: row.fingerprint_sha256,
+      status: 'revoked',
+      created_at: row.created_at,
+      revoked_at: revokedAt,
+    };
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertMarketplacePublisherKey(updated).catch(() => {});
+    }
+    getAuditLog().record(actorId, 'MARKETPLACE_PUBLISHER_KEY_REVOKED', pubKeyId, `Revoked publisher key ${pubKeyId}`);
+    return updated;
+  }
+
+  verifyListingSignature(item: MarketplaceListing): {
+    signature_status: 'unsigned' | 'valid' | 'invalid' | 'revoked';
+    pub_key_id?: string | null;
+    reason?: string;
+  } {
+    const sig = item.metadata?.publisher_signature as string | undefined;
+    const pubKeyId = item.metadata?.publisher_key_id as string | undefined;
+    if (!sig || !pubKeyId) {
+      return { signature_status: 'unsigned', pub_key_id: null };
+    }
+    const keyRow = getDb()
+      .prepare('SELECT * FROM marketplace_publisher_keys WHERE pub_key_id = ?')
+      .get(pubKeyId) as any;
+    if (!keyRow) {
+      return { signature_status: 'invalid', pub_key_id: pubKeyId, reason: 'Publisher key not found' };
+    }
+    if (keyRow.status === 'revoked') {
+      return { signature_status: 'revoked', pub_key_id: pubKeyId, reason: 'Publisher key has been revoked' };
+    }
+    if (keyRow.publisher_id !== item.publisher) {
+      return { signature_status: 'invalid', pub_key_id: pubKeyId, reason: 'Publisher key owner mismatch' };
+    }
+    const payload = canonicalMarketplaceManifestPayload({
+      name: item.name,
+      version: item.version,
+      publisher: item.publisher,
+      capabilities: item.capabilities || [],
+      plugin_bundle: item.metadata?.plugin_bundle as MarketplacePluginBundle | undefined,
+    });
+    try {
+      const ok = crypto.verify(null, Buffer.from(payload, 'utf8'), keyRow.public_key_pem, Buffer.from(sig, 'base64'));
+      return ok
+        ? { signature_status: 'valid', pub_key_id: pubKeyId }
+        : { signature_status: 'invalid', pub_key_id: pubKeyId, reason: 'Ed25519 signature verification failed' };
+    } catch {
+      return { signature_status: 'invalid', pub_key_id: pubKeyId, reason: 'Malformed signature encoding' };
+    }
+  }
+
   get(listingId: string): MarketplaceListing | undefined {
     const row = getDb()
       .prepare('SELECT data_json FROM marketplace_listings WHERE listing_id = ?')
@@ -193,11 +432,18 @@ export class MarketplaceCatalog {
   }
 
   publish(
-    listing: Partial<MarketplaceListing> & { name: string; listing_type: ListingType; plugin_bundle?: MarketplacePluginBundle }
+    listing: Partial<MarketplaceListing> & {
+      name: string;
+      listing_type: ListingType;
+      plugin_bundle?: MarketplacePluginBundle;
+      publisher_key_id?: string;
+      publisher_signature?: string;
+    }
   ): MarketplaceListing {
     const lid = listing.listing_id || secureId('mkt');
     const version = listing.version || '0.1.0';
     const capabilities = listing.capabilities || [];
+    const publisher = listing.publisher || 'community';
     const pluginBundle = listing.plugin_bundle || (listing.metadata?.plugin_bundle as MarketplacePluginBundle | undefined);
 
     let staticScan: { clean: boolean; findings: string[] } | null = null;
@@ -212,7 +458,7 @@ export class MarketplaceCatalog {
       }
     }
 
-    const record: MarketplaceListing = {
+    const tempRecord: MarketplaceListing = {
       listing_id: lid,
       listing_type: listing.listing_type,
       name: listing.name,
@@ -220,7 +466,7 @@ export class MarketplaceCatalog {
       description: listing.description || '',
       capabilities,
       license: listing.license || 'Apache-2.0',
-      publisher: listing.publisher || 'community',
+      publisher,
       security_review: securityReview,
       resource_requirements: listing.resource_requirements || {},
       documentation_url: listing.documentation_url || null,
@@ -232,12 +478,27 @@ export class MarketplaceCatalog {
         ...(listing.metadata || {}),
         ...(pluginBundle ? { plugin_bundle: pluginBundle } : {}),
         ...(staticScan ? { static_scan: staticScan } : {}),
-        manifest_sha256: computeManifestDigest({ name: listing.name, version, capabilities }),
+        ...(listing.publisher_key_id ? { publisher_key_id: listing.publisher_key_id } : {}),
+        ...(listing.publisher_signature ? { publisher_signature: listing.publisher_signature } : {}),
+        manifest_sha256: computeManifestDigest({ name: listing.name, version, publisher, capabilities, plugin_bundle: pluginBundle }),
+        bundle_sha256: computeBundleDigest(pluginBundle),
         dependencies: listing.metadata?.dependencies || [],
       },
     };
-    this.save(record);
-    return record;
+
+    const sigCheck = this.verifyListingSignature(tempRecord);
+    tempRecord.metadata = {
+      ...tempRecord.metadata,
+      signature_status: sigCheck.signature_status,
+      ...(sigCheck.reason ? { signature_reason: sigCheck.reason } : {}),
+    };
+    if (sigCheck.signature_status === 'invalid' || sigCheck.signature_status === 'revoked') {
+      tempRecord.security_review = 'rejected';
+      tempRecord.status = ListingStatus.SUSPENDED;
+    }
+
+    this.save(tempRecord);
+    return tempRecord;
   }
 
   reviewSecurity(listingId: string, decision: 'passed' | 'rejected' | 'pending', reviewerId: string): MarketplaceListing | null {
@@ -265,11 +526,27 @@ export class MarketplaceCatalog {
       );
     }
 
+    const sigCheck = this.verifyListingSignature(item);
+    if (sigCheck.signature_status === 'invalid' || sigCheck.signature_status === 'revoked') {
+      throw new Error(
+        `Supply Chain Policy Blocked Install: '${item.name}' signature_status='${sigCheck.signature_status}' (${sigCheck.reason || 'untrusted'}).`
+      );
+    }
+    if (process.env.REQUIRE_SIGNED_PLUGINS === 'true' && sigCheck.signature_status !== 'valid') {
+      throw new Error(
+        `Supply Chain Policy Blocked Install: REQUIRE_SIGNED_PLUGINS=true requires valid Ed25519 publisher signature for '${item.name}'.`
+      );
+    }
+
     const deps: string[] = Array.isArray(item.metadata?.dependencies) ? item.metadata.dependencies : [];
-    for (const depId of deps) {
+    for (const depSpec of deps) {
+      const [depId, semverReq] = String(depSpec).split('@');
       const dep = this.get(depId);
       if (!dep) {
         throw new Error(`Missing dependency '${depId}' required by '${item.name}'`);
+      }
+      if (semverReq && !satisfiesSimpleSemver(dep.version, semverReq)) {
+        throw new Error(`Incompatible dependency '${depId}@${dep.version}'; requires '${semverReq}'`);
       }
     }
 
@@ -278,6 +555,7 @@ export class MarketplaceCatalog {
       installed_by: actorId,
       version: item.version,
       manifest_sha256: item.metadata?.manifest_sha256 || computeManifestDigest(item),
+      signature_status: sigCheck.signature_status,
       installed_at: new Date().toISOString(),
     };
     getDb()
@@ -346,6 +624,14 @@ export class MarketplaceCatalog {
       .get(listingId);
     if (!installed) {
       throw new Error(`Plugin '${item.name}' must be installed before sandboxed execution`);
+    }
+
+    const sigCheck = this.verifyListingSignature(item);
+    if (sigCheck.signature_status === 'invalid' || sigCheck.signature_status === 'revoked') {
+      throw new Error(`Supply Chain Policy Blocked Execution: '${item.name}' signature_status='${sigCheck.signature_status}'`);
+    }
+    if (process.env.REQUIRE_SIGNED_PLUGINS === 'true' && sigCheck.signature_status !== 'valid') {
+      throw new Error(`Supply Chain Policy Blocked Execution: REQUIRE_SIGNED_PLUGINS=true requires valid Ed25519 signature`);
     }
 
     const bundle = item.metadata?.plugin_bundle as MarketplacePluginBundle | undefined;

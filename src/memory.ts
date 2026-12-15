@@ -1,4 +1,6 @@
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { memoryRepository } from './repositories.js';
 import { secureId, sanitizeUntrustedText } from './security.js';
 import { getAuditLog } from './registry.js';
 
@@ -22,6 +24,26 @@ export interface MemoryEntry {
   created_at: string;
 }
 
+function applyMemoryFilters(
+  items: MemoryEntry[],
+  filters?: { scope?: MemoryScope; owner_id?: string; q?: string }
+): MemoryEntry[] {
+  let result = items;
+  if (filters?.scope) {
+    result = result.filter((m) => m.scope === filters.scope);
+  }
+  if (filters?.owner_id) {
+    result = result.filter((m) => m.owner_id === filters.owner_id);
+  }
+  if (filters?.q) {
+    const q = filters.q.toLowerCase();
+    result = result.filter(
+      (m) => m.key_name.toLowerCase().includes(q) || JSON.stringify(m.value).toLowerCase().includes(q)
+    );
+  }
+  return result;
+}
+
 export class MemoryManager {
   purgeExpired(): number {
     const nowIso = new Date().toISOString();
@@ -38,6 +60,7 @@ export class MemoryManager {
     value: any;
     provenance?: string;
     ttl_seconds?: number | null;
+    tenant_id?: string;
   }): MemoryEntry {
     this.purgeExpired();
     const now = Date.now();
@@ -69,7 +92,17 @@ export class MemoryManager {
         entry.created_at
       );
 
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertMemoryEntry(entry, input.tenant_id || 'default').catch(() => {});
+    }
+
     getAuditLog().record(entry.owner_id, 'MEMORY_STORED', entry.memory_id, `Scope=${entry.scope} Key=${entry.key_name}`);
+    return entry;
+  }
+
+  async putAsync(input: Parameters<MemoryManager['put']>[0]): Promise<MemoryEntry> {
+    const entry = this.put(input);
+    await memoryRepository.saveAsync(entry, input.tenant_id || 'default');
     return entry;
   }
 
@@ -78,31 +111,35 @@ export class MemoryManager {
     const rows = getDb()
       .prepare('SELECT data_json FROM memory_entries ORDER BY created_at DESC')
       .all() as Array<{ data_json: string }>;
-    let items = rows.map((r) => JSON.parse(r.data_json) as MemoryEntry);
-    if (filters?.scope) {
-      items = items.filter((m) => m.scope === filters.scope);
-    }
-    if (filters?.owner_id) {
-      items = items.filter((m) => m.owner_id === filters.owner_id);
-    }
-    if (filters?.q) {
-      const q = filters.q.toLowerCase();
-      items = items.filter(
-        (m) =>
-          m.key_name.toLowerCase().includes(q) ||
-          JSON.stringify(m.value).toLowerCase().includes(q)
-      );
-    }
-    return items;
+    return applyMemoryFilters(
+      rows.map((r) => JSON.parse(r.data_json) as MemoryEntry),
+      filters
+    );
+  }
+
+  async listAsync(filters?: { scope?: MemoryScope; owner_id?: string; q?: string; tenant_id?: string }): Promise<MemoryEntry[]> {
+    const items = await memoryRepository.listAsync(filters?.tenant_id);
+    return applyMemoryFilters(items, filters);
   }
 
   delete(memoryId: string, actorId: string = 'api'): boolean {
     const res = getDb().prepare('DELETE FROM memory_entries WHERE memory_id = ?').run(memoryId);
+    if (isPostgresActive()) {
+      getPostgresAdapter().deleteMemoryEntry(memoryId).catch(() => {});
+    }
     if (res.changes > 0) {
       getAuditLog().record(actorId, 'MEMORY_DELETED', memoryId, 'Deleted memory record');
       return true;
     }
     return false;
+  }
+
+  async deleteAsync(memoryId: string, actorId: string = 'api'): Promise<boolean> {
+    const deleted = await memoryRepository.deleteAsync(memoryId);
+    if (deleted) {
+      getAuditLog().record(actorId, 'MEMORY_DELETED', memoryId, 'Deleted memory record');
+    }
+    return deleted;
   }
 }
 

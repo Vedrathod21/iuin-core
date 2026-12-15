@@ -155,6 +155,7 @@ export function getPostgresMigrationSql(): string | null {
     '004_neural_rag_s3_neo4j.sql',
     '005_evolution_e1_e2_e3.sql',
     '006_evolution_e4_e5.sql',
+    '007_v1_hardening.sql',
   ]) {
     const p = path.join(migDir, extra);
     if (fs.existsSync(p)) {

@@ -1,6 +1,8 @@
 import { DomainResult, NodeType, NodeStatus } from './types.js';
 import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME, UNIVERSAL_DOMAIN_NODE_TEMPLATE } from './registry.js';
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { domainRepository } from './repositories.js';
 import { secureId } from './security.js';
 
 export interface DomainNode {
@@ -582,11 +584,26 @@ export class DomainRouter {
     getDb()
       .prepare('INSERT OR REPLACE INTO domains (domain_key, data_json) VALUES (?, ?)')
       .run(cleanKey, JSON.stringify(cfg));
+    if (isPostgresActive()) {
+      getPostgresAdapter().upsertCustomDomain(cleanKey, cfg).catch(() => {});
+    }
     const node = new UniversalNetworkDomain(cfg);
     this.domains.set(cleanKey, node);
     this.ensureNodesRegistered();
     getAuditLog().record('domain-router', 'DOMAIN_REGISTERED', node.domain_id, `Registered custom domain '${cleanKey}'`);
     return node;
+  }
+
+  async listDomainsAsync(): Promise<DomainNode[]> {
+    if (isPostgresActive()) {
+      const custom = await domainRepository.listCustomAsync();
+      for (const cfg of custom) {
+        if (cfg.key && !this.domains.has(cfg.key)) {
+          this.domains.set(cfg.key, new UniversalNetworkDomain(cfg as any));
+        }
+      }
+    }
+    return this.listDomains();
   }
 
   listDomains(): DomainNode[] {

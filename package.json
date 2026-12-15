@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:chaos": "tsx scripts/load-chaos.ts",
     "test:failover": "tsx scripts/load-failover-verify.ts",
+    "verify:cluster": "tsx scripts/verify-cluster-ops.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

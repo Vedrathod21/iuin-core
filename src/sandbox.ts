@@ -2,7 +2,7 @@ import { Worker } from 'worker_threads';
 import { isProductionEnvironment } from './config.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
-import { secureId } from './security.js';
+import { secureId, safeFetchExternal } from './security.js';
 
 export interface StaticScanResult {
   clean: boolean;
@@ -344,6 +344,72 @@ export class PluginSandbox {
         duration_ms: 0,
         error: err,
       };
+    }
+
+    const remoteRunnerUrl = process.env.SANDBOX_RUNNER_URL?.trim();
+    if (remoteRunnerUrl) {
+      const startRemote = Date.now();
+      try {
+        const remoteResp = await safeFetchExternal(remoteRunnerUrl, {
+          timeoutMs: timeoutMs + 1500,
+          init: {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              runtime: 'wasm',
+              wasm_base64: params.wasm_base64,
+              export_fn: params.export_fn || 'run',
+              args: Array.isArray(params.args) ? params.args : [],
+              timeout_ms: timeoutMs,
+              max_memory_pages: maxPages,
+            }),
+          },
+        });
+        const remoteJson = (await remoteResp.json()) as any;
+        const duration = Date.now() - startRemote;
+        const status = (remoteJson.status || (remoteResp.ok ? 'completed' : 'error')) as SandboxExecutionResult['status'];
+        recordPluginExecution({
+          exec_id: execId,
+          listing_id: listingId,
+          tenant_id: tenantId,
+          actor_id: actorId,
+          sandbox_mode: 'wasm',
+          status,
+          duration_ms: duration,
+          result: remoteJson.output ?? null,
+          error: remoteJson.error ?? null,
+        });
+        return {
+          exec_id: execId,
+          sandbox_mode: 'wasm',
+          status,
+          output: remoteJson.output ?? null,
+          logs: Array.isArray(remoteJson.logs) ? remoteJson.logs : ['[remote-container-runner]'],
+          duration_ms: duration,
+          error: remoteJson.error ?? null,
+        };
+      } catch (err: any) {
+        const duration = Date.now() - startRemote;
+        recordPluginExecution({
+          exec_id: execId,
+          listing_id: listingId,
+          tenant_id: tenantId,
+          actor_id: actorId,
+          sandbox_mode: 'wasm',
+          status: 'error',
+          duration_ms: duration,
+          error: `Remote sandbox runner failed: ${err?.message || String(err)}`,
+        });
+        return {
+          exec_id: execId,
+          sandbox_mode: 'wasm',
+          status: 'error',
+          output: null,
+          logs: [],
+          duration_ms: duration,
+          error: `Remote sandbox runner failed: ${err?.message || String(err)}`,
+        };
+      }
     }
 
     const res = await runWorkerWithLimits(

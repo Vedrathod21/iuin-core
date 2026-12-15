@@ -368,4 +368,33 @@ export class IUINClient {
       body: JSON.stringify({ confirm_tenant_id: tenantId, ...options }),
     });
   }
+
+  // v1.0-C: UICP 0.2 Send & Marketplace Publisher Keys
+  async sendUicpMessage(message: Record<string, any>, requireEd25519: boolean = true) {
+    return this.requestJson('/v1/uicp/send', {
+      method: 'POST',
+      body: JSON.stringify({ message, require_ed25519: requireEd25519 }),
+    });
+  }
+
+  async registerPublisherKey(publisherId: string, publicKeyPem?: string) {
+    return this.requestJson('/v1/marketplace/publishers/keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        publisher_id: publisherId,
+        ...(publicKeyPem ? { public_key_pem: publicKeyPem } : {}),
+      }),
+    });
+  }
+
+  async listPublisherKeys(publisherId?: string) {
+    const q = publisherId ? `?publisher_id=${encodeURIComponent(publisherId)}` : '';
+    return this.requestJson(`/v1/marketplace/publishers/keys${q}`);
+  }
+
+  async revokePublisherKey(pubKeyId: string) {
+    return this.requestJson(`/v1/marketplace/publishers/keys/${encodeURIComponent(pubKeyId)}`, {
+      method: 'DELETE',
+    });
+  }
 }

@@ -286,3 +286,138 @@ class IUINClient:
             f"/v1/admin/tenants/{urllib.parse.quote(tenant_id)}/purge",
             {"confirm_tenant_id": tenant_id, "dry_run": dry_run, "include_users": include_users},
         )
+
+    # v1.0-C: Nodes, UICP 0.2 Messaging, Remote Workers & Marketplace Publisher Keys
+    def register_node(
+        self,
+        name: str,
+        node_type: str = "compute",
+        capabilities: Optional[List[str]] = None,
+        description: str = "",
+        version: str = "1.0.0",
+        endpoints: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/nodes",
+            {
+                "name": name,
+                "node_type": node_type,
+                "version": version,
+                "description": description,
+                "capabilities": capabilities or [],
+                "endpoints": endpoints or {},
+            },
+        )
+
+    def node_heartbeat(self, node_id: str) -> Dict[str, Any]:
+        return self._request("POST", f"/v1/nodes/{urllib.parse.quote(node_id)}/heartbeat", {})
+
+    def build_uicp_envelope(
+        self,
+        source_node_id: str,
+        message_type: str,
+        payload: Dict[str, Any],
+        target_node_id: Optional[str] = None,
+        protocol_version: str = "0.2",
+        classification: str = "public",
+        permissions: Optional[List[str]] = None,
+        message_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        import datetime
+        import uuid
+
+        return {
+            "protocol": "UICP",
+            "protocol_version": protocol_version,
+            "message_id": message_id or f"msg-py-{uuid.uuid4().hex[:12]}",
+            "message_type": message_type,
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "source_node_id": source_node_id,
+            "target_node_id": target_node_id,
+            "payload": payload,
+            "security_context": {
+                "classification": classification,
+                "permissions": permissions or ["execute", "submit_result"],
+            },
+        }
+
+    def send_uicp_message(self, message: Dict[str, Any], require_ed25519: bool = True) -> Dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/uicp/send",
+            {"message": message, "require_ed25519": require_ed25519},
+        )
+
+    def register_worker(
+        self,
+        name: str,
+        region: str = "python-edge",
+        cpu_cores: int = 4,
+        memory_gb: float = 8.0,
+        has_gpu: bool = False,
+        gpu_memory_gb: float = 0.0,
+    ) -> Dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/workers/register",
+            {
+                "name": name,
+                "region": region,
+                "cpu_cores": cpu_cores,
+                "memory_gb": memory_gb,
+                "has_gpu": has_gpu,
+                "gpu_memory_gb": gpu_memory_gb,
+            },
+        )
+
+    def worker_heartbeat(self, worker_id: str, worker_token: Optional[str] = None) -> Dict[str, Any]:
+        extra = {"x-worker-token": worker_token} if worker_token else None
+        return self._request("POST", f"/v1/workers/{urllib.parse.quote(worker_id)}/heartbeat", {}, headers=extra)
+
+    def lease_worker_job(
+        self, worker_id: str, lease_seconds: int = 120, worker_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        extra = {"x-worker-token": worker_token} if worker_token else None
+        return self._request(
+            "POST",
+            f"/v1/workers/{urllib.parse.quote(worker_id)}/lease",
+            {"lease_seconds": lease_seconds},
+            headers=extra,
+        )
+
+    def complete_worker_job(
+        self,
+        worker_id: str,
+        job_id: str,
+        success: bool = True,
+        result: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None,
+        worker_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        extra = {"x-worker-token": worker_token} if worker_token else None
+        body: Dict[str, Any] = {"job_id": job_id, "success": success}
+        if result is not None:
+            body["result"] = result
+        if error is not None:
+            body["error"] = error
+        return self._request(
+            "POST",
+            f"/v1/workers/{urllib.parse.quote(worker_id)}/complete",
+            body,
+            headers=extra,
+        )
+
+    def register_publisher_key(self, publisher_id: str, public_key_pem: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"publisher_id": publisher_id}
+        if public_key_pem is not None:
+            body["public_key_pem"] = public_key_pem
+        return self._request("POST", "/v1/marketplace/publishers/keys", body)
+
+    def list_publisher_keys(self, publisher_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = f"?{urllib.parse.urlencode({'publisher_id': publisher_id})}" if publisher_id else ""
+        return self._request("GET", f"/v1/marketplace/publishers/keys{q}")
+
+    def revoke_publisher_key(self, pub_key_id: str) -> Dict[str, Any]:
+        return self._request("DELETE", f"/v1/marketplace/publishers/keys/{urllib.parse.quote(pub_key_id)}")
+

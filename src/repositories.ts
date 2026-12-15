@@ -7,8 +7,10 @@ import {
   AuditEvent,
   NodeType,
   NodeStatus,
+  MarketplaceListing,
 } from './types.js';
 import type { WorkflowRecord } from './workflows.js';
+import type { MemoryEntry } from './memory.js';
 
 export interface NodeFilter {
   node_type?: NodeType;
@@ -342,7 +344,102 @@ export class DualAuditRepository implements IAuditRepository {
   }
 }
 
+export class DualMarketplaceRepository {
+  async listAsync(): Promise<MarketplaceListing[]> {
+    if (isPostgresActive()) {
+      try {
+        return await getPostgresAdapter().listMarketplaceListings<MarketplaceListing>();
+      } catch {
+        // fallback
+      }
+    }
+    const rows = getDb()
+      .prepare('SELECT data_json FROM marketplace_listings')
+      .all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as MarketplaceListing);
+  }
+
+  async saveAsync(item: MarketplaceListing, tenantId: string = 'default'): Promise<void> {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO marketplace_listings (listing_id, data_json) VALUES (?, ?)')
+      .run(item.listing_id, JSON.stringify(item));
+    if (isPostgresActive()) {
+      await getPostgresAdapter().upsertMarketplaceListing(item, tenantId).catch(() => {});
+    }
+  }
+}
+
+export class DualMemoryRepository {
+  async listAsync(tenantId?: string): Promise<MemoryEntry[]> {
+    if (isPostgresActive()) {
+      try {
+        return await getPostgresAdapter().listMemoryEntries<MemoryEntry>(tenantId);
+      } catch {
+        // fallback
+      }
+    }
+    const nowIso = new Date().toISOString();
+    getDb().prepare('DELETE FROM memory_entries WHERE expires_at IS NOT NULL AND expires_at < ?').run(nowIso);
+    const rows = getDb()
+      .prepare('SELECT data_json FROM memory_entries ORDER BY created_at DESC')
+      .all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as MemoryEntry);
+  }
+
+  async saveAsync(entry: MemoryEntry, tenantId: string = 'default'): Promise<void> {
+    getDb()
+      .prepare(
+        'INSERT OR REPLACE INTO memory_entries (memory_id, scope, owner_id, key_name, data_json, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        entry.memory_id,
+        entry.scope,
+        entry.owner_id,
+        entry.key_name,
+        JSON.stringify(entry),
+        entry.expires_at,
+        entry.created_at
+      );
+    if (isPostgresActive()) {
+      await getPostgresAdapter().upsertMemoryEntry(entry, tenantId).catch(() => {});
+    }
+  }
+
+  async deleteAsync(memoryId: string): Promise<boolean> {
+    const res = getDb().prepare('DELETE FROM memory_entries WHERE memory_id = ?').run(memoryId);
+    let pgDel = false;
+    if (isPostgresActive()) {
+      pgDel = await getPostgresAdapter().deleteMemoryEntry(memoryId).catch(() => false);
+    }
+    return res.changes > 0 || pgDel;
+  }
+}
+
+export class DualDomainRepository {
+  async listCustomAsync(): Promise<Array<Record<string, any>>> {
+    if (isPostgresActive()) {
+      try {
+        return await getPostgresAdapter().listCustomDomains<Record<string, any>>();
+      } catch {
+        // fallback
+      }
+    }
+    const rows = getDb().prepare('SELECT data_json FROM domains').all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json));
+  }
+
+  async saveCustomAsync(domainKey: string, cfg: Record<string, any>, tenantId: string = 'default'): Promise<void> {
+    getDb().prepare('INSERT OR REPLACE INTO domains (domain_key, data_json) VALUES (?, ?)').run(domainKey, JSON.stringify(cfg));
+    if (isPostgresActive()) {
+      await getPostgresAdapter().upsertCustomDomain(domainKey, cfg, tenantId).catch(() => {});
+    }
+  }
+}
+
 export const nodeRepository: INodeRepository = new DualNodeRepository();
 export const taskRepository: ITaskRepository = new DualTaskRepository();
 export const workflowRepository: IWorkflowRepository = new DualWorkflowRepository();
 export const auditRepository: IAuditRepository = new DualAuditRepository();
+export const marketplaceRepository = new DualMarketplaceRepository();
+export const memoryRepository = new DualMemoryRepository();
+export const domainRepository = new DualDomainRepository();

@@ -50,6 +50,7 @@ export class PostgresStorageAdapter {
           '004_neural_rag_s3_neo4j.sql',
           '005_evolution_e1_e2_e3.sql',
           '006_evolution_e4_e5.sql',
+          '007_v1_hardening.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -821,6 +822,126 @@ export class PostgresStorageAdapter {
         run.completed_at,
       ]
     );
+  }
+
+  async upsertMarketplaceListing(item: {
+    listing_id: string;
+    listing_type: string;
+    status: string;
+    security_review: string;
+    publisher: string;
+    metadata?: Record<string, any>;
+  }, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    const sigStatus = String(item.metadata?.signature_status || 'unsigned');
+    await this.pool.query(
+      `INSERT INTO marketplace_listings
+        (listing_id, tenant_id, listing_type, status, security_review, publisher, signature_status, data_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW())
+       ON CONFLICT (listing_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        security_review = EXCLUDED.security_review,
+        signature_status = EXCLUDED.signature_status,
+        data_json = EXCLUDED.data_json,
+        updated_at = NOW()`,
+      [item.listing_id, tenantId, item.listing_type, item.status, item.security_review, item.publisher, sigStatus, JSON.stringify(item)]
+    );
+  }
+
+  async listMarketplaceListings<T = any>(): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = await this.pool.query('SELECT data_json FROM marketplace_listings ORDER BY updated_at DESC');
+    return res.rows.map((r: any) => r.data_json as T);
+  }
+
+  async upsertMarketplacePublisherKey(row: {
+    pub_key_id: string;
+    publisher_id: string;
+    tenant_id: string;
+    algorithm: string;
+    public_key_pem: string;
+    fingerprint_sha256: string;
+    status: string;
+    created_at: string;
+    revoked_at: string | null;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO marketplace_publisher_keys
+        (pub_key_id, publisher_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, created_at, revoked_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+       ON CONFLICT (pub_key_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        revoked_at = EXCLUDED.revoked_at`,
+      [
+        row.pub_key_id,
+        row.publisher_id,
+        row.tenant_id,
+        row.algorithm,
+        row.public_key_pem,
+        row.fingerprint_sha256,
+        row.status,
+        row.created_at,
+        row.revoked_at,
+      ]
+    );
+  }
+
+  async listMarketplacePublisherKeys<T = any>(publisherId?: string): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = publisherId
+      ? await this.pool.query('SELECT * FROM marketplace_publisher_keys WHERE publisher_id = $1 ORDER BY created_at DESC', [publisherId])
+      : await this.pool.query('SELECT * FROM marketplace_publisher_keys ORDER BY created_at DESC');
+    return res.rows as T[];
+  }
+
+  async upsertMemoryEntry(entry: {
+    memory_id: string;
+    scope: string;
+    owner_id: string;
+    key_name: string;
+    expires_at: string | null;
+    created_at: string;
+  }, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO memory_entries (memory_id, tenant_id, scope, owner_id, key_name, expires_at, data_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::jsonb, $8::timestamptz)
+       ON CONFLICT (memory_id) DO UPDATE SET data_json = EXCLUDED.data_json, expires_at = EXCLUDED.expires_at`,
+      [entry.memory_id, tenantId, entry.scope, entry.owner_id, entry.key_name, entry.expires_at, JSON.stringify(entry), entry.created_at]
+    );
+  }
+
+  async listMemoryEntries<T = any>(tenantId?: string): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const nowIso = new Date().toISOString();
+    await this.pool.query('DELETE FROM memory_entries WHERE expires_at IS NOT NULL AND expires_at < $1::timestamptz', [nowIso]);
+    const res = tenantId
+      ? await this.pool.query('SELECT data_json FROM memory_entries WHERE tenant_id = $1 ORDER BY created_at DESC', [tenantId])
+      : await this.pool.query('SELECT data_json FROM memory_entries ORDER BY created_at DESC');
+    return res.rows.map((r: any) => r.data_json as T);
+  }
+
+  async deleteMemoryEntry(memoryId: string): Promise<boolean> {
+    if (!this.isActive() || !this.pool) return false;
+    const res = await this.pool.query('DELETE FROM memory_entries WHERE memory_id = $1', [memoryId]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async upsertCustomDomain(domainKey: string, cfg: Record<string, any>, tenantId: string = 'default'): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO custom_domains (domain_key, tenant_id, data_json, created_at)
+       VALUES ($1, $2, $3::jsonb, NOW())
+       ON CONFLICT (domain_key) DO UPDATE SET data_json = EXCLUDED.data_json`,
+      [domainKey, tenantId, JSON.stringify(cfg)]
+    );
+  }
+
+  async listCustomDomains<T = any>(): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const res = await this.pool.query('SELECT data_json FROM custom_domains ORDER BY created_at ASC');
+    return res.rows.map((r: any) => r.data_json as T);
   }
 
   async close(): Promise<void> {

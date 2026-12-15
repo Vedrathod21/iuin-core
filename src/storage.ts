@@ -469,6 +469,26 @@ function runMigrations(db: DatabaseSync): void {
         `);
       },
     },
+    {
+      version: 8,
+      name: 'v1_marketplace_publisher_keys',
+      run: (db) => {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS marketplace_publisher_keys (
+            pub_key_id TEXT PRIMARY KEY,
+            publisher_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            algorithm TEXT NOT NULL DEFAULT 'Ed25519',
+            public_key_pem TEXT NOT NULL,
+            fingerprint_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL,
+            revoked_at TEXT
+          );
+          CREATE INDEX IF NOT EXISTS idx_mkt_pub_keys ON marketplace_publisher_keys(publisher_id, status);
+        `);
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -522,6 +542,7 @@ export function getStorageStatus() {
       models: count('models'),
       model_telemetry: count('model_telemetry'),
       marketplace_listings: count('marketplace_listings'),
+      marketplace_publisher_keys: count('marketplace_publisher_keys'),
       worker_executions: count('worker_executions'),
       worker_dlq: count('worker_dlq'),
       plugin_executions: count('plugin_executions'),

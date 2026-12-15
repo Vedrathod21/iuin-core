@@ -23,3 +23,6 @@
 | Stage E3 | Agent `execute-with-tools` RBAC enforcement, human-gated `delegateChain`, & `node:vm` / `STRICT_WASM_SANDBOX` hardening | Implemented |
 | Stage E4 | Federated UICP 0.2 per-node Ed25519 signature verification & key rotation, multi-source NLI + citation quality scoring, automated retention & tenant purge | Implemented |
 | Stage E5 | 15-section IUIN Control Center (visual DAG Workflow Builder, interactive Knowledge Graph & Node Mesh), TS/Python SSE streaming SDK parity, & Helm/Docker failover verification | Implemented |
+| v1.0-A | Modular route decomposition (`src/routes/*`), external `/ui-app.js` + strict CSP, Redis `express-rate-limit` store, & 100% async PostgreSQL dual-repo parity | Implemented |
+| v1.0-B | `docker-compose.cluster.yml` MinIO S3 integration, `npm run verify:cluster` ops validation, & live CI cluster integration suite (`Postgres`, `Redis`, `Neo4j`, `MinIO`) | Implemented |
+| v1.0-C | Remote container WASM runner (`SANDBOX_RUNNER_URL`), Ed25519 Marketplace publisher signatures & SemVer checks, & Python UICP 0.2 / LangGraph worker bridge | Implemented |

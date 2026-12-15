@@ -4,8 +4,8 @@
 
 IUIN Core runs as a modular **TypeScript / Node.js 22 / Express** service organized into clean subsystem modules under `src/`:
 
-1. **Ingress & Security (`src/app.ts`, `src/security.ts`, `src/observability.ts`)**:
-   - Helmet HTTP security headers, rate limiting (`240 req/min` per IP), Zod schema validation, RBAC API key enforcement (`admin`, `operator`, `reviewer`, `node`, `readonly`), SSRF IP/host blocking, prompt-injection screening, and `x-trace-id` telemetry.
+1. **Ingress, Modular Routes & Security (`src/app.ts`, `src/routes/*`, `src/rateLimitStore.ts`, `src/security.ts`, `src/observability.ts`)**:
+   - Strict iframe-safe Helmet CSP (externalized `/ui-app.js` & `/docs-app.js`), Redis-backed shared rate limiting (`240 req/min` per IP), Zod schema validation, RBAC API key & JWT/OIDC enforcement (`admin`, `operator`, `reviewer`, `node`, `readonly`), SSRF IP/host blocking, prompt-injection screening, and `x-trace-id` telemetry.
 2. **Protocol & Node Mesh (`src/uicp.ts`, `src/registry.ts`)**:
    - Enforces UICP `0.1` / `0.2` envelopes, HMAC-SHA256 signing, SQLite-backed bounded FIFO replay protection (5,000 IDs), typed 9-category Node Registry, and Audit Log.
 3. **Orchestration, Model Hub & Agents (`src/orchestrator.ts`, `src/modelHub.ts`, `src/adapters.ts`, `src/agents.ts`, `src/uamie.ts`)**:
