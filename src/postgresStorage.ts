@@ -51,6 +51,7 @@ export class PostgresStorageAdapter {
           '005_evolution_e1_e2_e3.sql',
           '006_evolution_e4_e5.sql',
           '007_v1_hardening.sql',
+          '008_v1_scholarly_grounding.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -562,13 +563,14 @@ export class PostgresStorageAdapter {
     citation_status_code?: number | null;
     method: string;
     rationale: string;
+    scholarly_grounding?: any;
     created_at: string;
   }): Promise<void> {
     if (!this.isActive() || !this.pool) return;
     await this.pool.query(
       `INSERT INTO nli_verifications
-        (verification_id, claim_id, record_id, tenant_id, claim_text, evidence_text, source_uri, label, confidence, citation_reachable, citation_status_code, method, rationale, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
+        (verification_id, claim_id, record_id, tenant_id, claim_text, evidence_text, source_uri, label, confidence, citation_reachable, citation_status_code, method, rationale, scholarly_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::timestamptz)
        ON CONFLICT (verification_id) DO NOTHING`,
       [
         rec.verification_id,
@@ -584,6 +586,7 @@ export class PostgresStorageAdapter {
         rec.citation_status_code ?? null,
         rec.method,
         rec.rationale,
+        rec.scholarly_grounding ? JSON.stringify(rec.scholarly_grounding) : null,
         rec.created_at,
       ]
     );

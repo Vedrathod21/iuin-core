@@ -201,6 +201,7 @@ export {
   verifyMultiSourceNli,
   verifyCitationUrl,
   computeCitationQualityScore,
+  groundClaimWithScholarlySources,
   listNliVerifications,
   listMultiSourceNliVerifications,
   getNliMetrics,

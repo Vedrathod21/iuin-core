@@ -402,6 +402,31 @@ export function renderControlCenterSections(): string {
           <div id="multiNliOutput" class="hidden p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2"></div>
         </div>
 
+        <!-- v1.0-D Scholarly & DOI Grounding Connectors (Crossref / arXiv) -->
+        <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-100">Scholarly & DOI Grounding Connectors (Crossref / arXiv)</h2>
+              <p class="text-xs text-slate-400">Resolve DOIs or arXiv IDs, search scholarly literature, and verify claims against live abstracts.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="resolveScholarlyIdentifierUi()" class="px-3 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Resolve Identifier</button>
+              <button onclick="searchScholarlyLiteratureUi()" class="px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Search Literature</button>
+              <button onclick="runScholarlyGroundingUi()" class="px-4 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">Ground & Verify Claim</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+            <input id="scholarlyClaimInput" type="text" value="Attention mechanisms in transformer neural networks enable parallel sequence modeling without recurrence." placeholder="Claim or literature search query..." class="md:col-span-6 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-slate-100" />
+            <input id="scholarlyIdentifierInput" type="text" placeholder="Optional DOI or arXiv ID (e.g. 10.1038/nature12373 or 1706.03762)" class="md:col-span-4 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-slate-100" />
+            <select id="scholarlyProviderSelect" class="md:col-span-2 bg-[#0b0f17] border border-slate-700 rounded-md px-2.5 py-2 text-slate-100">
+              <option value="crossref,arxiv">Crossref + arXiv</option>
+              <option value="crossref">Crossref (DOI)</option>
+              <option value="arxiv">arXiv</option>
+            </select>
+          </div>
+          <div id="scholarlyGroundingOutput" class="hidden p-4 rounded-md bg-[#0b0f17] border border-slate-800 text-xs space-y-2"></div>
+        </div>
+
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <div class="lg:col-span-5 bg-[#111827] border border-slate-800 rounded-lg divide-y divide-slate-800/80">
             <div class="p-4 flex items-center justify-between">
@@ -1014,7 +1039,7 @@ export function renderControlCenterSections(): string {
             </div>
             <div class="pt-2 flex items-center justify-between gap-2">
               <button onclick="loadPostgresSchemaPreview()" class="px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Inspect PostgreSQL + pgvector DDL</button>
-              <span class="text-xs text-slate-500 font-mono-tabular">migrations 001–006</span>
+              <span class="text-xs text-slate-500 font-mono-tabular">migrations 001–008</span>
             </div>
             <pre id="pgSchemaPreviewBox" class="hidden p-3 rounded bg-[#0b0f17] border border-slate-800 text-xs text-slate-300 overflow-x-auto max-h-56"></pre>
           </div>

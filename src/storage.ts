@@ -489,6 +489,13 @@ function runMigrations(db: DatabaseSync): void {
         `);
       },
     },
+    {
+      version: 9,
+      name: 'v1_d_scholarly_grounding',
+      run: (db) => {
+        ensureColumn(db, 'nli_verifications', 'scholarly_json', 'TEXT');
+      },
+    },
   ];
 
   const insertMig = db.prepare(

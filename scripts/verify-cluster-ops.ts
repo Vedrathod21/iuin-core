@@ -42,7 +42,7 @@ async function main() {
   );
 
   results.push(
-    runCheck('PostgreSQL migrations 001..007', () => {
+    runCheck('PostgreSQL migrations 001..008', () => {
       const expected = [
         '001_postgres_pgvector.sql',
         '002_runtime_cluster_tables.sql',
@@ -51,6 +51,7 @@ async function main() {
         '005_evolution_e1_e2_e3.sql',
         '006_evolution_e4_e5.sql',
         '007_v1_hardening.sql',
+        '008_v1_scholarly_grounding.sql',
       ];
       for (const file of expected) {
         const sql = assertFileExists(path.join('database', 'migrations', file));

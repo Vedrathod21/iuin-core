@@ -113,6 +113,15 @@ export function buildOpenApiSpec(version: string) {
         get: { summary: 'List multi-source NLI consensus runs', responses: { '200': { description: 'Multi-source NLI records' } } },
         post: { summary: 'Run multi-source NLI entailment pipeline with citation quality scoring', responses: { '200': { description: 'Consensus verdict' } } },
       },
+      '/v1/verification/nli/ground': {
+        post: { summary: 'Ground claim against Crossref DOI & arXiv literature and run multi-source NLI', responses: { '200': { description: 'Scholarly references & consensus NLI verdict' } } },
+      },
+      '/v1/verification/scholarly/search': {
+        get: { summary: 'Search Crossref & arXiv scholarly literature', responses: { '200': { description: 'Normalized scholarly references' } } },
+      },
+      '/v1/verification/scholarly/resolve': {
+        post: { summary: 'Resolve DOI or arXiv identifier/URL into structured scholarly metadata', responses: { '200': { description: 'Resolved scholarly reference' } } },
+      },
       '/v1/uicp/keys': { get: { summary: 'List per-node Ed25519 signing keys', responses: { '200': { description: 'Signing keys' } } } },
       '/v1/uicp/keys/provision': { post: { summary: 'Provision per-node Ed25519 keypair or register public key', responses: { '201': { description: 'Provisioned key' } } } },
       '/v1/uicp/keys/{node_id}/rotate': { post: { summary: 'Rotate node Ed25519 signing key with configurable grace window', responses: { '200': { description: 'Rotated key' } } } },

@@ -100,6 +100,7 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
         'v1.0-a-modularity-csp-redis-rl',
         'v1.0-b-cluster-ops-verification',
         'v1.0-c-zero-trust-supply-chain',
+        'v1.0-d-scholarly-grounding-e2e',
       ],
       region: capturedRegionId,
       timestamp: new Date().toISOString(),

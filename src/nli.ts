@@ -4,6 +4,13 @@ import { cosineSimilarity } from './knowledge.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { safeFetchExternal, secureId } from './security.js';
+import {
+  ScholarlyProvider,
+  ScholarlyReference,
+  detectScholarlySource,
+  resolveScholarlyReference,
+  searchScholarlyLiterature,
+} from './scholarly.js';
 
 export type NliLabel = 'entailed' | 'neutral' | 'contradicted';
 
@@ -20,6 +27,7 @@ export interface NliVerificationRecord {
   citation_reachable?: boolean | null;
   citation_status_code?: number | null;
   citation_quality?: CitationQualityScore;
+  scholarly_grounding?: ScholarlyReference | null;
   method: 'gemini_nli' | 'deterministic_nli';
   rationale: string;
   created_at: string;
@@ -47,6 +55,9 @@ export interface MultiSourceNliInput {
   source_title?: string | null;
   evidence_text?: string;
   published_at?: string | null;
+  doi?: string | null;
+  arxiv_id?: string | null;
+  scholarly_prefetched?: ScholarlyReference | null;
 }
 
 export interface MultiSourceNliSourceVerdict {
@@ -60,6 +71,7 @@ export interface MultiSourceNliSourceVerdict {
   citation_reachable: boolean | null;
   citation_status_code: number | null;
   citation_quality: CitationQualityScore;
+  scholarly_grounding?: ScholarlyReference | null;
   weighted_vote: number;
   rationale: string;
 }
@@ -105,6 +117,7 @@ export async function computeCitationQualityScore(params: {
   citation_reachable?: boolean | null;
   citation_status_code?: number | null;
   published_at?: string | null;
+  scholarly?: ScholarlyReference | null;
 }): Promise<CitationQualityScore> {
   const notes: string[] = [];
 
@@ -146,6 +159,18 @@ export async function computeCitationQualityScore(params: {
       }
     } catch {
       domainAuthority = 0.15;
+    }
+  }
+
+  if (params.scholarly?.reachable) {
+    if (params.scholarly.provider === 'crossref') {
+      domainAuthority = Math.max(domainAuthority, params.scholarly.venue ? 0.92 : 0.86);
+      const citeInfo =
+        params.scholarly.citation_count !== null ? `, citations=${params.scholarly.citation_count}` : '';
+      notes.push(`Crossref DOI verified (${params.scholarly.doi || params.scholarly.identifier}${citeInfo}).`);
+    } else if (params.scholarly.provider === 'arxiv') {
+      domainAuthority = Math.max(domainAuthority, 0.84);
+      notes.push(`arXiv preprint verified (${params.scholarly.arxiv_id || params.scholarly.identifier}).`);
     }
   }
 
@@ -211,6 +236,7 @@ let nliStats = {
   contradicted: 0,
   citation_checks: 0,
   multi_source_runs: 0,
+  scholarly_grounding_checks: 0,
 };
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -422,6 +448,10 @@ export async function verifyClaimNli(params: {
   evidence_text?: string;
   source_uri?: string | null;
   published_at?: string | null;
+  doi?: string | null;
+  arxiv_id?: string | null;
+  ground_scholarly?: boolean;
+  scholarly_prefetched?: ScholarlyReference | null;
   claim_id?: string | null;
   record_id?: string | null;
   tenant_id?: string;
@@ -430,11 +460,40 @@ export async function verifyClaimNli(params: {
 }): Promise<NliVerificationRecord> {
   const tenantId = params.tenant_id || 'default';
   let evidenceText = (params.evidence_text || '').trim();
+  let sourceUri = params.source_uri || null;
+  let publishedAt = params.published_at || null;
   let citationReachable: boolean | null = null;
   let citationStatusCode: number | null = null;
+  let scholarlyGrounding: ScholarlyReference | null = params.scholarly_prefetched || null;
 
-  if (params.source_uri && params.verify_citation !== false) {
-    const cit = await verifyCitationUrl(params.source_uri, params.claim_text);
+  const scholarlyCandidate =
+    params.doi?.trim() ||
+    params.arxiv_id?.trim() ||
+    (sourceUri && detectScholarlySource(sourceUri) ? sourceUri : '');
+
+  if (scholarlyGrounding) {
+    nliStats.scholarly_grounding_checks += 1;
+    citationReachable = scholarlyGrounding.reachable;
+    citationStatusCode = scholarlyGrounding.status_code;
+    sourceUri = sourceUri || scholarlyGrounding.canonical_uri;
+    publishedAt = publishedAt || scholarlyGrounding.published_at;
+    if (!evidenceText) {
+      evidenceText = [scholarlyGrounding.title, scholarlyGrounding.abstract].filter(Boolean).join('. ').trim();
+    }
+  } else if (scholarlyCandidate && params.ground_scholarly !== false && params.verify_citation !== false) {
+    nliStats.scholarly_grounding_checks += 1;
+    scholarlyGrounding = await resolveScholarlyReference(scholarlyCandidate);
+    if (scholarlyGrounding) {
+      citationReachable = scholarlyGrounding.reachable;
+      citationStatusCode = scholarlyGrounding.status_code;
+      sourceUri = sourceUri || scholarlyGrounding.canonical_uri;
+      publishedAt = publishedAt || scholarlyGrounding.published_at;
+      if (!evidenceText) {
+        evidenceText = [scholarlyGrounding.title, scholarlyGrounding.abstract].filter(Boolean).join('. ').trim();
+      }
+    }
+  } else if (sourceUri && params.verify_citation !== false) {
+    const cit = await verifyCitationUrl(sourceUri, params.claim_text);
     citationReachable = cit.reachable;
     citationStatusCode = cit.status_code;
     if (!evidenceText && cit.snippet) {
@@ -472,10 +531,11 @@ export async function verifyClaimNli(params: {
   const citationQuality = await computeCitationQualityScore({
     claim_text: params.claim_text,
     evidence_text: evidenceText,
-    source_uri: params.source_uri,
+    source_uri: sourceUri,
     citation_reachable: citationReachable,
     citation_status_code: citationStatusCode,
-    published_at: params.published_at,
+    published_at: publishedAt,
+    scholarly: scholarlyGrounding,
   });
 
   nliStats.total += 1;
@@ -488,12 +548,13 @@ export async function verifyClaimNli(params: {
     tenant_id: tenantId,
     claim_text: params.claim_text,
     evidence_text: evidenceText.slice(0, 2000),
-    source_uri: params.source_uri || null,
+    source_uri: sourceUri,
     label: verdict.label,
     confidence: verdict.confidence,
     citation_reachable: citationReachable,
     citation_status_code: citationStatusCode,
     citation_quality: citationQuality,
+    scholarly_grounding: scholarlyGrounding,
     method,
     rationale: verdict.rationale,
     created_at: new Date().toISOString(),
@@ -502,8 +563,8 @@ export async function verifyClaimNli(params: {
   getDb()
     .prepare(
       `INSERT INTO nli_verifications
-        (verification_id, claim_id, record_id, tenant_id, claim_text, evidence_text, source_uri, label, confidence, citation_reachable, citation_status_code, method, rationale, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (verification_id, claim_id, record_id, tenant_id, claim_text, evidence_text, source_uri, label, confidence, citation_reachable, citation_status_code, method, rationale, scholarly_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       rec.verification_id,
@@ -519,6 +580,7 @@ export async function verifyClaimNli(params: {
       rec.citation_status_code ?? null,
       rec.method,
       rec.rationale,
+      scholarlyGrounding ? JSON.stringify(scholarlyGrounding) : null,
       rec.created_at
     );
 
@@ -548,6 +610,9 @@ export async function verifyMultiSourceNli(params: {
         evidence_text: src.evidence_text,
         source_uri: src.source_uri || null,
         published_at: src.published_at || null,
+        doi: src.doi || null,
+        arxiv_id: src.arxiv_id || null,
+        scholarly_prefetched: src.scholarly_prefetched || null,
         claim_id: params.claim_id || null,
         record_id: params.record_id || null,
         tenant_id: tenantId,
@@ -558,8 +623,8 @@ export async function verifyMultiSourceNli(params: {
       const weight = Math.round(res.confidence * (0.4 + 0.6 * cq.overall_score) * 1000) / 1000;
       return {
         source_id: src.source_id || `src-${idx + 1}`,
-        source_uri: src.source_uri || null,
-        source_title: src.source_title || null,
+        source_uri: res.source_uri || src.source_uri || null,
+        source_title: src.source_title || res.scholarly_grounding?.title || null,
         verification_id: res.verification_id,
         label: res.label,
         confidence: res.confidence,
@@ -567,6 +632,7 @@ export async function verifyMultiSourceNli(params: {
         citation_reachable: res.citation_reachable ?? null,
         citation_status_code: res.citation_status_code ?? null,
         citation_quality: cq,
+        scholarly_grounding: res.scholarly_grounding ?? null,
         weighted_vote: weight,
         rationale: res.rationale,
       };
@@ -726,10 +792,97 @@ export function listNliVerifications(options?: {
     confidence: Number(r.confidence),
     citation_reachable: r.citation_reachable === null ? null : Boolean(r.citation_reachable),
     citation_status_code: r.citation_status_code,
+    scholarly_grounding: r.scholarly_json ? (JSON.parse(r.scholarly_json) as ScholarlyReference) : null,
     method: r.method,
     rationale: r.rationale,
     created_at: r.created_at,
   }));
+}
+
+export async function groundClaimWithScholarlySources(params: {
+  claim_text: string;
+  query?: string;
+  dois?: string[];
+  arxiv_ids?: string[];
+  providers?: ScholarlyProvider[];
+  limit?: number;
+  claim_id?: string | null;
+  record_id?: string | null;
+  tenant_id?: string;
+  use_llm?: boolean;
+}): Promise<{
+  query: string;
+  providers: ScholarlyProvider[];
+  scholarly_references: ScholarlyReference[];
+  multi_nli: MultiSourceNliRecord | null;
+}> {
+  const providers: ScholarlyProvider[] =
+    params.providers && params.providers.length > 0 ? params.providers : ['crossref', 'arxiv'];
+  const limit = Math.max(1, Math.min(8, params.limit ?? 4));
+  const query = (params.query || params.claim_text).trim();
+
+  const explicitIds = [...(params.dois || []), ...(params.arxiv_ids || [])].map((s) => s.trim()).filter(Boolean);
+  const resolvedList: ScholarlyReference[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (ref: ScholarlyReference | null) => {
+    if (!ref) return;
+    const key = (ref.doi || ref.arxiv_id || ref.canonical_uri || ref.title).toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    resolvedList.push(ref);
+  };
+
+  if (explicitIds.length > 0) {
+    const explicitResolved = await Promise.all(explicitIds.slice(0, 6).map((id) => resolveScholarlyReference(id)));
+    for (const ref of explicitResolved) pushUnique(ref);
+  }
+
+  if (resolvedList.length < limit) {
+    const searched = await searchScholarlyLiterature(query, {
+      providers,
+      limit: limit - resolvedList.length,
+    });
+    for (const ref of searched) pushUnique(ref);
+  }
+
+  const usableRefs = resolvedList.filter((r) => r.reachable && (r.abstract || r.title));
+  if (usableRefs.length === 0) {
+    return {
+      query,
+      providers,
+      scholarly_references: resolvedList,
+      multi_nli: null,
+    };
+  }
+
+  const sources: MultiSourceNliInput[] = usableRefs.slice(0, limit).map((ref, idx) => ({
+    source_id: `${ref.provider}-${idx + 1}`,
+    source_uri: ref.canonical_uri,
+    source_title: ref.title,
+    evidence_text: [ref.title, ref.abstract].filter(Boolean).join('. '),
+    published_at: ref.published_at,
+    doi: ref.doi,
+    arxiv_id: ref.arxiv_id,
+    scholarly_prefetched: ref,
+  }));
+
+  const multiNli = await verifyMultiSourceNli({
+    claim_text: params.claim_text,
+    sources,
+    claim_id: params.claim_id || null,
+    record_id: params.record_id || null,
+    tenant_id: params.tenant_id || 'default',
+    use_llm: params.use_llm,
+    verify_citations: false,
+  });
+
+  return {
+    query,
+    providers,
+    scholarly_references: resolvedList,
+    multi_nli: multiNli,
+  };
 }
 
 export function getNliMetrics() {

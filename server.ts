@@ -5,7 +5,7 @@ import { getRedisQueueBridge } from './src/workerRuntime.js';
 import { syncAllPlatformNodesAndConnections } from './src/nodeMesh.js';
 import { startRetentionScheduler } from './src/retention.js';
 
-const PORT = 3000;
+const PORT = parseInt(process.env.PORT || process.env.DEFAULT_APP_PORT || '3000', 10) || 3000;
 
 async function bootstrap() {
   const pgOk = await getPostgresAdapter().init();

@@ -14,7 +14,13 @@ import {
   verifyKnowledgeRecordWithNli,
   verifyMultiSourceNli,
   listMultiSourceNliVerifications,
+  groundClaimWithScholarlySources,
 } from '../verification.js';
+import {
+  resolveScholarlyReference,
+  searchScholarlyLiterature,
+  ScholarlyProvider,
+} from '../scholarly.js';
 import { VerificationStatus } from '../types.js';
 import { tenantIdOf } from './helpers.js';
 
@@ -211,6 +217,9 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
       claim_text: z.string().min(3).max(4000),
       evidence_text: z.string().max(8000).optional(),
       source_uri: z.string().url().max(500).optional(),
+      doi: z.string().max(240).optional(),
+      arxiv_id: z.string().max(120).optional(),
+      ground_scholarly: z.boolean().optional(),
       claim_id: z.string().max(120).optional(),
       record_id: z.string().max(120).optional(),
       use_llm: z.boolean().optional(),
@@ -241,6 +250,8 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
             source_title: z.string().max(240).optional().nullable(),
             evidence_text: z.string().max(8000).optional(),
             published_at: z.string().max(60).optional().nullable(),
+            doi: z.string().max(240).optional().nullable(),
+            arxiv_id: z.string().max(120).optional().nullable(),
           })
         )
         .min(1)
@@ -253,6 +264,56 @@ export function registerKnowledgeAndMemoryRoutes(app: Express): void {
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
     const result = await verifyMultiSourceNli({
+      ...parsed.data,
+      tenant_id: tenantIdOf(req),
+    });
+    res.json(result);
+  });
+
+  app.get('/v1/verification/scholarly/search', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.status(400).json({ detail: 'Query parameter q is required' });
+    const rawProviders = typeof req.query.providers === 'string' ? req.query.providers : 'crossref,arxiv';
+    const providers = rawProviders
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s): s is ScholarlyProvider => s === 'crossref' || s === 'arxiv');
+    const limit = Math.min(10, Math.max(1, parseInt(String(req.query.limit || '4'), 10) || 4));
+    const results = await searchScholarlyLiterature(q, {
+      providers: providers.length > 0 ? providers : ['crossref', 'arxiv'],
+      limit,
+    });
+    res.json({ query: q, providers: providers.length > 0 ? providers : ['crossref', 'arxiv'], count: results.length, results });
+  });
+
+  app.post('/v1/verification/scholarly/resolve', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      identifier: z.string().min(3).max(500),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'Valid DOI, arXiv ID, or scholarly URL is required' });
+    const resolved = await resolveScholarlyReference(parsed.data.identifier);
+    if (!resolved) {
+      return res.status(400).json({ detail: 'Could not recognize identifier as a Crossref DOI or arXiv ID' });
+    }
+    res.json(resolved);
+  });
+
+  app.post('/v1/verification/nli/ground', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      claim_text: z.string().min(3).max(4000),
+      query: z.string().max(500).optional(),
+      dois: z.array(z.string().max(240)).max(6).optional(),
+      arxiv_ids: z.array(z.string().max(120)).max(6).optional(),
+      providers: z.array(z.enum(['crossref', 'arxiv'])).min(1).max(2).optional(),
+      limit: z.number().int().min(1).max(8).optional(),
+      claim_id: z.string().max(120).optional(),
+      record_id: z.string().max(120).optional(),
+      use_llm: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const result = await groundClaimWithScholarlySources({
       ...parsed.data,
       tenant_id: tenantIdOf(req),
     });

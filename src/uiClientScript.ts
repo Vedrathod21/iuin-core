@@ -800,6 +800,107 @@ export function renderUiClientScript(): string {
       }
     }
 
+    function renderScholarlyRefCard(ref) {
+      const authors = Array.isArray(ref.authors) && ref.authors.length ? ref.authors.slice(0, 4).join(', ') : 'Unknown authors';
+      const idLabel = ref.doi ? ('DOI: ' + ref.doi) : (ref.arxiv_id ? ('arXiv: ' + ref.arxiv_id) : ref.identifier);
+      const citeStr = (ref.citation_count !== null && ref.citation_count !== undefined) ? (' · citations=' + ref.citation_count) : '';
+      return '<div class="p-3 rounded bg-[#111827] border border-slate-800 space-y-1">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2">' +
+          '<span class="font-semibold text-slate-100">' + esc(ref.title || idLabel) + '</span>' +
+          '<span class="font-mono-tabular text-[11px] ' + (ref.reachable ? 'text-emerald-400' : 'text-amber-400') + '">' + esc(ref.provider.toUpperCase()) + ' · ' + esc(idLabel) + esc(citeStr) + '</span>' +
+        '</div>' +
+        '<div class="text-slate-400">' + esc(authors) + (ref.venue ? ' · ' + esc(ref.venue) : '') + '</div>' +
+        (ref.abstract ? '<div class="text-slate-300 leading-relaxed">' + esc(ref.abstract.slice(0, 280)) + (ref.abstract.length > 280 ? '...' : '') + '</div>' : '') +
+        (ref.error ? '<div class="text-rose-400 font-mono-tabular">' + esc(ref.error) + '</div>' : '') +
+      '</div>';
+    }
+
+    async function resolveScholarlyIdentifierUi() {
+      const identifier = (document.getElementById('scholarlyIdentifierInput')?.value || '').trim();
+      const out = document.getElementById('scholarlyGroundingOutput');
+      if (!out) return;
+      out.classList.remove('hidden');
+      if (!identifier) {
+        out.textContent = 'Enter a DOI (e.g. 10.1038/nature12373) or arXiv ID (e.g. 1706.03762) to resolve.';
+        return;
+      }
+      out.textContent = 'Resolving scholarly metadata...';
+      try {
+        const res = await fetch('/v1/verification/scholarly/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier })
+        });
+        const data = await res.json();
+        if (!res.ok) { out.textContent = 'Error: ' + (data.detail || 'Resolution failed'); return; }
+        out.innerHTML = renderScholarlyRefCard(data);
+      } catch (err) {
+        out.textContent = 'Scholarly resolve failed: ' + err.message;
+      }
+    }
+
+    async function searchScholarlyLiteratureUi() {
+      const q = (document.getElementById('scholarlyClaimInput')?.value || '').trim();
+      const providers = (document.getElementById('scholarlyProviderSelect')?.value || 'crossref,arxiv');
+      const out = document.getElementById('scholarlyGroundingOutput');
+      if (!out) return;
+      out.classList.remove('hidden');
+      if (!q) { out.textContent = 'Enter a query or claim to search.'; return; }
+      out.textContent = 'Searching Crossref & arXiv literature...';
+      try {
+        const res = await fetch('/v1/verification/scholarly/search?q=' + encodeURIComponent(q) + '&providers=' + encodeURIComponent(providers) + '&limit=4');
+        const data = await res.json();
+        if (!res.ok) { out.textContent = 'Error: ' + (data.detail || 'Search failed'); return; }
+        const refs = data.results || [];
+        out.innerHTML = refs.length
+          ? '<div class="font-mono-tabular text-slate-400 pb-1">Found ' + refs.length + ' scholarly references</div>' + refs.map(renderScholarlyRefCard).join('')
+          : '<div class="text-slate-400">No scholarly hits returned for query.</div>';
+      } catch (err) {
+        out.textContent = 'Scholarly search failed: ' + err.message;
+      }
+    }
+
+    async function runScholarlyGroundingUi() {
+      const claim = (document.getElementById('scholarlyClaimInput')?.value || '').trim();
+      const identifier = (document.getElementById('scholarlyIdentifierInput')?.value || '').trim();
+      const providers = (document.getElementById('scholarlyProviderSelect')?.value || 'crossref,arxiv').split(',').filter(Boolean);
+      const out = document.getElementById('scholarlyGroundingOutput');
+      if (!out) return;
+      out.classList.remove('hidden');
+      if (claim.length < 3) { out.textContent = 'Enter a claim (>= 3 chars) to ground.'; return; }
+      out.textContent = 'Grounding claim against Crossref / arXiv and running Multi-Source NLI...';
+      try {
+        const payload = { claim_text: claim, providers, limit: 4 };
+        if (identifier) {
+          if (identifier.includes('10.')) payload.dois = [identifier];
+          else payload.arxiv_ids = [identifier];
+        }
+        const res = await fetch('/v1/verification/nli/ground', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) { out.textContent = 'Error: ' + (data.detail || 'Grounding failed'); return; }
+        const mn = data.multi_nli;
+        const refs = data.scholarly_references || [];
+        let html = '';
+        if (mn) {
+          const badgeColor = mn.consensus_label === 'entailed' ? 'text-emerald-400' : (mn.consensus_label === 'contradicted' ? 'text-red-400' : 'text-amber-400');
+          html += '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">' +
+            '<span class="font-semibold ' + badgeColor + '">Grounded Consensus: ' + esc(mn.consensus_label.toUpperCase()) + ' (' + Math.round((mn.aggregate_confidence || 0) * 100) + '%) → ' + esc(mn.recommended_status) + '</span>' +
+            '<span class="font-mono-tabular text-slate-400">Avg CQ: ' + esc(mn.average_citation_quality) + ' · Sources: ' + (mn.source_verdicts || []).length + '</span>' +
+          '</div>';
+        } else {
+          html += '<div class="text-amber-400 pb-1">No reachable scholarly abstracts matched; check identifier or network access.</div>';
+        }
+        html += refs.map(renderScholarlyRefCard).join('');
+        out.innerHTML = html;
+      } catch (err) {
+        out.textContent = 'Scholarly grounding failed: ' + err.message;
+      }
+    }
+
     async function refreshVerification() {
       try {
         const res = await fetch('/v1/knowledge');
@@ -1224,7 +1325,7 @@ export function renderUiClientScript(): string {
         '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between"><span class="font-mono-tabular text-amber-400">' + esc(t.tool_id) + '</span><span class="text-slate-400 truncate ml-2">' + esc(t.description) + '</span></div>'
       ).join('');
       document.getElementById('sandboxExecutionsList').innerHTML = execs.length ? execs.slice(0, 8).map(e =>
-        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between font-mono-tabular"><span>' + esc(e.plugin_id) + ' (' + esc(e.engine) + ')</span><span class="text-emerald-400">' + esc(e.status) + '</span></div>'
+        '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between font-mono-tabular"><span>' + esc(e.listing_id || e.plugin_id) + ' (' + esc(e.sandbox_mode || e.engine) + ')</span><span class="text-emerald-400">' + esc(e.status) + '</span></div>'
       ).join('') : '<div class="text-slate-500">No sandbox executions logged yet.</div>';
     }
 
@@ -1285,17 +1386,24 @@ export function renderUiClientScript(): string {
       const res = await fetch('/v1/models/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ strategy, count: 3 }) });
       const data = await res.json();
       const el = document.getElementById('modelSelectResult');
+      const modelsList = Array.isArray(data.models) ? data.models : (Array.isArray(data.selected_models) ? data.selected_models : (Array.isArray(data) ? data : []));
       el.classList.remove('hidden');
-      el.textContent = 'Selected (' + strategy + '): ' + (data.selected_models || data).map(m => m.model_id || m.display_name).join(', ');
+      el.textContent = 'Selected (' + strategy + '): ' + modelsList.map(m => m.model_id || m.display_name).join(', ');
     }
 
     // ---------- VIEW 10: MULTI-AGENT ECOSYSTEM ----------
+    let cachedAgentsList = [];
     async function refreshAgentsView() {
       const res = await fetch('/v1/agents');
       const agents = await res.json();
+      cachedAgentsList = Array.isArray(agents) ? agents : [];
       const sel = document.getElementById('agentExecSelect');
-      if (sel) sel.innerHTML = agents.map(a => '<option value="' + esc(a.agent_id) + '">' + esc(a.name) + ' (' + esc(a.agent_id) + ')</option>').join('');
-      document.getElementById('agentEcosystemList').innerHTML = agents.map(a =>
+      if (sel) {
+        const prev = sel.value;
+        sel.innerHTML = cachedAgentsList.map(a => '<option value="' + esc(a.agent_id) + '">' + esc(a.name) + ' (' + esc(a.agent_id) + ')</option>').join('');
+        if (prev) sel.value = prev;
+      }
+      document.getElementById('agentEcosystemList').innerHTML = cachedAgentsList.map(a =>
         '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-slate-100">' + esc(a.name) + '</div><div class="text-slate-400">' + esc(a.role) + '</div><div class="text-slate-500 font-mono-tabular">Tools: ' + esc((a.allowed_tools || []).join(', ') || 'none') + ' · Runs: ' + esc(a.runs_completed) + '</div></div>'
       ).join('');
     }
@@ -1305,9 +1413,21 @@ export function renderUiClientScript(): string {
       const prompt = document.getElementById('agentExecPrompt').value;
       const out = document.getElementById('agentExecOutput');
       out.classList.remove('hidden');
+      const agent = cachedAgentsList.find(a => a.agent_id === id);
+      const allowed = agent && Array.isArray(agent.allowed_tools) ? agent.allowed_tools : [];
+      const tool_calls = [];
+      if (allowed.includes('calculator_eval')) {
+        tool_calls.push({ tool_id: 'calculator_eval', input: { expression: '21 * 2' } });
+      } else if (allowed.includes('knowledge_rag_search')) {
+        tool_calls.push({ tool_id: 'knowledge_rag_search', input: { query: prompt || 'telemetry', top_k: 3 } });
+      } else if (allowed.includes('code_analyzer')) {
+        tool_calls.push({ tool_id: 'code_analyzer', input: { code: 'function ok() { return 1; }' } });
+      } else if (allowed.includes('json_transform')) {
+        tool_calls.push({ tool_id: 'json_transform', input: { data: { prompt }, pick: ['prompt'] } });
+      }
       const res = await fetch('/v1/agents/' + encodeURIComponent(id) + '/execute-with-tools', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ task: { question: prompt }, tool_calls: [{ tool_id: 'calculator_eval', input: { expression: '21 * 2' } }] })
+        body: JSON.stringify({ task: { question: prompt }, tool_calls })
       });
       out.textContent = JSON.stringify(await res.json(), null, 2);
       refreshAgentsView();

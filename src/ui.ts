@@ -29,6 +29,9 @@ export function renderDashboardHtml(): string {
       background-color: #161e2e;
       color: #f8fafc;
     }
+    .hidden {
+      display: none;
+    }
     @media (prefers-reduced-motion: reduce) {
       * {
         transition-duration: 0.01ms !important;

@@ -26,3 +26,4 @@
 | v1.0-A | Modular route decomposition (`src/routes/*`), external `/ui-app.js` + strict CSP, Redis `express-rate-limit` store, & 100% async PostgreSQL dual-repo parity | Implemented |
 | v1.0-B | `docker-compose.cluster.yml` MinIO S3 integration, `npm run verify:cluster` ops validation, & live CI cluster integration suite (`Postgres`, `Redis`, `Neo4j`, `MinIO`) | Implemented |
 | v1.0-C | Remote container WASM runner (`SANDBOX_RUNNER_URL`), Ed25519 Marketplace publisher signatures & SemVer checks, & Python UICP 0.2 / LangGraph worker bridge | Implemented |
+| v1.0-D | Live scholarly/DOI grounding connectors (`Crossref` & `arXiv` Atom feeds) integrated into NLI verification + Playwright E2E suite across all 15 Control Center UI views | Implemented |
