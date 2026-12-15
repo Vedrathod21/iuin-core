@@ -33,8 +33,8 @@ def _sign_locally_ed25519(message: Dict[str, Any], key_id: str, private_key_pem:
             return json.dumps(val, separators=(",", ":"), ensure_ascii=False)
         if isinstance(val, list):
             return "[" + ",".join(_canonical(v) for v in val) + "]"
-        keys = sorted(k for k, v in val.items() if v is not None)
-        return "{" + ",".join(f"{json.dumps(k)}:{_canonical(val[k])}" for k in keys) + "}"
+        keys = sorted(val.keys())
+        return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{_canonical(val[k])}" for k in keys) + "}"
 
     unsigned = {
         "protocol": message["protocol"],
@@ -51,9 +51,11 @@ def _sign_locally_ed25519(message: Dict[str, Any], key_id: str, private_key_pem:
         return None
     sig_b64 = base64.b64encode(priv.sign(_canonical(unsigned).encode("utf-8"))).decode("ascii")
     signed = dict(message)
-    signed["signature"] = sig_b64
-    signed["signature_alg"] = "Ed25519"
-    signed["key_id"] = key_id
+    sec_ctx = dict(signed.get("security_context") or {})
+    sec_ctx["signature"] = sig_b64
+    sec_ctx["signature_alg"] = "Ed25519"
+    sec_ctx["key_id"] = key_id
+    signed["security_context"] = sec_ctx
     return signed
 
 

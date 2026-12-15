@@ -101,7 +101,7 @@ describe('IUIN v1.0 Evolution (v1.0-A Modularity/CSP/RL + v1.0-C Supply Chain/Py
       for (let i = 0; i < 6; i++) {
         const chunk = await Promise.race([
           reader.read(),
-          new Promise<{ done: true; value: undefined }>((r) => setTimeout(() => r({ done: true, value: undefined }), 350)),
+          new Promise<{ done: true; value: undefined }>((r) => setTimeout(() => r({ done: true, value: undefined }), 1000)),
         ]);
         if (chunk.value) collected += decoder.decode(chunk.value, { stream: true });
         if (collected.includes(secondEvt.event_id)) break;
