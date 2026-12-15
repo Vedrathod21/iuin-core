@@ -2,19 +2,19 @@
 
 ## Overview
 
-IUIN Core runs as a modular **TypeScript / Node.js 22 / Express** service organized into clean subsystem modules under `src/`:
+IUIN Core runs as a modular **TypeScript / Node.js 22 / Express** platform organized into cohesive subsystem modules under `src/` plus an optional isolated `sandbox-runner/` microservice:
 
-1. **Ingress, Modular Routes & Security (`src/app.ts`, `src/routes/*`, `src/rateLimitStore.ts`, `src/security.ts`, `src/observability.ts`)**:
-   - Strict iframe-safe Helmet CSP (externalized `/ui-app.js` & `/docs-app.js`), Redis-backed shared rate limiting (`240 req/min` per IP), Zod schema validation, RBAC API key & JWT/OIDC enforcement (`admin`, `operator`, `reviewer`, `node`, `readonly`), SSRF IP/host blocking, prompt-injection screening, and `x-trace-id` telemetry.
-2. **Protocol & Node Mesh (`src/uicp.ts`, `src/registry.ts`)**:
-   - Enforces UICP `0.1` / `0.2` envelopes, HMAC-SHA256 signing, SQLite-backed bounded FIFO replay protection (5,000 IDs), typed 9-category Node Registry, and Audit Log.
-3. **Orchestration, Model Hub & Agents (`src/orchestrator.ts`, `src/modelHub.ts`, `src/adapters.ts`, `src/agents.ts`, `src/uamie.ts`)**:
-   - Coordinates 3 independent model nodes (`gemini`, `external`, or `mock`), UAMIE v1.0 multi-department synthesis, 10 specialized agents, and SHA-256 reproducibility tracking.
-4. **Autonomous Workflows & Tools (`src/workflows.ts`, `src/tools.ts`)**:
-   - Executes parallel DAG step waves with SQLite checkpoints, automatic retries, human approval gates, and Zod-validated tools.
-5. **Knowledge, Memory & Verification (`src/knowledge.ts`, `src/verification.ts`, `src/memory.ts`)**:
-   - Stores records in SQLite WAL, computes 128-dim TF-IDF vectors for semantic RAG search, checks cross-model contradictions, and manages TTL-scoped memory.
-6. **Domains, Distributed Compute & Marketplace (`src/domains.ts`, `src/distributed.ts`, `src/marketplace.ts`, `src/exporter.ts`)**:
-   - Routes 20+ domains, manages local + remote HTTP lease worker queues, enforces Marketplace 2.0 security gates, and exports DOCX + PDF deliverables.
-7. **Live Event Streaming & Cluster Readiness (`src/events.ts`, `src/clusterAdapter.ts`, `database/migrations/001_postgres_pgvector.sql`, `docker-compose.cluster.yml`)**:
-   - Streams real audit and workflow lifecycle events via Server-Sent Events (`/v1/events/stream`) and probes optional PostgreSQL 16 + `pgvector`, Redis, and Neo4j cluster backends cleanly with zero credential leakage while running single-node SQLite WAL out of the box.
+1. **Ingress, Modular Routes & Security (`src/app.ts`, `src/routes/*`, `src/auth.ts`, `src/security.ts`, `src/rateLimitStore.ts`, `src/observability.ts`, `src/openapi.ts`)**:
+   - Strict iframe-safe Helmet CSP (externalized `/ui-app.js` & `/docs-app.js`), configurable strict CORS, Redis-backed shared rate limiting (`240 req/min` per IP), 5-attempt/15m login lockout, DB-backed OIDC anti-replay, Zod validation, RBAC API key scopes/TTL & JWT enforcement (`admin`, `operator`, `reviewer`, `node`, `readonly`), SSRF IP/host blocking, prompt-injection screening, and Prometheus/OpenTelemetry (`src/otel.ts`) telemetry.
+2. **Protocol, Ed25519 Federation & Node Mesh (`src/uicp.ts`, `src/uicpKeys.ts`, `src/registry.ts`, `src/nodeMesh.ts`)**:
+   - Enforces UICP `0.1` / `0.2` envelopes, HMAC-SHA256 and per-node Ed25519 asymmetric signing with key rotation grace windows and revocation, SQLite-backed bounded replay protection, typed 9-category Node Mesh wiring, and SHA-256 hash-chained Audit Log.
+3. **Orchestration, Model Hub, Agents & Cross-Critique (`src/orchestrator.ts`, `src/modelHub.ts`, `src/adapters.ts`, `src/gemini.ts`, `src/agents.ts`, `src/critique.ts`, `src/uamie.ts`)**:
+   - Coordinates 3 independent model nodes (`gemini` via `@google/genai` Interactions API, `external`, or `mock`), UAMIE v1.0 multi-department synthesis, 10 specialized agents with tool-policy guardrails, persistent `model_telemetry` cost/latency routing, autonomous Proposer → Security/NLI/Skeptic Critics → Refiner consensus loops (`src/critique.ts`), and SHA-256 reproducibility tracking.
+4. **Autonomous Workflows, Tools & Isolated Sandbox (`src/workflows.ts`, `src/tools.ts`, `src/sandbox.ts`, `sandbox-runner/server.ts`)**:
+   - Executes parallel DAG step waves with SQLite/Postgres checkpoints and mandatory human approval gates, Zod-validated built-in tools, static AST/regex plugin scanning (`Reflect`, `Proxy`, `globalThis` escape blocking), and isolated JS/WASM execution via local `node:vm`/`worker_threads` or the authenticated `sandbox-runner/` sidecar with circuit-breaker failover.
+5. **Knowledge, Hybrid RAG, Scholarly NLI & Memory Governance (`src/knowledge.ts`, `src/embeddings.ts`, `src/verification.ts`, `src/nli.ts`, `src/scholarly.ts`, `src/neo4j.ts`, `src/memory.ts`, `src/retention.ts`)**:
+   - Persists knowledge records in SQLite WAL (schema v10) with SQLite FTS5 + 128-dim TF-IDF / neural embeddings fused via Reciprocal Rank Fusion (RRF), multi-source NLI entailment + citation quality scoring, live Crossref DOI & arXiv Atom grounding, optional Neo4j graph sync, scoped TTL memory, and automated retention sweeps / GDPR tenant purges.
+6. **Domains, Distributed Compute, Marketplace 2.0 & Artifacts (`src/domains.ts`, `src/distributed.ts`, `src/workerRuntime.ts`, `src/marketplace.ts`, `src/s3.ts`, `src/exporter.ts`, `src/pagination.ts`)**:
+   - Routes 20+ domains, manages local + remote HTTP/Redis lease worker queues and Dead-Letter Queue (DLQ) recovery, enforces Ed25519-signed Marketplace 2.0 supply-chain checks, exports DOCX + PDF deliverables to S3/MinIO or path-contained local storage, and serves dual-mode keyset cursor pagination across list endpoints.
+7. **15-View Control Center, Live SSE & Cluster Ops (`src/ui.ts`, `src/uiSections.ts`, `src/uiClientScript.ts`, `src/events.ts`, `src/storage.ts`, `src/postgresStorage.ts`, `src/repositories.ts`, `src/clusterAdapter.ts`)**:
+   - Renders the 15-view Control Center UI (`/`, `/console`), streams real-time audit/task events via SSE (`/v1/events/stream` with `Last-Event-ID` resume and optional Redis pub/sub bridge), and runs single-node SQLite WAL out of the box or multi-backend PostgreSQL 16 + `pgvector` + Redis + Neo4j + MinIO clusters (`database/migrations/001–009`, `docker-compose.cluster.yml`, `ops/helm/iuin-core/`).

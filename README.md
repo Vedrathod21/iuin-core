@@ -1,48 +1,40 @@
 # IUIN Core — Cloud Dynasty
 
 **Infinity Universal Intelligence Network**  
-**Cloud Dynasty** · **Phases 1–22 + UAMIE v1.0 Active**
+**Cloud Dynasty** · **Phases 1–22 + UAMIE v1.0 + Stages E1–E5 + v1.0–v1.3 Active**
 
 > Beyond Boundaries. Beyond Time.
 
 ## Overview
 
-IUIN Core is a TypeScript / Node.js collaborative intelligence platform connecting independent AI models, specialized agents, domain teams, human verification gates, sandboxed tools, and persistent knowledge storage under the **UICP 0.1 / 0.2** protocol.
+IUIN Core is a modular TypeScript / Node.js 22 collaborative intelligence platform connecting independent AI models, specialized agents, domain teams, autonomous cross-critique loops, scholarly NLI verification gates, isolated sandboxed tools, and hybrid FTS5/vector knowledge storage under the **UICP 0.1 / 0.2** protocol.
 
 ## Quick Start
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000 (Dashboard + API)
-npm test           # Run Vitest + Supertest integration & security suites
-npm run build      # Compile TypeScript to dist/
-npm start          # Production Node server
+npm run dev              # http://localhost:3000 (15-View Control Center + API)
+npm test                 # Run Vitest + Supertest integration & security suites
+npm run lint             # TypeScript type-check (tsc --noEmit)
+npm run build            # Compile TypeScript to dist/
+npm start                # Production Node server (node dist/server.js)
+npm run test:e2e         # Playwright E2E across all 15 Control Center views
+npm run verify:cluster   # Validate Postgres/pgvector, Redis, Neo4j & MinIO S3 cluster ops
 ```
 
-## Implemented Phases (1–22)
+## Implemented Capabilities (Phases 1–22, Stages E1–E5, v1.0–v1.3)
 
-- **Phases 1–7**: 3-model parallel collaboration, UICP node registry, Planning/Research agents, Knowledge/Evidence verification, 20 Domain nodes, Worker pool, Marketplace, plus **UAMIE v1.0** & **DOCX/PDF export**.
-- **Phase 8**: SQLite WAL persistence (`src/storage.ts`) with migrations, security headers (`helmet`), rate limiting, Zod validation, Node 22 Dockerfiles, and Vitest test suite.
-- **Phase 9**: Universal AI Model Hub (`src/modelHub.ts`) with provider registry, health probing, and latency/cost/quality routing.
-- **Phase 10**: 10-agent modular ecosystem (`src/agents.ts`) with capability matching, delegation, and tool permissions.
-- **Phase 11**: Autonomous DAG Workflow Engine (`src/workflows.ts`) with checkpoints and mandatory human approval gates.
-- **Phase 12**: Persistent Knowledge Graph & Vector RAG (`src/knowledge.ts`) using 128-dim TF-IDF embeddings, chunking, versioning, and SSRF-safe URL ingestion.
-- **Phase 13**: Semantic Cross-Model Verification (`src/verification.ts`) with contradiction detection and RAG claim alignment.
-- **Phase 14**: Distributed Worker Queue & HTTP Lease Protocol (`src/distributed.ts`) alongside local in-process pool.
-- **Phase 15**: Universal Tool System (`src/tools.ts`) with safe math parser, RAG search, SSRF-guarded fetch, and static code analyzer.
-- **Phase 16**: Extensible Domain Intelligence (`src/domains.ts`) supporting runtime registration and mandatory oversight flags.
-- **Phase 17**: Marketplace 2.0 (`src/marketplace.ts`) with SHA-256 manifest digests, security review gates, installs, and ratings.
-- **Phase 18**: Scoped Memory Intelligence (`src/memory.ts`) across `task`, `session`, `agent`, `project`, `organizational`, and `long_term` scopes with TTL retention.
-- **Phase 19**: TypeScript (`sdk/iuin-client.ts`) & Python (`sdk/iuin_sdk.py`) SDKs + `/openapi.json` + `/v2/*` alias.
-- **Phase 20–22**: Control Center dashboard tabs, RBAC API keys, HMAC-SHA256 UICP signing, prompt-injection defense, live metrics (`/v1/metrics`), and JSON backup export (`/v1/admin/backup`).
+- **Phases 1–22 + UAMIE v1.0**: 3-model parallel collaboration (`gemini`, `external`, `mock`), 9-type UICP Node Mesh, 20 Domain nodes across 5 Departments, UAMIE v1.0 synthesis, DOCX/PDF export, Model Hub (`src/modelHub.ts`), 10-agent router (`src/agents.ts`), DAG Workflow Engine (`src/workflows.ts`), Vector RAG (`src/knowledge.ts`), Remote Worker HTTP leases (`src/distributed.ts`), Tool Registry (`src/tools.ts`), Marketplace 2.0 (`src/marketplace.ts`), Scoped Memory (`src/memory.ts`), TypeScript/Python SDKs (`sdk/`), RBAC API keys, and Prometheus metrics.
+- **Stages E1–E5**: Authoritative PostgreSQL dual-repo reads (`src/repositories.ts`), async `202` task mode + SSE progress streaming (`src/events.ts`), SHA-256 hash-chained audit trail (`/v1/audit/verify`), persistent `model_telemetry`, per-node Ed25519 UICP 0.2 key rotation (`src/uicpKeys.ts`), Multi-Source NLI + citation quality (`src/nli.ts`), TTL retention & GDPR tenant purge (`src/retention.ts`), 15-View Control Center UI (`src/ui.ts`, `src/uiSections.ts`, `src/uiClientScript.ts`), and Helm/Prometheus/Grafana cluster manifests (`ops/`).
+- **v1.0-A to v1.0-D**: Domain route decomposition (`src/routes/*`), strict iframe-safe Helmet CSP with externalized `/ui-app.js` & `/docs-app.js`, Redis shared rate limiting (`src/rateLimitStore.ts`), `docker-compose.cluster.yml` MinIO S3 artifacts (`src/s3.ts`), Ed25519 Marketplace publisher keys & SemVer checks, `POST /v1/uicp/send`, Python UICP 0.2 worker (`sdk/python_uicp_worker.py`), live Crossref/arXiv scholarly grounding (`src/scholarly.ts`), and Playwright 15-view E2E (`e2e/control-center.spec.ts`).
+- **v1.1–v1.3**: Scoped/expiring API keys, strict CORS, 5-attempt/15m login lockout, DB-backed OIDC anti-replay, S3 path containment, dual-mode cursor pagination (`src/pagination.ts`), Hybrid SQLite FTS5 / PostgreSQL `tsvector` + Cosine RRF RAG (`/v1/knowledge/hybrid`), Autonomous Multi-Agent Cross-Critique Loops (`src/critique.ts`), and isolated `sandbox-runner/` WASM/JS microservice with circuit breaker and strict `/ready` health checks.
 
 ## Scope & Honest Boundaries
 
-- **Persistence**: Uses embedded SQLite WAL (`data/iuin.sqlite`) out of the box; configure external PostgreSQL/Redis clusters when scaling horizontally across multiple server hosts.
-- **Simulated vs. Remote Workers**: Default local workers run in-process; remote workers connect via the authenticated `/v1/workers/:id/lease` HTTP queue protocol.
-- **Verification**: All AI claims start `UNVERIFIED` until human expert review or verified evidence attachment.
+- **Persistence**: Runs embedded SQLite WAL (`data/iuin.sqlite`, schema v10) out of the box; configure PostgreSQL 16 + `pgvector`, Redis, Neo4j, and MinIO S3 via environment variables or `docker-compose.cluster.yml` for horizontal multi-host scaling.
+- **Execution & Sandboxing**: Local workers run in-process by default while remote workers lease via `/v1/workers/:id/lease`; isolated JS/WASM plugins execute in `node:vm` / `worker_threads` or delegate to `sandbox-runner/` when `SANDBOX_RUNNER_URL` is configured.
+- **Verification**: All AI claims start `UNVERIFIED` until verified via Multi-Source NLI, scholarly Crossref/arXiv grounding, or human expert sign-off.
 
 ## Master Engineering Specifications
 
 See [`documentation/README.md`](./documentation/README.md) for the complete 5-part IUIN v1.0 specification suite (SAS, UNS, UICP, Database & API, and Security/Verification/Governance).
-

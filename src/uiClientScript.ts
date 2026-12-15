@@ -158,7 +158,8 @@ export function renderUiClientScript(): string {
         use_agents: document.getElementById('taskUseAgents').checked,
         use_domains: document.getElementById('taskUseDomains').checked,
         use_distributed: document.getElementById('taskUseDistributed').checked,
-        ingest_knowledge: document.getElementById('taskIngestKnowledge').checked
+        ingest_knowledge: document.getElementById('taskIngestKnowledge').checked,
+        enable_critique_loop: Boolean(document.getElementById('taskEnableCritiqueLoop')?.checked)
       };
 
       try {
@@ -292,6 +293,15 @@ export function renderUiClientScript(): string {
             html += '<button onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap">Finalize Outcome</button>';
           }
           html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review &amp; Verify Claims</button></div></div>';
+        }
+
+        if (report.critique_summary) {
+          const cs = report.critique_summary;
+          const converged = cs.status === 'converged' || cs.status === 'approved';
+          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
+          html += '<div class="text-xs"><div class="font-medium ' + (converged ? 'text-emerald-400' : 'text-amber-300') + '">Autonomous Cross-Critique Consensus · ' + esc(cs.status) + '</div>';
+          html += '<div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(cs.session_id) + ' · score=' + esc(cs.final_consensus_score) + ' / ' + esc(cs.consensus_threshold) + ' · rounds=' + esc(cs.rounds_executed) + ' · blocking=' + esc(cs.blocking_issues_count) + '</div></div>';
+          html += '<button onclick="switchView(\\'agents\\')" class="px-3.5 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-semibold whitespace-nowrap shrink-0">Inspect in Multi-Agent Lab</button></div>';
         }
 
         if (report.model_results && report.model_results.length > 0) {
@@ -1439,16 +1449,24 @@ export function renderUiClientScript(): string {
       ).join('');
       const critBox = document.getElementById('critiqueSessionsList');
       if (critBox) {
-        critBox.innerHTML = Array.isArray(critiques) && critiques.length ? critiques.slice(0, 8).map(c =>
-          '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5">' +
+        critBox.innerHTML = Array.isArray(critiques) && critiques.length ? critiques.slice(0, 8).map(c => {
+          const lastRound = Array.isArray(c.rounds) && c.rounds.length ? c.rounds[c.rounds.length - 1] : null;
+          const criticLine = lastRound && Array.isArray(lastRound.critiques)
+            ? lastRound.critiques.map(cr => esc(cr.role.split(' ')[0]) + ':' + esc(cr.score)).join(' · ')
+            : '';
+          const statusColor = c.status === 'converged' || c.status === 'approved'
+            ? 'text-emerald-400'
+            : (c.status === 'rejected' ? 'text-rose-400' : 'text-amber-400');
+          return '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5">' +
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
               '<span class="font-semibold text-slate-100">' + esc(c.title) + '</span>' +
-              '<span class="font-mono-tabular ' + (c.status === 'converged' || c.status === 'approved' ? 'text-emerald-400' : 'text-amber-400') + '">' + esc(c.status) + ' · score=' + esc(c.final_consensus_score) + ' · rounds=' + esc((c.rounds || []).length) + '</span>' +
+              '<span class="font-mono-tabular ' + statusColor + '">' + esc(c.status) + ' · score=' + esc(c.final_consensus_score) + ' · rounds=' + esc((c.rounds || []).length) + '</span>' +
             '</div>' +
             '<div class="text-slate-400 truncate">' + esc(c.final_proposal || c.question) + '</div>' +
-            (c.status === 'awaiting_human_gate' ? '<button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\')" class="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-semibold">Approve Gate</button>' : '') +
-          '</div>'
-        ).join('') : '<div class="text-slate-500">No cross-critique sessions run yet.</div>';
+            (criticLine ? '<div class="text-[11px] font-mono-tabular text-slate-500">' + criticLine + '</div>' : '') +
+            (c.status === 'awaiting_human_gate' ? '<div class="flex items-center gap-2 pt-1"><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', true)" class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap shrink-0">Approve Gate</button><button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\', false)" class="px-2.5 py-1 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 font-medium whitespace-nowrap shrink-0">Reject Gate</button></div>' : '') +
+          '</div>';
+        }).join('') : '<div class="text-slate-500">No cross-critique sessions run yet.</div>';
       }
     }
 
@@ -1456,20 +1474,40 @@ export function renderUiClientScript(): string {
       const title = (document.getElementById('critiqueTitleInput')?.value || '').trim() || 'Cross-Critique Session';
       const question = (document.getElementById('critiqueQuestionInput')?.value || '').trim();
       const execution_mode = document.getElementById('critiqueModeSelect')?.value || 'mock';
-      if (!question) return;
-      await fetch('/v1/agents/critique', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, question, execution_mode })
-      });
-      refreshAgentsView();
+      const banner = document.getElementById('critiqueStatusBanner');
+      const btn = document.getElementById('btnStartCritique');
+      if (!question) {
+        if (banner) { banner.classList.remove('hidden'); banner.textContent = 'Enter a question or proposal to start cross-critique.'; }
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = 'Running Critics...'; }
+      if (banner) { banner.classList.remove('hidden'); banner.textContent = 'Running Proposer -> Security, NLI & Adversarial Skeptic Critics -> Refiner...'; }
+      try {
+        const res = await fetch('/v1/agents/critique', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, question, execution_mode })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (banner) banner.textContent = 'Error: ' + (data.detail || 'Cross-critique failed');
+          return;
+        }
+        if (banner) banner.textContent = 'Session ' + data.session_id + ' · ' + data.status + ' · consensus=' + data.final_consensus_score + ' (' + (data.rounds || []).length + ' round/s)';
+        await refreshAgentsView();
+      } catch (err) {
+        if (banner) banner.textContent = 'Request failed: ' + err.message;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Start Cross-Critique'; }
+      }
     }
 
-    async function approveCritiqueGate(sessionId) {
+    async function approveCritiqueGate(sessionId, approved) {
+      const isApproved = approved !== false;
       await fetch('/v1/agents/critique/' + encodeURIComponent(sessionId) + '/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved: true, notes: 'Approved via Control Center' })
+        body: JSON.stringify({ approved: isApproved, notes: isApproved ? 'Approved via Control Center' : 'Rejected via Control Center' })
       });
       refreshAgentsView();
     }
@@ -1739,7 +1777,8 @@ export function renderUiClientScript(): string {
           const c = await clusterRes.json();
           const stageEl = document.getElementById('clusterDeploymentStage');
           if (stageEl) stageEl.textContent = (c.region || 'us-central1') + ' · ' + (c.deployment_stage || 'unknown');
-          const sqliteRow = '<div class="p-2.5 rounded bg-[#0b0f17] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-slate-100">sqlite_wal (Primary Local)</div><div class="text-slate-400">schema v' + esc(c.active_primary_storage?.schema_version || 9) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
+          const storageSchemaVer = c.active_primary_storage?.schema_version ?? c.active_primary_storage?.migrations_applied?.length ?? 10;
+          const sqliteRow = '<div class="p-2.5 rounded bg-[#0b0f17] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-slate-100">sqlite_wal (Primary Local)</div><div class="text-slate-400">schema v' + esc(storageSchemaVer) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
           const externalRows = (c.external_backends || []).map(b =>
             '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200">' + esc(b.backend) + '</div><div class="text-slate-500 truncate">' + esc(b.detail) + '</div></div><span class="font-mono-tabular text-slate-400 shrink-0">' + esc(b.status) + '</span></div>'
           ).join('');
@@ -1754,6 +1793,21 @@ export function renderUiClientScript(): string {
         if (eventsRes.ok) { liveEventsBuffer = await eventsRes.json(); renderLiveEvents(); }
         connectEventStream();
       } catch (_) {}
+    }
+
+    async function probeClusterReady() {
+      const box = document.getElementById('clusterReadyOutput');
+      if (!box) return;
+      box.classList.remove('hidden');
+      box.textContent = 'Probing /ready...';
+      try {
+        const res = await fetch('/ready');
+        const data = await res.json();
+        const checks = data.checks || {};
+        box.textContent = 'HTTP ' + res.status + ' (' + (data.status || 'unknown') + ') · strict=' + Boolean(data.strict_cluster_readiness) + ' · sqlite=' + esc(checks.sqlite_storage) + ' · pg=' + esc(checks.postgres) + ' · redis=' + esc(checks.redis) + ' · sidecar=' + esc(checks.sandbox_sidecar);
+      } catch (err) {
+        box.textContent = 'Readiness probe failed: ' + err.message;
+      }
     }
 
     async function loadPostgresSchemaPreview() {

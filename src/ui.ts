@@ -45,10 +45,10 @@ export function renderDashboardHtml(): string {
   <!-- Left Sidebar Navigation (15 Modular Sections) -->
   <aside class="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-800/80 bg-[#0e1420] sticky top-0 h-screen">
     <div class="h-16 px-5 flex items-center justify-between border-b border-slate-800/80">
-      <a href="/" class="text-sm font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
+      <a href="/" class="text-sm font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded">
         IUIN Core
       </a>
-      <span class="text-[11px] font-mono-tabular text-amber-400">E5 · 15-View</span>
+      <span class="text-[11px] font-mono-tabular text-amber-400 whitespace-nowrap shrink-0">v1.3 · 15-View</span>
     </div>
 
     <div class="px-4 py-4 flex-1 overflow-y-auto space-y-5">
@@ -111,13 +111,13 @@ export function renderDashboardHtml(): string {
 
       <div class="flex items-center gap-6 shrink-0">
         <div class="hidden md:flex items-center gap-4 text-xs text-slate-400">
-          <button onclick="switchView('network')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">Node Mesh</button>
-          <button onclick="switchView('knowledge-graph')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">Knowledge Graph</button>
-          <button onclick="switchView('workflows')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">DAG Builder</button>
-          <button onclick="switchView('uicp')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">UICP 0.2</button>
-          <button onclick="switchView('developer')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">Cluster Ops</button>
+          <button onclick="switchView('network')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded px-1">Node Mesh</button>
+          <button onclick="switchView('knowledge-graph')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded px-1">Knowledge Graph</button>
+          <button onclick="switchView('workflows')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded px-1">DAG Builder</button>
+          <button onclick="switchView('uicp')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded px-1">UICP 0.2</button>
+          <button onclick="switchView('developer')" class="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded px-1">Cluster Ops</button>
         </div>
-        <button onclick="switchView('research'); document.getElementById('taskTitle').focus();" class="px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0">
+        <button onclick="switchView('research'); document.getElementById('taskTitle').focus();" class="px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300">
           New Research Task
         </button>
       </div>

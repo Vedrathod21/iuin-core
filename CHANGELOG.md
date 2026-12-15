@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.6.0 — v1.3 Isolated Sandbox Sidecar, Circuit Breaker & Strict Cluster Readiness
+- **Sandbox Runner Microservice (`sandbox-runner/`)**: Added standalone containerized JS/WASM execution sidecar (`sandbox-runner/server.ts`, `sandbox-runner/Dockerfile`) authenticated via `X-Sandbox-Token` with `SANDBOX_RUNNER_URL` integration and `SANDBOX_SIDECAR_FALLBACK` control.
+- **Circuit Breaker & Static Scanner Hardening**: Added 3-failure circuit breaker (`GET /v1/sandbox/runner/status`), `POST /v1/sandbox/js`, and static validation blocking `Reflect`, `Proxy`, and `globalThis` bracket escapes (`src/sandbox.ts`).
+- **Kubernetes / Helm & Readiness Hardening**: Added Helm `NetworkPolicy`, `deployment-sandbox.yaml`, startup dependency retries (`STARTUP_DEPENDENCY_RETRIES`), strict `/ready` (`CLUSTER_STRICT_READINESS=true` HTTP `503` on degraded Postgres/Redis/sidecar), and graceful `SIGTERM` shutdown.
+
+## 1.5.0 — v1.2 Autonomous Multi-Agent Cross-Critique Loops
+- **Proposer → Multi-Critic → Refiner Consensus (`src/critique.ts`)**: Added `/v1/agents/critique` (`GET`, `POST`), `/v1/agents/critique/:session_id`, and `/v1/agents/critique/:session_id/approve` orchestrating Security & Guardrails, Epistemic & NLI Verification, and Adversarial Skeptic critics with automatic human-gate escalation (`awaiting_human_gate`).
+- **Orchestrator & Control Center Integration**: Added `enable_critique_loop`, `critique_max_rounds`, and `critique_consensus_threshold` options to `POST /v1/tasks` plus interactive Cross-Critique UI in View 01 and View 10.
+
+## 1.4.0 — v1.1 Security Hardening, Cursor Pagination & Hybrid FTS5 + Vector RAG
+- **v1.1-A Security & Tenant Isolation**: Added scoped/expiring API keys (`last_used_at`, `expires_at`, `scopes`), strict CORS origin checks, malformed JSON `400` handling, 5-attempt/15m login lockout (`429`), DB-backed OIDC state + nonce anti-replay, S3 local path-traversal containment + sanitized `Content-Disposition` headers, and per-tenant isolation across backups, knowledge, and workers (`database/migrations/009_v1_1_rag_hardening.sql`).
+- **v1.1-B Cursor Pagination & Hybrid RAG**: Added dual-mode keyset cursor pagination (`?paginated=true&cursor=...&limit=...` with `X-Total-Count`, `X-Has-More`, `X-Next-Cursor` headers) across 9 list endpoints (`src/pagination.ts`), plus SQLite FTS5 / PostgreSQL `tsvector` + Cosine Reciprocal Rank Fusion (RRF) search (`/v1/knowledge/hybrid` and `/v1/knowledge/search?mode=hybrid`).
+
+## 1.3.1 — v1.0-D Live Scholarly Grounding & 15-View Playwright E2E
+- **Scholarly & DOI Grounding Connectors (`src/scholarly.ts`)**: Integrated live Crossref DOI (`api.crossref.org`) and arXiv Atom (`export.arxiv.org`) resolution, literature search, and NLI claim grounding (`GET /v1/verification/scholarly/search`, `POST /v1/verification/scholarly/resolve`, `POST /v1/verification/nli/ground`, `database/migrations/008_v1_scholarly_grounding.sql`).
+- **Playwright 15-View E2E (`e2e/control-center.spec.ts`)**: Added full end-to-end Chromium suite verifying Views 01–15, Scholarly UI, Visual DAG Builder, Knowledge Graph, SSE stream, and zero console/5xx errors.
+
 ## 1.3.0 — v1.0-A, v1.0-B & v1.0-C Hardening, Cluster CI & Supply Chain Security
 - **v1.0-A (Modularity, Async Dual-Repo Parity & CSP Hardening)**: Decomposed `src/app.ts` into domain route modules (`src/routes/*`) and `src/openapi.ts`, extracted Control Center client JS to `src/uiClientScript.ts` (`/ui-app.js` + `/docs-app.js`), enforced strict iframe-safe Helmet CSP (`scriptSrc` without `'unsafe-inline'`), added Redis-backed shared `express-rate-limit` store (`src/rateLimitStore.ts`), and added PostgreSQL dual-repo async reads (`marketplace`, `memory`, `domains`) via `database/migrations/007_v1_hardening.sql`.
 - **v1.0-B (Real Cluster Integration Verification)**: Added MinIO S3 service + bucket bootstrapper to `docker-compose.cluster.yml`, created `scripts/verify-cluster-ops.ts` (`npm run verify:cluster`), added live multi-backend integration tests (`tests/cluster_integration.live.test.ts` gated by `RUN_CLUSTER_INTEGRATION=true`), and wired a live Postgres/pgvector, Redis, Neo4j, and MinIO CI service job in `.github/workflows/ci.yml`.

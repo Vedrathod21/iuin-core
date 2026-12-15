@@ -90,9 +90,13 @@ export function renderControlCenterSections(): string {
                   <input type="checkbox" id="taskUseDistributed" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
                   <span>Distributed Worker Pool</span>
                 </label>
-                <label class="flex items-center gap-2 cursor-pointer col-span-2">
+                <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" id="taskIngestKnowledge" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
-                  <span>Knowledge Graph & Human Evidence Gate</span>
+                  <span>Knowledge Graph & Evidence Gate</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="taskEnableCritiqueLoop" class="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                  <span>Autonomous Cross-Critique Loop</span>
                 </label>
               </div>
 
@@ -809,7 +813,7 @@ export function renderControlCenterSections(): string {
               <h2 class="text-sm font-semibold text-slate-100">Autonomous Multi-Agent Cross-Critique Loop</h2>
               <p class="text-slate-400">Iterative Proposer → Security, NLI & Adversarial Skeptic Critics → Refiner consensus with human escalation gate.</p>
             </div>
-            <button onclick="startCritiqueSession()" class="px-4 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 font-semibold">Start Cross-Critique</button>
+            <button id="btnStartCritique" onclick="startCritiqueSession()" class="px-4 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 font-semibold whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400">Start Cross-Critique</button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
             <input id="critiqueTitleInput" type="text" value="Edge Telemetry Isolation Review" placeholder="Critique Title" class="md:col-span-4 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-slate-100" />
@@ -819,7 +823,8 @@ export function renderControlCenterSections(): string {
               <option value="gemini">gemini (live)</option>
             </select>
           </div>
-          <div id="critiqueSessionsList" class="space-y-2 max-h-56 overflow-y-auto"></div>
+          <div id="critiqueStatusBanner" class="hidden p-2.5 rounded bg-[#0b0f17] border border-slate-800 font-mono-tabular text-slate-300"></div>
+          <div id="critiqueSessionsList" class="space-y-2 max-h-72 overflow-y-auto"></div>
         </div>
 
         <div class="bg-[#111827] border border-slate-800 rounded-lg overflow-hidden">
@@ -1051,13 +1056,16 @@ export function renderControlCenterSections(): string {
             <p class="text-sm text-slate-400 mt-1">Live SSE event streaming, Prometheus & OpenTelemetry spans, multi-region failover status, and PostgreSQL + pgvector DDL.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <a href="/docs" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">Swagger /docs ↗</a>
-            <a href="/openapi.json" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">OpenAPI JSON ↗</a>
-            <a href="/metrics" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">Prometheus /metrics ↗</a>
-            <a href="/v1/otel/spans" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">OTel Spans ↗</a>
-            <button onclick="refreshDeveloperView()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Refresh</button>
+            <a href="/docs" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 whitespace-nowrap shrink-0">Swagger /docs ↗</a>
+            <a href="/openapi.json" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 whitespace-nowrap shrink-0">OpenAPI JSON ↗</a>
+            <a href="/metrics" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 whitespace-nowrap shrink-0">Prometheus /metrics ↗</a>
+            <a href="/v1/otel/spans" target="_blank" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 whitespace-nowrap shrink-0">OTel Spans ↗</a>
+            <button onclick="probeClusterReady()" class="px-3 py-2 rounded-md border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 text-xs font-medium whitespace-nowrap shrink-0">Probe /ready</button>
+            <button onclick="refreshDeveloperView()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0">Refresh</button>
           </div>
         </div>
+
+        <div id="clusterReadyOutput" class="hidden p-3 rounded-md bg-[#111827] border border-slate-800 text-xs font-mono-tabular text-slate-300"></div>
 
         <div id="opsMetricsGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
 
@@ -1073,7 +1081,7 @@ export function renderControlCenterSections(): string {
               <div id="clusterEnvFlags" class="grid grid-cols-2 gap-2 text-xs"></div>
             </div>
             <div class="pt-2 flex items-center justify-between gap-2">
-              <button onclick="loadPostgresSchemaPreview()" class="px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Inspect PostgreSQL + pgvector DDL</button>
+              <button onclick="loadPostgresSchemaPreview()" class="px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium whitespace-nowrap shrink-0">Inspect PostgreSQL + pgvector DDL</button>
               <span class="text-xs text-slate-500 font-mono-tabular">migrations 001–009</span>
             </div>
             <pre id="pgSchemaPreviewBox" class="hidden p-3 rounded bg-[#0b0f17] border border-slate-800 text-xs text-slate-300 overflow-x-auto max-h-56"></pre>
