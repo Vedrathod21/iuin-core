@@ -2,7 +2,10 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { getStorageStatus } from './storage.js';
+import { isPostgresActive } from './postgresStorage.js';
+import { getEventBus } from './events.js';
 import { isGeminiConfigured } from './gemini.js';
+import { isAuthRequired } from './config.js';
 
 export interface BackendProbeResult {
   backend: 'postgresql_pgvector' | 'redis_queue' | 'neo4j_graph';
@@ -100,12 +103,17 @@ export async function getClusterStatusSnapshot() {
     probeBackend('neo4j_graph', process.env.NEO4J_URI, 7687),
   ]);
 
+  const pgDriverActive = isPostgresActive();
+  const redisBridge = getEventBus().getRedisBridgeStatus();
+
   return {
     active_primary_storage: storage,
-    deployment_stage: postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
+    postgres_driver_active: pgDriverActive,
+    redis_pubsub_active: redisBridge.connected,
+    deployment_stage: pgDriverActive || postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
     external_backends: [postgres, redis, neo4j],
     environment_flags: {
-      require_api_key: process.env.REQUIRE_API_KEY === 'true',
+      require_api_key: isAuthRequired(),
       api_key_configured: Boolean(process.env.API_KEY?.trim()),
       uicp_signing_secret_configured: Boolean(process.env.UICP_SIGNING_SECRET?.trim()),
       gemini_configured: isGeminiConfigured(),
@@ -118,7 +126,13 @@ export async function getClusterStatusSnapshot() {
 }
 
 export function getPostgresMigrationSql(): string | null {
-  const filePath = path.resolve(process.cwd(), 'database', 'migrations', '001_postgres_pgvector.sql');
-  if (!fs.existsSync(filePath)) return null;
-  return fs.readFileSync(filePath, 'utf-8');
+  const migDir = path.resolve(process.cwd(), 'database', 'migrations');
+  const p1 = path.join(migDir, '001_postgres_pgvector.sql');
+  if (!fs.existsSync(p1)) return null;
+  const parts = [fs.readFileSync(p1, 'utf-8')];
+  const p2 = path.join(migDir, '002_runtime_cluster_tables.sql');
+  if (fs.existsSync(p2)) {
+    parts.push(fs.readFileSync(p2, 'utf-8'));
+  }
+  return parts.join('\n\n');
 }

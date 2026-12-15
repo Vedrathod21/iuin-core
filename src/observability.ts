@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { secureId } from './security.js';
+import { sanitizeTraceId } from './security.js';
 import { getStorageStatus } from './storage.js';
 
 interface RouteCounter {
@@ -67,7 +67,7 @@ class ObservabilityStore {
 const obsInstance = new ObservabilityStore();
 
 export function observabilityMiddleware(req: Request, res: Response, next: NextFunction) {
-  const traceId = (req.headers['x-trace-id'] as string | undefined) || secureId('trace');
+  const traceId = sanitizeTraceId(req.headers['x-trace-id']);
   res.setHeader('x-trace-id', traceId);
   const start = Date.now();
 

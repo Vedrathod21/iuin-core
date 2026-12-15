@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { getSettings } from './config.js';
+import { getSettings, isAuthRequired } from './config.js';
 import {
   getNodeRegistry,
   getCapabilityRegistry,
@@ -226,7 +226,7 @@ export function createApp() {
       environment: settings.environment,
       mock_mode: settings.mock_mode,
       gemini_configured: isGeminiConfigured(),
-      authentication_required: settings.require_api_key,
+      authentication_required: isAuthRequired(),
       checks: { application: 'ok', sqlite_storage: storageOk ? 'ok' : 'error' },
       storage: storageDetail,
     });
@@ -267,19 +267,69 @@ export function createApp() {
 
   app.get('/docs', (_req: Request, res: Response) => {
     const docsHtml = `<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <title>IUIN Core API Documentation</title>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-  <style>body { margin: 0; background: #fafafa; }</style>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #0b1020; color: #e2e8f0; padding: 32px; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin: 0 0 6px; }
+    .meta { color: #94a3b8; font-size: 0.9rem; margin-bottom: 24px; }
+    .meta a { color: #38bdf8; text-decoration: none; }
+    .endpoint { background: #131a2e; border: 1px solid #24304d; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .method { font-weight: 700; font-size: 0.75rem; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; background: #1e293b; color: #38bdf8; }
+    .method.post { color: #34d399; }
+    .path { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.95rem; color: #f8fafc; }
+    .summary { color: #94a3b8; font-size: 0.88rem; margin-top: 6px; }
+  </style>
 </head>
 <body>
-  <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <div class="wrap">
+    <h1>IUIN Core — OpenAPI Reference</h1>
+    <div class="meta">Self-contained documentation viewer · Raw spec: <a href="/openapi.json">/openapi.json</a></div>
+    <div id="api-list">Loading specification...</div>
+  </div>
   <script>
-    SwaggerUIBundle({ dom_id: '#swagger-ui', url: '/openapi.json' });
+    fetch('/openapi.json')
+      .then(function (r) { return r.json(); })
+      .then(function (spec) {
+        var root = document.getElementById('api-list');
+        root.textContent = '';
+        var paths = spec.paths || {};
+        Object.keys(paths).forEach(function (path) {
+          var ops = paths[path] || {};
+          Object.keys(ops).forEach(function (method) {
+            var op = ops[method] || {};
+            var card = document.createElement('div');
+            card.className = 'endpoint';
+            var row = document.createElement('div');
+            row.className = 'row';
+            var badge = document.createElement('span');
+            badge.className = 'method ' + method.toLowerCase();
+            badge.textContent = method;
+            var p = document.createElement('span');
+            p.className = 'path';
+            p.textContent = path;
+            row.appendChild(badge);
+            row.appendChild(p);
+            card.appendChild(row);
+            if (op.summary) {
+              var sum = document.createElement('div');
+              sum.className = 'summary';
+              sum.textContent = op.summary;
+              card.appendChild(sum);
+            }
+            root.appendChild(card);
+          });
+        });
+      })
+      .catch(function () {
+        document.getElementById('api-list').textContent = 'Failed to load /openapi.json';
+      });
   </script>
 </body>
 </html>`;
@@ -861,11 +911,11 @@ export function createApp() {
     }
   });
 
-  app.get('/v1/knowledge/semantic', rbacGuard('readonly'), (req: Request, res: Response) => {
+  app.get('/v1/knowledge/semantic', rbacGuard('readonly'), async (req: Request, res: Response) => {
     const q = String(req.query.q || '').trim();
     if (!q) return res.status(400).json({ detail: 'Query parameter q is required' });
     const topK = Math.min(20, Math.max(1, parseInt(String(req.query.top_k || '5'), 10) || 5));
-    res.json(getKnowledgeStore().semanticSearch(q, topK));
+    res.json(await getKnowledgeStore().semanticSearchAsync(q, topK));
   });
 
   app.get('/v1/knowledge/graph', rbacGuard('readonly'), (_req: Request, res: Response) => {
@@ -1021,7 +1071,37 @@ export function createApp() {
     res.json(worker);
   });
 
-  app.post('/v1/workers/:worker_id/heartbeat', rbacGuard('node'), (req: Request, res: Response) => {
+  const workerNodeGuard = (req: Request, res: Response, next: NextFunction) => {
+    const xWorkerToken = req.headers['x-worker-token'];
+    const authHeader = req.headers.authorization;
+    const bearerWorker =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer wkr_')
+        ? authHeader.slice(7).trim()
+        : undefined;
+    const workerToken =
+      typeof xWorkerToken === 'string' && xWorkerToken.trim() ? xWorkerToken.trim() : bearerWorker;
+
+    if (workerToken !== undefined) {
+      if (!getWorkerPool().verifyWorkerToken(req.params.worker_id, workerToken)) {
+        return res.status(401).json({ detail: 'Invalid worker token for worker_id' });
+      }
+      req.auth = {
+        authenticated: true,
+        role: 'node',
+        actor_id: req.params.worker_id,
+      };
+      return next();
+    }
+
+    return rbacGuard('node')(req, res, () => {
+      if (isAuthRequired() && req.auth?.role === 'node' && getWorkerPool().hasRegisteredToken(req.params.worker_id)) {
+        return res.status(403).json({ detail: 'Worker token required for registered worker' });
+      }
+      next();
+    });
+  };
+
+  app.post('/v1/workers/:worker_id/heartbeat', workerNodeGuard, (req: Request, res: Response) => {
     const updated = getWorkerPool().heartbeat(req.params.worker_id);
     if (!updated) return res.status(404).json({ detail: 'Worker not found' });
     res.json(updated);
@@ -1044,14 +1124,14 @@ export function createApp() {
     );
   });
 
-  app.post('/v1/workers/:worker_id/lease', rbacGuard('node'), (req: Request, res: Response) => {
+  app.post('/v1/workers/:worker_id/lease', workerNodeGuard, async (req: Request, res: Response) => {
     const leaseSeconds = Math.min(600, Math.max(10, Number(req.body?.lease_seconds || 120)));
-    const job = getScheduler().leaseNextJob(req.params.worker_id, leaseSeconds);
+    const job = await getScheduler().leaseNextJobAsync(req.params.worker_id, leaseSeconds);
     if (!job) return res.json({ leased: false, job: null });
     res.json({ leased: true, job });
   });
 
-  app.post('/v1/workers/:worker_id/complete', rbacGuard('node'), (req: Request, res: Response) => {
+  app.post('/v1/workers/:worker_id/complete', workerNodeGuard, (req: Request, res: Response) => {
     try {
       const { job_id, success, result, error } = req.body || {};
       if (!job_id) return res.status(400).json({ detail: 'job_id is required' });

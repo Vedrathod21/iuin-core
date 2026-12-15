@@ -1,8 +1,9 @@
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import net from 'net';
 import { Request, Response, NextFunction } from 'express';
 import { getDb } from './storage.js';
-import { getSettings } from './config.js';
+import { getSettings, isAuthRequired, isProductionEnvironment } from './config.js';
 
 export type RbacRole = 'admin' | 'operator' | 'reviewer' | 'node' | 'readonly';
 
@@ -21,8 +22,26 @@ export function secureId(prefix: string): string {
   return `${prefix}-${uuid}`;
 }
 
+export function constantTimeEqual(a: string, b: string): boolean {
+  const da = crypto.createHash('sha256').update(a).digest();
+  const db = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(da, db);
+}
+
+export function sanitizeTraceId(raw: unknown): string {
+  if (typeof raw === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return secureId('trace');
+}
+
 function getSigningSecret(): string {
-  return process.env.UICP_SIGNING_SECRET?.trim() || process.env.API_KEY?.trim() || EPHEMERAL_SIGNING_SECRET;
+  const envSecret = process.env.UICP_SIGNING_SECRET?.trim() || process.env.API_KEY?.trim();
+  if (envSecret) return envSecret;
+  if (isProductionEnvironment() && !getSettings().allow_insecure_local_dev) {
+    throw new Error('UICP_SIGNING_SECRET must be configured when ENVIRONMENT=production');
+  }
+  return EPHEMERAL_SIGNING_SECRET;
 }
 
 export function signPayloadHmac(payload: unknown): string {
@@ -71,9 +90,9 @@ export function sanitizeUntrustedText(text: string, maxLength: number = 12000): 
     .trim();
 }
 
-// ---------- SSRF Guard for External URLs ----------
+// ---------- SSRF Guard for External URLs (Syntax + DNS + Redirect Defense) ----------
 
-function isPrivateOrLoopbackIp(ip: string): boolean {
+export function isPrivateOrLoopbackIp(ip: string): boolean {
   if (ip === '::1' || ip === '::') return true;
   const lower = ip.toLowerCase();
   if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) return true;
@@ -107,10 +126,15 @@ export function validateSafeHttpUrl(
     return { safe: false, reason: `Disallowed URL scheme: ${parsed.protocol}` };
   }
 
+  if (parsed.username || parsed.password) {
+    return { safe: false, reason: 'Embedded credentials in URL are disallowed' };
+  }
+
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!options?.allowLocalhost) {
     if (
       host === 'localhost' ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
       host.endsWith('.internal') ||
       host === 'metadata.google.internal'
@@ -125,11 +149,116 @@ export function validateSafeHttpUrl(
   return { safe: true, url: parsed };
 }
 
-// ---------- API Keys & RBAC Management ----------
+export async function validateSafeHttpUrlWithDns(
+  rawUrl: string,
+  options?: { allowLocalhost?: boolean }
+): Promise<{ safe: boolean; url?: URL; reason?: string }> {
+  const baseCheck = validateSafeHttpUrl(rawUrl, options);
+  if (!baseCheck.safe || !baseCheck.url) {
+    return baseCheck;
+  }
 
-function hashApiKey(rawKey: string): string {
-  const salt = 'iuin-key-v1';
-  return crypto.scryptSync(rawKey, salt, 32).toString('hex');
+  const host = baseCheck.url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (options?.allowLocalhost || net.isIP(host)) {
+    return baseCheck;
+  }
+
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    if (!resolved || resolved.length === 0) {
+      return { safe: false, reason: `DNS resolution returned no records for ${host}` };
+    }
+    for (const addr of resolved) {
+      if (isPrivateOrLoopbackIp(addr.address)) {
+        return {
+          safe: false,
+          reason: `DNS resolved ${host} to blocked private/loopback IP ${addr.address}`,
+        };
+      }
+    }
+    return baseCheck;
+  } catch {
+    // Allow normal fetch failure downstream only if DNS lookup fails for nonexistent public domains?
+    // Fail-safe: block unresolvable hostnames cleanly before outbound connect.
+    return { safe: false, reason: `DNS lookup failed for host: ${host}` };
+  }
+}
+
+export async function safeFetchExternal(
+  rawUrl: string,
+  options?: {
+    allowLocalhost?: boolean;
+    timeoutMs?: number;
+    maxRedirects?: number;
+    init?: RequestInit;
+  }
+): Promise<globalThis.Response> {
+  const maxRedirects = options?.maxRedirects ?? 3;
+  const timeoutMs = options?.timeoutMs ?? 6000;
+  let currentUrl = rawUrl;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const check = await validateSafeHttpUrlWithDns(currentUrl, {
+      allowLocalhost: options?.allowLocalhost,
+    });
+    if (!check.safe) {
+      throw new Error(`SSRF Guard Blocked: ${check.reason}`);
+    }
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let resp: globalThis.Response;
+    try {
+      resp = await fetch(currentUrl, {
+        ...(options?.init || {}),
+        redirect: 'manual',
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      if (!location) {
+        throw new Error(`Blocked redirect response (HTTP ${resp.status}) without Location header`);
+      }
+      if (hop === maxRedirects) {
+        throw new Error(`Exceeded maximum safe redirect hops (${maxRedirects})`);
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return resp;
+  }
+
+  throw new Error('Outbound request failed');
+}
+
+// ---------- Per-Key Salted Secret Hashing & RBAC Management ----------
+
+export function hashSecretWithSalt(rawSecret: string, saltHex?: string): string {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(rawSecret, salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifySaltedSecret(rawSecret: string, storedHash: string): boolean {
+  if (!rawSecret || !storedHash) return false;
+  if (storedHash.includes(':')) {
+    const [salt, expectedHex] = storedHash.split(':', 2);
+    if (!salt || !expectedHex) return false;
+    const derived = crypto.scryptSync(rawSecret, salt, 32);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length || expected.length === 0) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  // Legacy fallback compatibility for pre-existing static-salt rows
+  const derived = crypto.scryptSync(rawSecret, 'iuin-key-v1', 32);
+  const expected = Buffer.from(storedHash, 'hex');
+  if (derived.length !== expected.length || expected.length === 0) return false;
+  return crypto.timingSafeEqual(derived, expected);
 }
 
 export interface ApiKeyRecord {
@@ -149,8 +278,8 @@ export function issueApiKey(role: RbacRole, label: string): {
 } {
   const db = getDb();
   const keyId = secureId('key');
-  const rawKey = `iuin_${role}_${crypto.randomBytes(24).toString('hex')}`;
-  const keyHash = hashApiKey(rawKey);
+  const rawKey = `iuin_${role}_${keyId}_${crypto.randomBytes(20).toString('hex')}`;
+  const keyHash = hashSecretWithSalt(rawKey);
   const createdAt = new Date().toISOString();
 
   db.prepare(
@@ -182,20 +311,31 @@ export function revokeApiKey(keyId: string): boolean {
 
 export function verifyApiKeyCredential(rawKey: string): { valid: boolean; role?: RbacRole; key_id?: string } {
   const settings = getSettings();
-  if (settings.api_key && rawKey === settings.api_key) {
+  if (settings.api_key && constantTimeEqual(rawKey, settings.api_key)) {
     return { valid: true, role: 'admin', key_id: 'env-master-key' };
   }
 
   const db = getDb();
-  const hashed = hashApiKey(rawKey);
-  const row = db
-    .prepare('SELECT key_id, role, active FROM api_keys WHERE key_hash = ?')
-    .get(hashed) as { key_id: string; role: RbacRole; active: number } | undefined;
-
-  if (!row || row.active !== 1) {
+  const embeddedMatch = rawKey.match(/^iuin_(?:admin|operator|reviewer|node|readonly)_(key-[a-f0-9]+)_/);
+  if (embeddedMatch) {
+    const row = db
+      .prepare('SELECT key_id, key_hash, role, active FROM api_keys WHERE key_id = ?')
+      .get(embeddedMatch[1]) as { key_id: string; key_hash: string; role: RbacRole; active: number } | undefined;
+    if (row && row.active === 1 && verifySaltedSecret(rawKey, row.key_hash)) {
+      return { valid: true, role: row.role, key_id: row.key_id };
+    }
     return { valid: false };
   }
-  return { valid: true, role: row.role, key_id: row.key_id };
+
+  const rows = db
+    .prepare('SELECT key_id, key_hash, role FROM api_keys WHERE active = 1')
+    .all() as Array<{ key_id: string; key_hash: string; role: RbacRole }>;
+  for (const row of rows) {
+    if (verifySaltedSecret(rawKey, row.key_hash)) {
+      return { valid: true, role: row.role, key_id: row.key_id };
+    }
+  }
+  return { valid: false };
 }
 
 export interface AuthContext {
@@ -226,9 +366,10 @@ export function extractRawToken(req: Request): string | undefined {
 export function rbacGuard(minRole?: RbacRole) {
   return (req: Request, res: Response, next: NextFunction) => {
     const settings = getSettings();
+    const authRequired = isAuthRequired();
     const rawToken = extractRawToken(req);
 
-    if (settings.require_api_key && !settings.api_key && listApiKeys().filter((k) => k.active).length === 0) {
+    if (authRequired && !settings.api_key && listApiKeys().filter((k) => k.active).length === 0) {
       return res.status(503).json({ detail: 'API authentication is required but no API key is configured' });
     }
 
@@ -242,10 +383,10 @@ export function rbacGuard(minRole?: RbacRole) {
         role: verified.role,
         actor_id: verified.key_id || 'api-user',
       };
-    } else if (settings.require_api_key) {
+    } else if (authRequired) {
       return res.status(401).json({ detail: 'Authentication required (x-api-key or Bearer token)' });
     } else {
-      // Local dev mode when REQUIRE_API_KEY is false
+      // Local dev mode when auth enforcement is disabled
       req.auth = {
         authenticated: false,
         role: 'admin',

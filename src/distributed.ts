@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { WorkerRecord, WorkerStatus, ExecutionRecord } from './types.js';
 import { getDb } from './storage.js';
-import { secureId } from './security.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { secureId, hashSecretWithSalt, verifySaltedSecret } from './security.js';
 import { getAuditLog } from './registry.js';
 
 export interface RemoteJobRecord {
@@ -121,6 +122,26 @@ export class WorkerPool {
     return parsed as WorkerRecord;
   }
 
+  hasRegisteredToken(workerId: string): boolean {
+    const row = getDb()
+      .prepare('SELECT data_json FROM workers WHERE worker_id = ?')
+      .get(workerId) as { data_json: string } | undefined;
+    if (!row) return false;
+    const parsed = JSON.parse(row.data_json);
+    return Boolean(parsed.token_hash);
+  }
+
+  verifyWorkerToken(workerId: string, rawToken: string): boolean {
+    if (!rawToken) return false;
+    const row = getDb()
+      .prepare('SELECT data_json FROM workers WHERE worker_id = ?')
+      .get(workerId) as { data_json: string } | undefined;
+    if (!row) return false;
+    const parsed = JSON.parse(row.data_json);
+    if (!parsed.token_hash) return false;
+    return verifySaltedSecret(rawToken, parsed.token_hash);
+  }
+
   heartbeat(workerId: string): WorkerRecord | null {
     const row = getDb()
       .prepare('SELECT data_json FROM workers WHERE worker_id = ?')
@@ -137,6 +158,18 @@ export class WorkerPool {
     return clean;
   }
 
+  markWorkerBusy(workerId: string, taskId: string): void {
+    const row = getDb()
+      .prepare('SELECT data_json FROM workers WHERE worker_id = ?')
+      .get(workerId) as { data_json: string } | undefined;
+    if (!row) return;
+    const worker = JSON.parse(row.data_json);
+    worker.status = WorkerStatus.BUSY;
+    worker.current_task_id = taskId;
+    worker.last_heartbeat = new Date().toISOString();
+    this.saveWorker(worker);
+  }
+
   allocate(taskId: string, requireGpu: boolean = false): WorkerRecord | null {
     const candidates = this.list({ only_idle: true, require_gpu: requireGpu });
     if (candidates.length === 0) {
@@ -149,10 +182,10 @@ export class WorkerPool {
     });
 
     const chosen = candidates[0];
+    this.markWorkerBusy(chosen.worker_id, taskId);
     chosen.status = WorkerStatus.BUSY;
     chosen.current_task_id = taskId;
     chosen.last_heartbeat = new Date().toISOString();
-    this.saveWorker(chosen);
     return chosen;
   }
 
@@ -187,7 +220,7 @@ export class WorkerPool {
   }): WorkerRecord & { worker_token?: string } {
     const wid = secureId('worker');
     const rawToken = `wkr_${crypto.randomBytes(20).toString('hex')}`;
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenHash = hashSecretWithSalt(rawToken);
 
     const worker: WorkerRecord & { execution_mode: string; token_hash: string } = {
       worker_id: wid,
@@ -230,18 +263,33 @@ export class WorkerPool {
 }
 
 export class DistributedScheduler {
-  private executions = new Map<string, ExecutionRecord>();
   public pool: WorkerPool;
 
   constructor() {
     this.pool = getWorkerPool();
   }
 
-  listExecutions(): ExecutionRecord[] {
-    return Array.from(this.executions.values());
+  private saveExecution(record: ExecutionRecord) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO worker_executions (execution_id, task_id, data_json, updated_at) VALUES (?, ?, ?, ?)')
+      .run(record.execution_id, record.task_id, JSON.stringify(record), new Date().toISOString());
+    if (isPostgresActive()) {
+      getPostgresAdapter()
+        .upsertExecution(record)
+        .catch(() => {
+          // ignore transient mirror failure
+        });
+    }
   }
 
-  // Persistent Remote Worker Queue + Lease Protocol (Phase 14)
+  listExecutions(): ExecutionRecord[] {
+    const rows = getDb()
+      .prepare('SELECT data_json FROM worker_executions ORDER BY updated_at DESC LIMIT 200')
+      .all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as ExecutionRecord);
+  }
+
+  // Persistent Remote Worker Queue + Atomic Lease Protocol (Phase 8 / Phase 14)
   enqueueRemoteJob(params: {
     task_id: string;
     job_type: string;
@@ -264,6 +312,11 @@ export class DistributedScheduler {
     getDb()
       .prepare('INSERT INTO worker_jobs (job_id, status, data_json, updated_at) VALUES (?, ?, ?, ?)')
       .run(job.job_id, job.status, JSON.stringify(job), now);
+    if (isPostgresActive()) {
+      getPostgresAdapter()
+        .upsertWorkerJob(job)
+        .catch(() => {});
+    }
     return job;
   }
 
@@ -293,29 +346,74 @@ export class DistributedScheduler {
   }
 
   leaseNextJob(workerId: string, leaseSeconds: number = 120): RemoteJobRecord | null {
-    this.reclaimExpiredLeases();
-    const worker = this.pool.get(workerId);
-    if (!worker) return null;
+    const db = getDb();
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.reclaimExpiredLeases();
+      const worker = this.pool.get(workerId);
+      if (!worker) {
+        db.exec('COMMIT;');
+        return null;
+      }
 
-    const rows = getDb()
-      .prepare("SELECT data_json FROM worker_jobs WHERE status = 'queued' ORDER BY updated_at ASC")
-      .all() as Array<{ data_json: string }>;
+      const rows = db
+        .prepare("SELECT data_json FROM worker_jobs WHERE status = 'queued' ORDER BY updated_at ASC")
+        .all() as Array<{ data_json: string }>;
 
-    for (const r of rows) {
-      const job = JSON.parse(r.data_json) as RemoteJobRecord;
-      if (job.require_gpu && !worker.has_gpu) continue;
-      const now = Date.now();
-      job.status = 'leased';
-      job.assigned_worker_id = workerId;
-      job.lease_expires_at = new Date(now + leaseSeconds * 1000).toISOString();
-      job.updated_at = new Date(now).toISOString();
-      getDb()
-        .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
-        .run(job.status, JSON.stringify(job), job.updated_at, job.job_id);
-      this.pool.allocate(job.task_id, job.require_gpu);
-      return job;
+      for (const r of rows) {
+        const job = JSON.parse(r.data_json) as RemoteJobRecord;
+        if (job.require_gpu && !worker.has_gpu) continue;
+        const now = Date.now();
+        job.status = 'leased';
+        job.assigned_worker_id = workerId;
+        job.lease_expires_at = new Date(now + leaseSeconds * 1000).toISOString();
+        job.updated_at = new Date(now).toISOString();
+
+        const upd = db
+          .prepare("UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ? AND status = 'queued'")
+          .run(job.status, JSON.stringify(job), job.updated_at, job.job_id);
+
+        if (upd.changes > 0) {
+          this.pool.markWorkerBusy(workerId, job.task_id);
+          db.exec('COMMIT;');
+          if (isPostgresActive()) {
+            getPostgresAdapter()
+              .upsertWorkerJob(job)
+              .catch(() => {});
+          }
+          return job;
+        }
+      }
+      db.exec('COMMIT;');
+      return null;
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     }
-    return null;
+  }
+
+  async leaseNextJobAsync(workerId: string, leaseSeconds: number = 120): Promise<RemoteJobRecord | null> {
+    if (isPostgresActive()) {
+      const worker = this.pool.get(workerId);
+      if (!worker) return null;
+      try {
+        const pgJob = await getPostgresAdapter().leaseNextJobAtomic(workerId, worker.has_gpu, leaseSeconds);
+        if (pgJob) {
+          this.pool.markWorkerBusy(workerId, pgJob.task_id);
+          getDb()
+            .prepare('INSERT OR REPLACE INTO worker_jobs (job_id, status, data_json, updated_at) VALUES (?, ?, ?, ?)')
+            .run(pgJob.job_id, pgJob.status, JSON.stringify(pgJob), pgJob.updated_at);
+          return pgJob;
+        }
+      } catch {
+        // fall back cleanly to atomic SQLite transaction
+      }
+    }
+    return this.leaseNextJob(workerId, leaseSeconds);
   }
 
   completeLeasedJob(
@@ -339,6 +437,11 @@ export class DistributedScheduler {
       .prepare('UPDATE worker_jobs SET status = ?, data_json = ?, updated_at = ? WHERE job_id = ?')
       .run(job.status, JSON.stringify(job), job.updated_at, job.job_id);
     this.pool.release(workerId, outcome.success);
+    if (isPostgresActive()) {
+      getPostgresAdapter()
+        .upsertWorkerJob(job)
+        .catch(() => {});
+    }
     return job;
   }
 
@@ -366,7 +469,7 @@ export class DistributedScheduler {
       started_at: null,
       completed_at: null,
     };
-    this.executions.set(execId, record);
+    this.saveExecution(record);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       record.attempts = attempt;
@@ -380,12 +483,14 @@ export class DistributedScheduler {
         record.status = 'failed';
         record.error = 'No available workers';
         record.completed_at = new Date().toISOString();
+        this.saveExecution(record);
         return record;
       }
 
       record.worker_id = worker.worker_id;
       record.status = 'running';
       record.started_at = new Date().toISOString();
+      this.saveExecution(record);
 
       try {
         const result = await work();
@@ -393,16 +498,19 @@ export class DistributedScheduler {
         record.status = attempt === 1 ? 'completed' : 'recovered';
         record.completed_at = new Date().toISOString();
         this.pool.release(worker.worker_id, true);
+        this.saveExecution(record);
         return record;
       } catch (err: any) {
         this.pool.release(worker.worker_id, false);
         record.error = err.message || String(err);
         if (attempt < maxAttempts) {
           record.status = 'queued';
+          this.saveExecution(record);
           await new Promise((r) => setTimeout(r, 20));
         } else {
           record.status = 'failed';
           record.completed_at = new Date().toISOString();
+          this.saveExecution(record);
         }
       }
     }

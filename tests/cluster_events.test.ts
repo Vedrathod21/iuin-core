@@ -1,15 +1,18 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { createApp } from '../src/app.js';
 import { resetDbForTests } from '../src/storage.js';
 import { resetRegistriesForTests } from '../src/registry.js';
 import { resetModelHubForTests } from '../src/modelHub.js';
 import { resetAgentRouterForTests } from '../src/agents.js';
 import { resetWorkflowEngineForTests } from '../src/workflows.js';
-import { resetKnowledgeStoreForTests } from '../src/knowledge.js';
+import { resetKnowledgeStoreForTests, getKnowledgeStore } from '../src/knowledge.js';
 import { resetDomainRouterForTests } from '../src/domains.js';
-import { resetDistributedForTests } from '../src/distributed.js';
+import { resetDistributedForTests, getScheduler, getWorkerPool } from '../src/distributed.js';
 import { resetMarketplaceForTests } from '../src/marketplace.js';
 import { resetEventBusForTests } from '../src/events.js';
 
@@ -43,6 +46,8 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     expect(res.status).toBe(200);
     expect(res.body.deployment_stage).toBe('single-node-sqlite-wal');
     expect(res.body.sql_migration_available).toBe(true);
+    expect(res.body.postgres_driver_active).toBe(false);
+    expect(res.body.redis_pubsub_active).toBe(false);
     expect(Array.isArray(res.body.external_backends)).toBe(true);
     expect(res.body.external_backends).toHaveLength(3);
     expect(res.body.external_backends.every((b: any) => b.status === 'unconfigured')).toBe(true);
@@ -70,7 +75,7 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     }
   });
 
-  it('Serves PostgreSQL 16 + pgvector migration SQL schema', async () => {
+  it('Serves PostgreSQL 16 + pgvector migration SQL schema including runtime tables', async () => {
     const app = createApp();
     const res = await request(app).get('/v1/cluster/schema');
     expect(res.status).toBe(200);
@@ -78,6 +83,8 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     expect(res.body.sql).toContain('CREATE EXTENSION IF NOT EXISTS "vector"');
     expect(res.body.sql).toContain('knowledge_embeddings');
     expect(res.body.sql).toContain('vector(128)');
+    expect(res.body.sql).toContain('worker_executions');
+    expect(res.body.sql).toContain('worker_jobs');
   });
 
   it('Records recent audit and workflow events into /v1/events/recent', async () => {
@@ -148,6 +155,56 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     }
   });
 
+  it('Persists worker executions across scheduler resets and leases jobs atomically to the requesting worker only', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iuin-phase8-'));
+    const dbFile = path.join(tmpDir, 'test.db');
+    try {
+      process.env.IUIN_DB_PATH = dbFile;
+      resetDbForTests();
+      resetDistributedForTests();
+
+      const scheduler = getScheduler();
+      const pool = getWorkerPool();
+      const w1 = pool.register({ name: 'Worker One', region: 'us-west', has_gpu: false });
+      const w2 = pool.register({ name: 'Worker Two', region: 'eu-central', has_gpu: false });
+
+      const execRec = await scheduler.submit('task-persist-exec', async () => ({ answer: 42 }), false, 1);
+      expect(execRec.status).toBe('completed');
+
+      // Re-instantiate scheduler & DB connection from disk and verify execution persists
+      resetDbForTests();
+      resetDistributedForTests();
+      const persistedExecs = getScheduler().listExecutions();
+      expect(persistedExecs.some((e) => e.execution_id === execRec.execution_id && e.status === 'completed')).toBe(true);
+
+      // Single job leased by w1 must NOT be leased again by w2, and only w1 becomes busy
+      getScheduler().enqueueRemoteJob({ task_id: 'task-atomic-lease', job_type: 'eval', payload: {} });
+      const leased1 = getScheduler().leaseNextJob(w1.worker_id, 60);
+      const leased2 = getScheduler().leaseNextJob(w2.worker_id, 60);
+      expect(leased1).not.toBeNull();
+      expect(leased1?.assigned_worker_id).toBe(w1.worker_id);
+      expect(leased2).toBeNull();
+      expect(getWorkerPool().get(w1.worker_id)?.status).toBe('busy');
+      expect(getWorkerPool().get(w2.worker_id)?.status).toBe('idle');
+    } finally {
+      process.env.IUIN_DB_PATH = ':memory:';
+      resetDbForTests();
+      resetDistributedForTests();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Deduplicates knowledge records via indexed content_hash and runs async semantic search', async () => {
+    const store = getKnowledgeStore();
+    const r1 = store.ingest('Indexed Physics Note', 'Conservation of angular momentum in rotating turbines.', ['Momentum conserved']);
+    const r2 = store.ingest('Indexed Physics Note', 'Conservation of angular momentum in rotating turbines.', ['Momentum conserved']);
+    expect(r2.record_id).toBe(r1.record_id);
+
+    const hits = await store.semanticSearchAsync('rotating turbines angular momentum', 3);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0].record.record_id).toBe(r1.record_id);
+  });
+
   it('Serves Developer, Cluster & Live Events view in Control Center UI', async () => {
     const app = createApp();
     const html = await request(app).get('/').set('Accept', 'text/html');
@@ -157,3 +214,4 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     expect(html.text).toContain('/v1/events/stream');
   });
 });
+

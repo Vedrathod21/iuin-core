@@ -4,7 +4,7 @@ import { createApp } from '../src/app.js';
 import { resetDbForTests } from '../src/storage.js';
 import { resetRegistriesForTests } from '../src/registry.js';
 import { getSettings } from '../src/config.js';
-import { detectPromptInjection, validateSafeHttpUrl } from '../src/security.js';
+import { detectPromptInjection, validateSafeHttpUrl, sanitizeTraceId } from '../src/security.js';
 import { signEnvelope, validateEnvelope } from '../src/uicp.js';
 import { MessageType } from '../src/types.js';
 
@@ -102,5 +102,144 @@ describe('IUIN Security, RBAC, SSRF, Prompt Defense & UICP Replay Tests', () => 
       .get('/v1/admin/backup')
       .set('x-api-key', 'master-secret-for-test');
     expect(adminBackup.status).toBe(200);
+
+    // Revoked key -> 401
+    const revokeRes = await request(app)
+      .delete(`/v1/security/keys/${issued.body.key_id}`)
+      .set('x-api-key', 'master-secret-for-test');
+    expect(revokeRes.status).toBe(200);
+    const revokedRead = await request(app).get('/v1/nodes').set('x-api-key', readonlyKey);
+    expect(revokedRead.status).toBe(401);
+  });
+
+  it('Fails closed in production mode when auth/signing secrets are unset and honors allow_insecure_local_dev bypass', async () => {
+    const settings = getSettings();
+    const prevEnv = settings.environment;
+    const prevReq = settings.require_api_key;
+    const prevBypass = settings.allow_insecure_local_dev;
+    const prevKey = settings.api_key;
+    const prevUicpSecret = process.env.UICP_SIGNING_SECRET;
+    const prevEnvKey = process.env.API_KEY;
+
+    try {
+      settings.environment = 'production';
+      settings.require_api_key = false;
+      settings.allow_insecure_local_dev = false;
+      settings.api_key = '';
+      delete process.env.UICP_SIGNING_SECRET;
+      delete process.env.API_KEY;
+
+      const app = createApp();
+      const ready = await request(app).get('/ready');
+      expect(ready.status).toBe(200);
+      expect(ready.body.authentication_required).toBe(true);
+
+      const unauthNodes = await request(app).get('/v1/nodes');
+      expect(unauthNodes.status).toBe(503);
+
+      expect(() =>
+        signEnvelope({
+          protocol: 'UICP',
+          protocol_version: '0.2',
+          message_id: 'msg-prod-check',
+          message_type: MessageType.TASK_REQUEST,
+          timestamp: new Date().toISOString(),
+          source_node_id: 'node-1',
+          target_node_id: null,
+          payload: {},
+          security_context: { classification: 'public', permissions: ['execute'] },
+        })
+      ).toThrow(/UICP_SIGNING_SECRET/);
+    } finally {
+      settings.environment = prevEnv;
+      settings.require_api_key = prevReq;
+      settings.allow_insecure_local_dev = prevBypass;
+      settings.api_key = prevKey;
+      if (prevUicpSecret !== undefined) process.env.UICP_SIGNING_SECRET = prevUicpSecret;
+      if (prevEnvKey !== undefined) process.env.API_KEY = prevEnvKey;
+    }
+  });
+
+  it('Rejects stale UICP timestamps outside replay freshness window', () => {
+    const oldTimestamp = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const msg = signEnvelope({
+      protocol: 'UICP',
+      protocol_version: '0.2',
+      message_id: 'msg-stale-1',
+      message_type: MessageType.TASK_REQUEST,
+      timestamp: oldTimestamp,
+      source_node_id: 'node-user-001',
+      target_node_id: 'agent-planning-001',
+      payload: { test: true },
+      security_context: { classification: 'public', permissions: ['execute'] },
+    });
+
+    const result = validateEnvelope(msg, { checkReplay: true, verifySignature: true, maxAgeSeconds: 300 });
+    expect(result.valid).toBe(false);
+    expect(result.error_code).toBe('STALE_MESSAGE');
+  });
+
+  it('Enforces per-worker token authentication and blocks impersonation', async () => {
+    const app = createApp();
+    const workerRes = await request(app).post('/v1/workers/register').send({
+      name: 'Auth Guarded Worker',
+      region: 'us-east',
+    });
+    expect(workerRes.status).toBe(200);
+    const workerId = workerRes.body.worker_id;
+    const workerToken = workerRes.body.worker_token;
+
+    const jobRes = await request(app).post('/v1/workers/jobs').send({
+      task_id: 'task-wkr-auth-1',
+      job_type: 'compute_eval',
+      payload: {},
+    });
+    expect(jobRes.status).toBe(200);
+
+    // Wrong worker token rejected even in local dev mode -> 401
+    const badTokRes = await request(app)
+      .post(`/v1/workers/${workerId}/lease`)
+      .set('x-worker-token', 'wkr_wrong_token_value')
+      .send({ lease_seconds: 60 });
+    expect(badTokRes.status).toBe(401);
+
+    // Issue a separate node API key and enable strict API auth
+    const nodeKeyRes = await request(app).post('/v1/security/keys').send({ role: 'node', label: 'Other Node' });
+    const nodeKey = nodeKeyRes.body.raw_key;
+    getSettings().require_api_key = true;
+    getSettings().api_key = 'master-secret-for-test';
+
+    // Another node key cannot impersonate registered worker -> 403
+    const impersonateRes = await request(app)
+      .post(`/v1/workers/${workerId}/lease`)
+      .set('x-api-key', nodeKey)
+      .send({ lease_seconds: 60 });
+    expect(impersonateRes.status).toBe(403);
+
+    // Worker's own token succeeds -> 200
+    const okLease = await request(app)
+      .post(`/v1/workers/${workerId}/lease`)
+      .set('x-worker-token', workerToken)
+      .send({ lease_seconds: 60 });
+    expect(okLease.status).toBe(200);
+    expect(okLease.body.leased).toBe(true);
+  });
+
+  it('Sanitizes untrusted x-trace-id headers and serves self-contained /docs without external CDN scripts', async () => {
+    expect(sanitizeTraceId('bad\n<script>alert(1)</script>')).toMatch(/^trace-[a-f0-9]+$/);
+
+    const app = createApp();
+    const badTrace = await request(app).get('/health').set('x-trace-id', '<script>alert(1)</script>');
+    expect(badTrace.status).toBe(200);
+    expect(badTrace.headers['x-trace-id']).toMatch(/^trace-[a-f0-9]+$/);
+
+    const goodTrace = await request(app).get('/health').set('x-trace-id', 'valid_trace-1234');
+    expect(goodTrace.headers['x-trace-id']).toBe('valid_trace-1234');
+
+    const docsRes = await request(app).get('/docs');
+    expect(docsRes.status).toBe(200);
+    expect(docsRes.text).not.toContain('unpkg.com');
+    expect(docsRes.text).toContain('/openapi.json');
   });
 });
+

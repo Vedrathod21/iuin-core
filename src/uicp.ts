@@ -28,7 +28,7 @@ export function recordSeenMessageId(messageId: string): boolean {
 
 export function validateEnvelope(
   data: any,
-  options?: { checkReplay?: boolean; verifySignature?: boolean }
+  options?: { checkReplay?: boolean; verifySignature?: boolean; verifyTimestamp?: boolean; maxAgeSeconds?: number }
 ): { valid: boolean; errors: string[]; error_code?: string; signature_valid?: boolean } {
   const errors: string[] = [];
   let errorCode: string | undefined;
@@ -63,6 +63,16 @@ export function validateEnvelope(
   if (data.timestamp && Number.isNaN(Date.parse(data.timestamp))) {
     errors.push(`Invalid ISO-8601 timestamp: ${data.timestamp}`);
     errorCode = errorCode || 'INVALID_MESSAGE';
+  }
+
+  if ((options?.verifyTimestamp || options?.checkReplay) && data.timestamp && !Number.isNaN(Date.parse(data.timestamp))) {
+    const maxAgeMs = Math.max(5, options?.maxAgeSeconds ?? 300) * 1000;
+    const msgTime = Date.parse(data.timestamp);
+    const now = Date.now();
+    if (now - msgTime > maxAgeMs || msgTime - now > 60_000) {
+      errors.push(`UICP envelope timestamp outside allowed freshness window (${Math.round(maxAgeMs / 1000)}s)`);
+      errorCode = errorCode || 'STALE_MESSAGE';
+    }
   }
 
   let signatureValid: boolean | undefined;

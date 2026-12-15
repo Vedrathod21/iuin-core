@@ -1,7 +1,7 @@
 import { getSettings } from './config.js';
 import { executeModelWithGemini } from './gemini.js';
 import { getModelHub } from './modelHub.js';
-import { sanitizeUntrustedText, validateSafeHttpUrl } from './security.js';
+import { sanitizeUntrustedText, validateSafeHttpUrlWithDns, safeFetchExternal } from './security.js';
 import { ModelResult } from './types.js';
 
 export const MOCK_RESPONSES: Record<string, {
@@ -161,8 +161,8 @@ export async function executeModel(
     };
   }
 
-  // Real HTTP execution to OpenAI-compatible endpoint with SSRF check
-  const urlCheck = validateSafeHttpUrl(baseUrl, { allowLocalhost: baseUrl.includes('localhost:11434') });
+  // Real HTTP execution to OpenAI-compatible endpoint with DNS-resolved SSRF check
+  const urlCheck = await validateSafeHttpUrlWithDns(baseUrl, { allowLocalhost: baseUrl.includes('localhost:11434') });
   if (!urlCheck.safe) {
     const errRes: ModelResult = {
       node_id: nodeId,
@@ -188,31 +188,31 @@ export async function executeModel(
     );
     const prompt = parts.join('\n\n');
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), settings.request_timeout_seconds * 1000);
-
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
+    const res = await safeFetchExternal(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      allowLocalhost: baseUrl.includes('localhost:11434'),
+      timeoutMs: settings.request_timeout_seconds * 1000,
+      maxRedirects: 0,
+      init: {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelName,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are an independent research intelligence node in the Infinity Universal Intelligence Network (IUIN). Respond with structured findings, risks, recommendations and limitations. Be concise and factual.',
+            },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.3,
+          max_tokens: 800,
+        }),
       },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are an independent research intelligence node in the Infinity Universal Intelligence Network (IUIN). Respond with structured findings, risks, recommendations and limitations. Be concise and factual.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        temperature: 0.3,
-        max_tokens: 800,
-      }),
-      signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     if (!res.ok) {
       throw new Error(`Endpoint returned HTTP ${res.status}: ${res.statusText}`);

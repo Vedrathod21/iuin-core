@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getKnowledgeStore } from './knowledge.js';
-import { validateSafeHttpUrl } from './security.js';
+import { safeFetchExternal } from './security.js';
 import { getAuditLog } from './registry.js';
 
 export interface ToolMetadata {
@@ -139,14 +139,7 @@ export class UniversalToolRegistry {
       schema_summary: { url: 'https/http URL string' },
       schema: z.object({ url: z.string().url().max(500) }),
       run: async (input: { url: string }) => {
-        const check = validateSafeHttpUrl(input.url);
-        if (!check.safe) {
-          throw new Error(`SSRF Guard Blocked: ${check.reason}`);
-        }
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 5000);
-        const resp = await fetch(input.url, { signal: ctrl.signal });
-        clearTimeout(timer);
+        const resp = await safeFetchExternal(input.url, { timeoutMs: 5000, maxRedirects: 3 });
         const body = (await resp.text()).slice(0, 2000);
         return { status: resp.status, url: input.url, preview: body };
       },

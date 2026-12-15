@@ -6,6 +6,7 @@ export interface Settings {
   mock_mode: boolean;
   api_key: string;
   require_api_key: boolean;
+  allow_insecure_local_dev: boolean;
   cors_origins: string[];
   request_timeout_seconds: number;
 
@@ -45,6 +46,7 @@ export const settings: Settings = {
   mock_mode: process.env.MOCK_MODE !== 'false',
   api_key: process.env.API_KEY || '',
   require_api_key: process.env.REQUIRE_API_KEY === 'true',
+  allow_insecure_local_dev: process.env.ALLOW_INSECURE_LOCAL_DEV === 'true',
   cors_origins: parsedCorsOrigins,
   request_timeout_seconds: parseFloat(process.env.REQUEST_TIMEOUT_SECONDS || '60.0'),
 
@@ -72,4 +74,14 @@ export const settings: Settings = {
 
 export function getSettings(): Settings {
   return settings;
+}
+
+export function isProductionEnvironment(): boolean {
+  return settings.environment.toLowerCase() === 'production';
+}
+
+export function isAuthRequired(): boolean {
+  if (settings.require_api_key) return true;
+  if (isProductionEnvironment() && !settings.allow_insecure_local_dev) return true;
+  return false;
 }

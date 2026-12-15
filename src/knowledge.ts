@@ -6,7 +6,8 @@ import {
   ReproducibilityRecord,
 } from './types.js';
 import { getDb } from './storage.js';
-import { secureId, validateSafeHttpUrl } from './security.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
+import { secureId, safeFetchExternal } from './security.js';
 
 export type EpistemicClass = 'KNOWN' | 'RETRIEVED' | 'INFERRED' | 'UNVERIFIED' | 'VERIFIED';
 
@@ -60,9 +61,26 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 export class KnowledgeStore {
   private saveRecord(rec: KnowledgeRecord) {
+    const contentHash = rec.metadata?.content_hash || null;
+    const titleLower = rec.title.toLowerCase();
     getDb()
-      .prepare('INSERT OR REPLACE INTO knowledge_records (record_id, data_json, updated_at) VALUES (?, ?, ?)')
-      .run(rec.record_id, JSON.stringify(rec), new Date().toISOString());
+      .prepare(
+        `INSERT OR REPLACE INTO knowledge_records
+          (record_id, data_json, updated_at, content_hash, title_lower, domain)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(rec.record_id, JSON.stringify(rec), new Date().toISOString(), contentHash, titleLower, rec.domain);
+
+    if (isPostgresActive()) {
+      const emb = Array.isArray(rec.metadata?.embedding)
+        ? (rec.metadata.embedding as number[])
+        : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
+      getPostgresAdapter()
+        .upsertKnowledgeRecord(rec, emb)
+        .catch(() => {
+          // SQLite remains durable primary if async Postgres mirror encounters transient failure
+        });
+    }
   }
 
   private saveEvidence(ev: EvidenceRecord) {
@@ -90,14 +108,18 @@ export class KnowledgeStore {
       .digest('hex')
       .slice(0, 16);
 
-    // Duplicate detection & versioning
-    const existing = this.list().find((k) => k.metadata?.content_hash === contentHash);
-    if (existing) {
-      return existing;
+    // Indexed duplicate detection & versioning (avoids full-table scans)
+    const existingRow = getDb()
+      .prepare('SELECT data_json FROM knowledge_records WHERE content_hash = ? LIMIT 1')
+      .get(contentHash) as { data_json: string } | undefined;
+    if (existingRow) {
+      return JSON.parse(existingRow.data_json) as KnowledgeRecord;
     }
 
-    const sameTitleVersions = this.list().filter((k) => k.title.toLowerCase() === title.toLowerCase());
-    const version = sameTitleVersions.length + 1;
+    const countRow = getDb()
+      .prepare('SELECT COUNT(*) as c FROM knowledge_records WHERE title_lower = ?')
+      .get(title.toLowerCase()) as { c: number };
+    const version = (countRow?.c || 0) + 1;
 
     const recordId = secureId('know');
     const evidenceIds: string[] = [];
@@ -189,20 +211,14 @@ export class KnowledgeStore {
   }
 
   async ingestUrl(params: { url: string; title?: string; domain?: string }): Promise<KnowledgeRecord[]> {
-    const check = validateSafeHttpUrl(params.url);
-    if (!check.safe) {
-      throw new Error(`Blocked URL ingestion (${check.reason})`);
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(params.url, { signal: ctrl.signal });
-    clearTimeout(timer);
+    const resp = await safeFetchExternal(params.url, { timeoutMs: 8000, maxRedirects: 3 });
     if (!resp.ok) {
       throw new Error(`Failed to fetch URL: HTTP ${resp.status}`);
     }
+    const hostname = new URL(params.url).hostname;
     const rawText = (await resp.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const doc = this.ingestDocument({
-      title: params.title || check.url!.hostname,
+      title: params.title || hostname,
       text: rawText.slice(0, 12000),
       domain: params.domain || 'web_source',
       source_uri: params.url,
@@ -318,14 +334,14 @@ export class KnowledgeStore {
   }
 
   list(domain?: string | null): KnowledgeRecord[] {
-    const rows = getDb()
-      .prepare('SELECT data_json FROM knowledge_records ORDER BY updated_at DESC')
-      .all() as Array<{ data_json: string }>;
-    const items = rows.map((r) => JSON.parse(r.data_json) as KnowledgeRecord);
-    if (domain) {
-      return items.filter((k) => k.domain === domain);
-    }
-    return items;
+    const rows = domain
+      ? (getDb()
+          .prepare('SELECT data_json FROM knowledge_records WHERE domain = ? ORDER BY updated_at DESC')
+          .all(domain) as Array<{ data_json: string }>)
+      : (getDb()
+          .prepare('SELECT data_json FROM knowledge_records ORDER BY updated_at DESC')
+          .all() as Array<{ data_json: string }>);
+    return rows.map((r) => JSON.parse(r.data_json) as KnowledgeRecord);
   }
 
   getEvidence(evidenceId: string): EvidenceRecord | undefined {
@@ -374,6 +390,30 @@ export class KnowledgeStore {
     }
 
     return hits.sort((a, b) => b.similarity_score - a.similarity_score).slice(0, topK);
+  }
+
+  async semanticSearchAsync(query: string, topK: number = 5): Promise<KnowledgeSearchHit[]> {
+    if (isPostgresActive()) {
+      try {
+        const qVec = computeTextEmbedding(query);
+        const qTerms = new Set(tokenize(query));
+        const pgHits = await getPostgresAdapter().semanticSearchKnowledge(qVec, topK);
+        if (pgHits.length > 0) {
+          return pgHits.map((h) => {
+            const recTerms = new Set(tokenize(`${h.record.title} ${h.record.content}`));
+            const matched = Array.from(qTerms).filter((t) => recTerms.has(t));
+            return {
+              record: h.record,
+              similarity_score: h.similarity_score,
+              matched_terms: matched,
+            };
+          });
+        }
+      } catch {
+        // fallback cleanly to local SQLite cosine search
+      }
+    }
+    return this.semanticSearch(query, topK);
   }
 
   buildKnowledgeGraphSnapshot() {

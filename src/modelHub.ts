@@ -1,7 +1,7 @@
 import { getDb } from './storage.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
-import { secureId, validateSafeHttpUrl } from './security.js';
+import { secureId, validateSafeHttpUrl, validateSafeHttpUrlWithDns, safeFetchExternal } from './security.js';
 import { getAuditLog } from './registry.js';
 
 export type ModelProviderType = 'gemini' | 'openai_compatible' | 'ollama' | 'mock';
@@ -265,7 +265,7 @@ export class UniversalModelHub {
     }
 
     if (m.base_url) {
-      const check = validateSafeHttpUrl(m.base_url, { allowLocalhost: m.provider === 'ollama' });
+      const check = await validateSafeHttpUrlWithDns(m.base_url, { allowLocalhost: m.provider === 'ollama' });
       if (!check.safe) {
         return {
           model_id: m.model_id,
@@ -276,10 +276,11 @@ export class UniversalModelHub {
         };
       }
       try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3000);
-        const r = await fetch(`${m.base_url.replace(/\/$/, '')}/models`, { signal: ctrl.signal });
-        clearTimeout(timer);
+        const r = await safeFetchExternal(`${m.base_url.replace(/\/$/, '')}/models`, {
+          allowLocalhost: m.provider === 'ollama',
+          timeoutMs: 3000,
+          maxRedirects: 0,
+        });
         const lat = Date.now() - t0;
         this.recordOutcome(m.model_id, r.ok, lat);
         return {
