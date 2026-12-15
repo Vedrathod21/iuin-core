@@ -1,5 +1,7 @@
 import { getSettings } from './config.js';
 import { executeModelWithGemini } from './gemini.js';
+import { getModelHub } from './modelHub.js';
+import { sanitizeUntrustedText, validateSafeHttpUrl } from './security.js';
 import { ModelResult } from './types.js';
 
 export const MOCK_RESPONSES: Record<string, {
@@ -120,23 +122,32 @@ export async function executeModel(
   const settings = getSettings();
   const startTime = Date.now();
   const mode = options?.executionMode || (settings.mock_mode ? 'mock' : 'external');
+  const hub = getModelHub();
+
+  const safeTitle = sanitizeUntrustedText(title, 300);
+  const safeQuestion = sanitizeUntrustedText(question, 4000);
+  const safeContext = context ? sanitizeUntrustedText(context, 4000) : undefined;
 
   if (mode === 'gemini') {
-    return executeModelWithGemini({
+    const res = await executeModelWithGemini({
       nodeId,
       modelName,
-      title,
-      question,
-      context,
+      title: safeTitle,
+      question: safeQuestion,
+      context: safeContext,
       constraints,
       professions: options?.professions,
       availableResources: options?.availableResources,
     });
+    hub.recordOutcome(nodeId, res.status === 'completed', res.latency_ms ?? 100);
+    return res;
   }
 
   if (mode === 'mock') {
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const data = MOCK_RESPONSES[nodeId] || MOCK_RESPONSES['model-a'];
+    const latency = Date.now() - startTime;
+    hub.recordOutcome(nodeId, true, latency);
     return {
       node_id: nodeId,
       model_name: `${modelName} (Deterministic Prototype)`,
@@ -145,15 +156,32 @@ export async function executeModel(
       risks: [...data.risks],
       recommendations: [...data.recommendations],
       limitations: [...data.limitations],
-      raw_text: `[PROTOTYPE] Analysis of: ${title}`,
-      latency_ms: 40 + Math.random() * 20,
+      raw_text: `[PROTOTYPE] Analysis of: ${safeTitle}`,
+      latency_ms: latency,
     };
   }
 
-  // Real HTTP execution to OpenAI-compatible endpoint
+  // Real HTTP execution to OpenAI-compatible endpoint with SSRF check
+  const urlCheck = validateSafeHttpUrl(baseUrl, { allowLocalhost: baseUrl.includes('localhost:11434') });
+  if (!urlCheck.safe) {
+    const errRes: ModelResult = {
+      node_id: nodeId,
+      model_name: modelName,
+      status: 'failed',
+      findings: [],
+      risks: [],
+      recommendations: [],
+      limitations: [],
+      error: `Blocked external endpoint URL: ${urlCheck.reason}`,
+      latency_ms: Date.now() - startTime,
+    };
+    hub.recordOutcome(nodeId, false, errRes.latency_ms ?? 0);
+    return errRes;
+  }
+
   try {
-    const parts = [`Title: ${title}`, `Question: ${question}`];
-    if (context) parts.push(`Context: ${context}`);
+    const parts = [`Title: ${safeTitle}`, `Question: ${safeQuestion}`];
+    if (safeContext) parts.push(`Context: ${safeContext}`);
     if (constraints.length > 0) parts.push(`Constraints:\n- ${constraints.join('\n- ')}`);
     parts.push(
       'Return sections exactly as:\nFINDINGS:\n- item\nRISKS:\n- item\nRECOMMENDATIONS:\n- item\nLIMITATIONS:\n- item'
@@ -193,8 +221,11 @@ export async function executeModel(
     const json = (await res.json()) as any;
     const text = json.choices?.[0]?.message?.content || '';
     const latency = Date.now() - startTime;
+    hub.recordOutcome(nodeId, true, latency);
     return parseModelResponse(nodeId, modelName, text, latency);
   } catch (err: any) {
+    const latency = Date.now() - startTime;
+    hub.recordOutcome(nodeId, false, latency);
     return {
       node_id: nodeId,
       model_name: modelName,
@@ -204,7 +235,7 @@ export async function executeModel(
       recommendations: [],
       limitations: [],
       error: err.message || String(err),
-      latency_ms: Date.now() - startTime,
+      latency_ms: latency,
     };
   }
 }

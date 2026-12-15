@@ -1,0 +1,243 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { resetDbForTests } from '../src/storage.js';
+import { resetRegistriesForTests } from '../src/registry.js';
+import { resetModelHubForTests } from '../src/modelHub.js';
+import { resetAgentRouterForTests } from '../src/agents.js';
+import { resetWorkflowEngineForTests } from '../src/workflows.js';
+import { resetKnowledgeStoreForTests } from '../src/knowledge.js';
+import { resetDomainRouterForTests } from '../src/domains.js';
+import { resetDistributedForTests } from '../src/distributed.js';
+import { resetMarketplaceForTests } from '../src/marketplace.js';
+
+function resetAll() {
+  process.env.IUIN_DB_PATH = ':memory:';
+  process.env.NODE_ENV = 'test';
+  process.env.REQUIRE_API_KEY = 'false';
+  resetDbForTests();
+  resetRegistriesForTests();
+  resetModelHubForTests();
+  resetAgentRouterForTests();
+  resetWorkflowEngineForTests();
+  resetKnowledgeStoreForTests();
+  resetDomainRouterForTests();
+  resetDistributedForTests();
+  resetMarketplaceForTests();
+}
+
+describe('IUIN Phases 8–22 End-to-End Integration', () => {
+  beforeEach(() => {
+    resetAll();
+  });
+
+  it('Phase 8: /health, /ready, storage migrations & backup export work cleanly', async () => {
+    const app = createApp();
+    const health = await request(app).get('/health');
+    expect(health.status).toBe(200);
+    expect(health.body.phases_active).toContain('22-observability-backup');
+
+    const ready = await request(app).get('/ready');
+    expect(ready.status).toBe(200);
+    expect(ready.body.checks.sqlite_storage).toBe('ok');
+    expect(ready.body.storage.migrations_applied.length).toBeGreaterThanOrEqual(2);
+
+    const backup = await request(app).get('/v1/admin/backup');
+    expect(backup.status).toBe(200);
+    expect(backup.body.storage_engine).toBe('sqlite-wal');
+  });
+
+  it('Phase 1-7 + UAMIE + DOCX/PDF export + Idempotency-Key work end-to-end', async () => {
+    const app = createApp();
+    const res = await request(app)
+      .post('/v1/tasks')
+      .set('Idempotency-Key', 'idem-test-001')
+      .send({
+        title: 'Solar Clinic Microgrid',
+        question: 'Design an open-source solar microgrid with battery storage',
+        professions: ['Electrical Grid Engineer', 'Energy Economist'],
+        execution_mode: 'mock',
+        enable_uamie: true,
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.deduplicated).toBe(false);
+    const taskId = res.body.task_id;
+    expect(res.body.report.model_results).toHaveLength(3);
+    expect(res.body.report.uamie.professional_team).toHaveLength(2);
+
+    // Idempotency deduplication check
+    const res2 = await request(app)
+      .post('/v1/tasks')
+      .set('Idempotency-Key', 'idem-test-001')
+      .send({ title: 'Ignored', question: 'Ignored' });
+    expect(res2.status).toBe(200);
+    expect(res2.body.deduplicated).toBe(true);
+    expect(res2.body.task_id).toBe(taskId);
+
+    const parseBinary = (res: NodeJS.ReadableStream, cb: (err: Error | null, body?: Buffer) => void) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    };
+
+    // DOCX & PDF binary export checks
+    const docx = await request(app).get(`/v1/tasks/${taskId}/export/docx`).buffer(true).parse(parseBinary);
+    expect(docx.status).toBe(200);
+    expect(docx.headers['content-type']).toContain('wordprocessingml');
+    expect(Buffer.from(docx.body).slice(0, 2).toString()).toBe('PK');
+
+    const pdf = await request(app).get(`/v1/tasks/${taskId}/export/pdf`).buffer(true).parse(parseBinary);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect(Buffer.from(pdf.body).slice(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('Phase 9 & 10: Model Hub selection/benchmark and 10-agent delegation work', async () => {
+    const app = createApp();
+    const models = await request(app).get('/v1/models');
+    expect(models.status).toBe(200);
+    expect(models.body.length).toBeGreaterThanOrEqual(4);
+
+    const bench = await request(app).post('/v1/models/hub-model-a/benchmark');
+    expect(bench.status).toBe(200);
+    expect(bench.body.reachable).toBe(true);
+
+    const selected = await request(app).post('/v1/models/select').send({ strategy: 'latency', count: 2 });
+    expect(selected.status).toBe(200);
+    expect(selected.body.models).toHaveLength(2);
+
+    const agents = await request(app).get('/v1/agents');
+    expect(agents.status).toBe(200);
+    expect(agents.body.length).toBeGreaterThanOrEqual(10);
+
+    const secRun = await request(app)
+      .post('/v1/agents/agent-security-001/run')
+      .send({ title: 'Scan test', question: 'Normal clean task' });
+    expect(secRun.status).toBe(200);
+    expect(secRun.body.output.prompt_injection_flagged).toBe(false);
+  });
+
+  it('Phase 11: Autonomous Workflow pauses at human gate and resumes upon approval', async () => {
+    const app = createApp();
+    const created = await request(app).post('/v1/workflows').send({
+      title: 'Safety Review Workflow',
+      objective: 'Evaluate electrical microgrid compliance',
+      require_human_approval: true,
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.status).toBe('awaiting_approval');
+
+    const approved = await request(app)
+      .post(`/v1/workflows/${created.body.workflow_id}/approve`)
+      .send({ step_id: 'step-human-gate', reviewer_id: 'human-expert-001' });
+    expect(approved.status).toBe(200);
+    expect(approved.body.status).toBe('completed');
+  });
+
+  it('Phase 12 & 13: Vector RAG document chunking, semantic search, and verification work', async () => {
+    const app = createApp();
+    const doc = await request(app).post('/v1/knowledge/ingest-document').send({
+      title: 'Microgrid Thermal Envelope Guide',
+      text: 'Lithium iron phosphate battery racks require passive airflow ventilation and thermal runaway barriers in community microgrids.',
+      domain: 'renewable_energy',
+    });
+    expect(doc.status).toBe(200);
+    expect(doc.body.chunks_created).toBe(1);
+
+    const search = await request(app).get('/v1/knowledge/semantic?q=battery+thermal+ventilation');
+    expect(search.status).toBe(200);
+    expect(search.body.length).toBeGreaterThanOrEqual(1);
+    expect(search.body[0].similarity_score).toBeGreaterThan(0);
+
+    const graph = await request(app).get('/v1/knowledge/graph');
+    expect(graph.status).toBe(200);
+    expect(graph.body.node_count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Phase 14 & 15: Remote worker lease protocol & sandboxed tools work cleanly', async () => {
+    const app = createApp();
+    const worker = await request(app).post('/v1/workers/register').send({
+      name: 'Remote Worker Node',
+      region: 'eu-west',
+      has_gpu: false,
+    });
+    expect(worker.status).toBe(200);
+    expect(worker.body.worker_token).toBeTruthy();
+
+    const job = await request(app).post('/v1/workers/jobs').send({
+      task_id: 'task-lease-1',
+      job_type: 'compute_eval',
+      payload: { target: 'demo' },
+    });
+    expect(job.status).toBe(200);
+
+    const lease = await request(app)
+      .post(`/v1/workers/${worker.body.worker_id}/lease`)
+      .send({ lease_seconds: 60 });
+    expect(lease.status).toBe(200);
+    expect(lease.body.leased).toBe(true);
+
+    const complete = await request(app)
+      .post(`/v1/workers/${worker.body.worker_id}/complete`)
+      .send({ job_id: lease.body.job.job_id, success: true, result: { ok: true } });
+    expect(complete.status).toBe(200);
+    expect(complete.body.status).toBe('completed');
+
+    // Phase 15: Safe calculator tool (no eval!)
+    const calc = await request(app)
+      .post('/v1/tools/calculator_eval/execute')
+      .send({ expression: '(10 + 5) * 4' });
+    expect(calc.status).toBe(200);
+    expect(calc.body.output.value).toBe(60);
+
+    const badCalc = await request(app)
+      .post('/v1/tools/calculator_eval/execute')
+      .send({ expression: 'process.exit(1)' });
+    expect(badCalc.status).toBe(400);
+  });
+
+  it('Phase 16, 17, 18 & 22: Custom domains, Marketplace 2.0 security gate, memory & metrics', async () => {
+    const app = createApp();
+    // Phase 16: Custom domain registration
+    const dom = await request(app).post('/v1/domains').send({
+      key: 'ocean_engineering',
+      name: 'Ocean & Marine Systems',
+      department: 'Technical Engineering Department',
+      specializations: ['hydrodynamics', 'offshore_wind'],
+      keywords: ['ocean', 'marine', 'offshore'],
+      requires_human_oversight: true,
+    });
+    expect(dom.status).toBe(200);
+
+    // Phase 17: Marketplace unreviewed install blocked, passes after security review
+    const pub = await request(app).post('/v1/marketplace').send({
+      name: 'Marine Sensor Plugin',
+      listing_type: 'tool',
+      capabilities: ['ocean_sensing'],
+    });
+    expect(pub.status).toBe(200);
+
+    const blockedInstall = await request(app).post(`/v1/marketplace/${pub.body.listing_id}/install`);
+    expect(blockedInstall.status).toBe(400);
+
+    await request(app).post(`/v1/marketplace/${pub.body.listing_id}/review`).send({ decision: 'passed' });
+    const okInstall = await request(app).post(`/v1/marketplace/${pub.body.listing_id}/install`);
+    expect(okInstall.status).toBe(200);
+
+    // Phase 18: Scoped memory
+    const mem = await request(app).post('/v1/memory').send({
+      scope: 'project',
+      owner_id: 'proj-alpha',
+      key_name: 'design_constraint',
+      value: { max_watts: 120 },
+      ttl_seconds: 3600,
+    });
+    expect(mem.status).toBe(200);
+
+    // Phase 22: Metrics & /v2 alias
+    const metrics = await request(app).get('/v2/metrics');
+    expect(metrics.status).toBe(200);
+    expect(metrics.body.total_requests).toBeGreaterThan(5);
+  });
+});

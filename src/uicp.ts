@@ -1,15 +1,35 @@
 import { MessageType, UICPMessage } from './types.js';
+import { getDb } from './storage.js';
+import { secureId, signPayloadHmac, verifyPayloadHmac } from './security.js';
 
-function generateId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).substring(2, 12)}`;
+const MAX_REPLAY_WINDOW = 5000;
+
+export function recordSeenMessageId(messageId: string): boolean {
+  const db = getDb();
+  const existing = db.prepare('SELECT message_id FROM uicp_seen WHERE message_id = ?').get(messageId);
+  if (existing) {
+    return false;
+  }
+  db.prepare('INSERT INTO uicp_seen (message_id, seen_at) VALUES (?, ?)').run(
+    messageId,
+    new Date().toISOString()
+  );
+
+  // Bounded FIFO eviction — keeps most recent MAX_REPLAY_WINDOW IDs instead of wiping all
+  const countRow = db.prepare('SELECT COUNT(*) as c FROM uicp_seen').get() as { c: number };
+  if (countRow && countRow.c > MAX_REPLAY_WINDOW) {
+    const excess = countRow.c - MAX_REPLAY_WINDOW;
+    db.prepare(
+      'DELETE FROM uicp_seen WHERE seq IN (SELECT seq FROM uicp_seen ORDER BY seq ASC LIMIT ?)'
+    ).run(excess);
+  }
+  return true;
 }
-
-const seenMessageIds = new Set<string>();
 
 export function validateEnvelope(
   data: any,
-  options?: { checkReplay?: boolean }
-): { valid: boolean; errors: string[]; error_code?: string } {
+  options?: { checkReplay?: boolean; verifySignature?: boolean }
+): { valid: boolean; errors: string[]; error_code?: string; signature_valid?: boolean } {
   const errors: string[] = [];
   let errorCode: string | undefined;
 
@@ -45,15 +65,30 @@ export function validateEnvelope(
     errorCode = errorCode || 'INVALID_MESSAGE';
   }
 
-  if (options?.checkReplay && data.message_id) {
-    if (seenMessageIds.has(String(data.message_id))) {
+  let signatureValid: boolean | undefined;
+  if (data.security_context?.signature || options?.verifySignature) {
+    const unsigned = {
+      protocol: data.protocol,
+      protocol_version: data.protocol_version,
+      message_id: data.message_id,
+      message_type: data.message_type,
+      timestamp: data.timestamp,
+      source_node_id: data.source_node_id,
+      target_node_id: data.target_node_id ?? null,
+      payload: data.payload ?? {},
+    };
+    signatureValid = verifyPayloadHmac(unsigned, data.security_context?.signature || '');
+    if (!signatureValid) {
+      errors.push('Invalid UICP HMAC signature');
+      errorCode = errorCode || 'INVALID_SIGNATURE';
+    }
+  }
+
+  if (options?.checkReplay && data.message_id && errors.length === 0) {
+    const inserted = recordSeenMessageId(String(data.message_id));
+    if (!inserted) {
       errors.push(`Duplicate message_id detected (replay rejected): ${data.message_id}`);
       errorCode = errorCode || 'DUPLICATE_MESSAGE';
-    } else if (errors.length === 0) {
-      seenMessageIds.add(String(data.message_id));
-      if (seenMessageIds.size > 2000) {
-        seenMessageIds.clear();
-      }
     }
   }
 
@@ -61,6 +96,28 @@ export function validateEnvelope(
     valid: errors.length === 0,
     errors,
     ...(errorCode ? { error_code: errorCode } : {}),
+    ...(signatureValid !== undefined ? { signature_valid: signatureValid } : {}),
+  };
+}
+
+export function signEnvelope(msg: UICPMessage): UICPMessage {
+  const unsigned = {
+    protocol: msg.protocol,
+    protocol_version: msg.protocol_version,
+    message_id: msg.message_id,
+    message_type: msg.message_type,
+    timestamp: msg.timestamp,
+    source_node_id: msg.source_node_id,
+    target_node_id: msg.target_node_id ?? null,
+    payload: msg.payload ?? {},
+  };
+  return {
+    ...msg,
+    security_context: {
+      ...msg.security_context,
+      signature: signPayloadHmac(unsigned),
+      signature_alg: 'HMAC-SHA256',
+    } as any,
   };
 }
 
@@ -73,11 +130,11 @@ export function createTaskRequest(
   constraints?: string[],
   correlationId?: string | null
 ): UICPMessage {
-  const taskId = generateId('task');
-  return {
+  const taskId = secureId('task');
+  const msg: UICPMessage = {
     protocol: 'UICP',
     protocol_version: '0.1',
-    message_id: generateId('msg'),
+    message_id: secureId('msg'),
     message_type: MessageType.TASK_REQUEST,
     timestamp: new Date().toISOString(),
     correlation_id: correlationId || taskId,
@@ -104,6 +161,7 @@ export function createTaskRequest(
       permissions: ['execute', 'submit_result'],
     },
   };
+  return signEnvelope(msg);
 }
 
 export function createResultMessage(
@@ -114,19 +172,19 @@ export function createResultMessage(
   status: string = 'completed',
   correlationId?: string | null
 ): UICPMessage {
-  return {
+  const msg: UICPMessage = {
     protocol: 'UICP',
     protocol_version: '0.1',
-    message_id: generateId('msg'),
+    message_id: secureId('msg'),
     message_type: MessageType.RESULT_SUBMITTED,
     timestamp: new Date().toISOString(),
     correlation_id: correlationId || taskId,
     source_node_id: sourceNodeId,
     target_node_id: targetNodeId,
     payload: {
-      result_id: generateId('result'),
+      result_id: secureId('result'),
       task_id: taskId,
-      execution_id: generateId('exec'),
+      execution_id: secureId('exec'),
       status,
       result,
     },
@@ -135,4 +193,5 @@ export function createResultMessage(
       permissions: ['execute', 'submit_result'],
     },
   };
+  return signEnvelope(msg);
 }

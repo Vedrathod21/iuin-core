@@ -1,7 +1,39 @@
 import { ModelResult, ComparisonSummary, VerificationNote } from './types.js';
+import { computeTextEmbedding, cosineSimilarity, getKnowledgeStore } from './knowledge.js';
 
 function normalizeText(text: string): string {
   return text.toLowerCase().trim().split(/\s+/).join(' ');
+}
+
+const OPPOSING_MARKERS = [
+  ['must ', 'avoid '],
+  ['always ', 'never '],
+  ['increase', 'reduce'],
+  ['enable', 'disable'],
+  ['safe', 'unsafe'],
+  ['sufficient', 'insufficient'],
+  ['required', 'optional'],
+];
+
+function extractNumbers(text: string): string[] {
+  return text.match(/\b\d+(?:\.\d+)?\b/g) || [];
+}
+
+function hasSemanticContradiction(a: string, b: string): boolean {
+  const la = a.toLowerCase();
+  const lb = b.toLowerCase();
+  for (const [pos, neg] of OPPOSING_MARKERS) {
+    if ((la.includes(pos) && lb.includes(neg)) || (la.includes(neg) && lb.includes(pos))) {
+      return true;
+    }
+  }
+  const numsA = extractNumbers(la);
+  const numsB = extractNumbers(lb);
+  if (numsA.length > 0 && numsB.length > 0 && numsA[0] !== numsB[0]) {
+    const sim = cosineSimilarity(computeTextEmbedding(a), computeTextEmbedding(b));
+    if (sim > 0.45) return true;
+  }
+  return false;
 }
 
 export function compareResults(results: ModelResult[]): ComparisonSummary {
@@ -16,72 +48,67 @@ export function compareResults(results: ModelResult[]): ComparisonSummary {
     };
   }
 
-  // Build token sets for simple Jaccard overlap scoring
-  const allTokens: Array<Set<string>> = [];
-  for (const r of completed) {
-    const tokens = new Set<string>();
-    for (const f of r.findings) {
-      for (const word of normalizeText(f).split(' ')) {
-        if (word.length > 0) tokens.add(word);
-      }
-    }
-    allTokens.push(tokens);
-  }
-
+  // Compute pairwise embedding cosine similarity across model findings
+  const modelVectors = completed.map((r) => computeTextEmbedding(r.findings.join(' ')));
   let agreement = 1.0;
-  if (allTokens.length >= 2) {
+  if (modelVectors.length >= 2) {
     const scores: number[] = [];
-    for (let i = 0; i < allTokens.length; i++) {
-      for (let j = i + 1; j < allTokens.length; j++) {
-        const s1 = allTokens[i];
-        const s2 = allTokens[j];
-        let inter = 0;
-        for (const t of s1) {
-          if (s2.has(t)) inter++;
-        }
-        const union = new Set([...s1, ...s2]).size || 1;
-        scores.push(inter / union);
+    for (let i = 0; i < modelVectors.length; i++) {
+      for (let j = i + 1; j < modelVectors.length; j++) {
+        scores.push(cosineSimilarity(modelVectors[i], modelVectors[j]));
       }
     }
     agreement = scores.reduce((a, b) => a + b, 0) / scores.length;
   }
 
-  // Common findings (appear in at least 2 models after normalization)
-  const normMap = new Map<string, string[]>();
-  for (const r of completed) {
-    for (const f of r.findings) {
-      const key = normalizeText(f);
-      if (!normMap.has(key)) normMap.set(key, []);
-      normMap.get(key)!.push(f);
-    }
-  }
-
+  // Semantic clustering of findings across models (cosine >= 0.48 or normalized match)
   const common: string[] = [];
   const unique: Record<string, string[]> = {};
   for (const r of completed) {
     unique[r.node_id] = [];
   }
 
-  for (const [key, originals] of normMap.entries()) {
-    if (originals.length >= 2) {
-      common.push(originals[0]);
-    } else {
-      for (const r of completed) {
-        if (r.findings.some((f) => normalizeText(f) === key)) {
-          unique[r.node_id].push(originals[0]);
-          break;
-        }
-      }
+  const allEntries: Array<{ nodeId: string; text: string; vec: number[] }> = [];
+  for (const r of completed) {
+    for (const f of r.findings) {
+      allEntries.push({ nodeId: r.node_id, text: f, vec: computeTextEmbedding(f) });
     }
   }
 
+  const matchedCommonNorm = new Set<string>();
   const conflicts: string[] = [];
-  const negativeMarkers = ['not ', 'never ', 'cannot ', 'avoid ', 'risk', 'conflict', 'fail', 'insufficient', 'unverified', 'limit'];
 
-  // Flag unique model findings that highlight distinct perspectives or caution/risk divergences
+  for (let i = 0; i < allEntries.length; i++) {
+    const a = allEntries[i];
+    let hasCrossModelMatch = false;
+    for (let j = 0; j < allEntries.length; j++) {
+      if (i === j || a.nodeId === allEntries[j].nodeId) continue;
+      const b = allEntries[j];
+      const sim = cosineSimilarity(a.vec, b.vec);
+      if (normalizeText(a.text) === normalizeText(b.text) || sim >= 0.48) {
+        hasCrossModelMatch = true;
+        if (hasSemanticContradiction(a.text, b.text) && conflicts.length < 6) {
+          conflicts.push(
+            `Contradiction [${a.nodeId} vs ${b.nodeId}]: "${a.text.slice(0, 90)}" <-> "${b.text.slice(0, 90)}"`
+          );
+        }
+      }
+    }
+    if (hasCrossModelMatch) {
+      const norm = normalizeText(a.text);
+      if (!matchedCommonNorm.has(norm)) {
+        matchedCommonNorm.add(norm);
+        common.push(a.text);
+      }
+    } else {
+      unique[a.nodeId].push(a.text);
+    }
+  }
+
+  const negativeMarkers = ['not ', 'never ', 'cannot ', 'avoid ', 'risk', 'conflict', 'fail', 'insufficient', 'unverified', 'limit'];
   for (const r of completed) {
-    const modelUnique = unique[r.node_id] || [];
-    for (const item of modelUnique.slice(0, 2)) {
+    for (const item of (unique[r.node_id] || []).slice(0, 2)) {
+      if (conflicts.length >= 6) break;
       const lower = item.toLowerCase();
       const hasTension = negativeMarkers.some((m) => lower.includes(m));
       if (hasTension || completed.length > 1) {
@@ -92,23 +119,23 @@ export function compareResults(results: ModelResult[]): ComparisonSummary {
     }
   }
 
-  const notes = [
-    'Comparison uses lexical overlap and divergence heuristics (prototype limitation).',
-    'Semantic contradiction detection and independent evidence retrieval require human verification.',
-    'Model agreement is not proof of truth.',
-  ];
-
   return {
     common_findings: common,
     unique_findings: unique,
     conflicts: conflicts.slice(0, 6),
     agreement_score: Math.round(agreement * 1000) / 1000,
-    notes,
+    notes: [
+      'Semantic similarity evaluated via hashed n-gram vector embeddings + contradiction heuristics.',
+      'Claims remain UNVERIFIED until matched against human-reviewed sources.',
+      'Model consensus alone is never treated as proof.',
+    ],
   };
 }
 
 export function generateVerificationNotes(results: ModelResult[]): VerificationNote[] {
+  const store = getKnowledgeStore();
   const notes: VerificationNote[] = [];
+
   for (const r of results) {
     if (r.status !== 'completed') {
       notes.push({
@@ -119,13 +146,30 @@ export function generateVerificationNotes(results: ModelResult[]): VerificationN
       });
       continue;
     }
+
     for (const finding of r.findings.slice(0, 3)) {
-      notes.push({
-        claim: finding,
-        status: 'UNVERIFIED',
-        method: 'lexical_prototype',
-        note: 'No independent source retrieval performed. Claim remains unverified pending evidence engine.',
-      });
+      const ragHits = store.semanticSearch(finding, 2);
+      const verifiedHit = ragHits.find(
+        (h) =>
+          h.similarity_score >= 0.45 &&
+          (h.record.verification_status === 'SUPPORTED' || h.record.verification_status === 'HUMAN_REVIEWED')
+      );
+
+      if (verifiedHit) {
+        notes.push({
+          claim: finding,
+          status: 'PARTIALLY_SUPPORTED',
+          method: 'rag_knowledge_match',
+          note: `Matched existing verified record '${verifiedHit.record.record_id}' (sim=${verifiedHit.similarity_score}); confirm applicability for current task.`,
+        });
+      } else {
+        notes.push({
+          claim: finding,
+          status: 'UNVERIFIED',
+          method: 'semantic_claim_extraction',
+          note: 'No verified knowledge source attached yet. Requires citation or human expert sign-off.',
+        });
+      }
     }
   }
   return notes;
@@ -141,13 +185,13 @@ export function buildExecutiveSummary(
   const parts = [
     `IUIN collaborative research task '${title}' was processed by ${results.length} independent model nodes.`,
     `${completed.length} nodes completed successfully; ${failed.length} failed or timed out.`,
-    `Lexical agreement score: ${comparison.agreement_score}.`,
+    `Semantic agreement score: ${comparison.agreement_score}.`,
   ];
   if (comparison.common_findings.length > 0) {
     parts.push(`Shared themes across models: ${comparison.common_findings.slice(0, 3).join('; ')}.`);
   }
   parts.push(
-    'All claims remain UNVERIFIED. Independent evidence collection and human review are required before operational use.'
+    'Unverified claims remain marked UNVERIFIED until human expert review or verified source binding.'
   );
   return parts.join(' ');
 }

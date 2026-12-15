@@ -1,18 +1,75 @@
+import crypto from 'crypto';
 import {
   EvidenceRecord,
   KnowledgeRecord,
   VerificationStatus,
   ReproducibilityRecord,
 } from './types.js';
+import { getDb } from './storage.js';
+import { secureId, validateSafeHttpUrl } from './security.js';
 
-function generateId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).substring(2, 12)}`;
+export type EpistemicClass = 'KNOWN' | 'RETRIEVED' | 'INFERRED' | 'UNVERIFIED' | 'VERIFIED';
+
+export interface KnowledgeSearchHit {
+  record: KnowledgeRecord;
+  similarity_score: number;
+  matched_terms: string[];
+}
+
+const VECTOR_DIMS = 128;
+
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+}
+
+/**
+ * Deterministic 128-dimension signed feature-hashing vector (bag-of-words + bigrams).
+ * Enables local semantic/cosine similarity search with zero external API keys.
+ */
+export function computeTextEmbedding(text: string): number[] {
+  const vec = new Array<number>(VECTOR_DIMS).fill(0);
+  const tokens = tokenize(text);
+  const terms = [...tokens];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    terms.push(`${tokens[i]}_${tokens[i + 1]}`);
+  }
+
+  for (const term of terms) {
+    const hash = crypto.createHash('md5').update(term).digest();
+    const bucket = hash.readUInt16BE(0) % VECTOR_DIMS;
+    const sign = (hash[2] & 1) === 0 ? 1 : -1;
+    vec[bucket] += sign;
+  }
+
+  const norm = Math.sqrt(vec.reduce((sum, x) => sum + x * x, 0)) || 1;
+  return vec.map((x) => Math.round((x / norm) * 10000) / 10000);
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+  }
+  return Math.round(Math.max(0, dot) * 10000) / 10000;
 }
 
 export class KnowledgeStore {
-  private knowledge = new Map<string, KnowledgeRecord>();
-  private evidence = new Map<string, EvidenceRecord>();
-  private reproducibility = new Map<string, ReproducibilityRecord>();
+  private saveRecord(rec: KnowledgeRecord) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO knowledge_records (record_id, data_json, updated_at) VALUES (?, ?, ?)')
+      .run(rec.record_id, JSON.stringify(rec), new Date().toISOString());
+  }
+
+  private saveEvidence(ev: EvidenceRecord) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO evidence_records (evidence_id, data_json) VALUES (?, ?)')
+      .run(ev.evidence_id, JSON.stringify(ev));
+  }
 
   ingest(
     title: string,
@@ -20,30 +77,53 @@ export class KnowledgeStore {
     claims: string[] = [],
     taskId?: string | null,
     sourceNodeId: string = 'api',
-    domain: string = 'general'
+    domain: string = 'general',
+    options?: {
+      epistemicClass?: EpistemicClass;
+      sourceUri?: string | null;
+      chunkIndex?: number;
+    }
   ): KnowledgeRecord {
-    const recordId = generateId('know');
+    const contentHash = crypto
+      .createHash('sha256')
+      .update(`${title.trim()}\n${content.trim()}`)
+      .digest('hex')
+      .slice(0, 16);
+
+    // Duplicate detection & versioning
+    const existing = this.list().find((k) => k.metadata?.content_hash === contentHash);
+    if (existing) {
+      return existing;
+    }
+
+    const sameTitleVersions = this.list().filter((k) => k.title.toLowerCase() === title.toLowerCase());
+    const version = sameTitleVersions.length + 1;
+
+    const recordId = secureId('know');
     const evidenceIds: string[] = [];
 
     for (const claim of claims) {
-      const eid = generateId('evid');
+      const eid = secureId('evid');
       const ev: EvidenceRecord = {
         evidence_id: eid,
-        claim_id: generateId('claim'),
-        source_uri: null,
-        source_title: null,
+        claim_id: secureId('claim'),
+        source_uri: options?.sourceUri || null,
+        source_title: options?.sourceUri ? title : null,
         publisher: null,
-        retrieved_at: null,
-        source_type: 'unverified_claim_stub',
+        retrieved_at: options?.sourceUri ? new Date().toISOString() : null,
+        source_type: options?.sourceUri ? 'external_source' : 'unverified_claim_stub',
         verification_status: VerificationStatus.UNVERIFIED,
         method: 'auto_stub',
         note: 'Pending evidence retrieval or human expert review.',
         reviewed_by: null,
         data: { claim_text: claim },
       };
-      this.evidence.set(eid, ev);
+      this.saveEvidence(ev);
       evidenceIds.push(eid);
     }
+
+    const embedding = computeTextEmbedding(`${title} ${content} ${claims.join(' ')}`);
+    const epistemicClass: EpistemicClass = options?.epistemicClass || 'UNVERIFIED';
 
     const record: KnowledgeRecord = {
       record_id: recordId,
@@ -58,11 +138,77 @@ export class KnowledgeStore {
       reviewed_by: null,
       review_notes: null,
       created_at: new Date().toISOString(),
-      metadata: {},
+      metadata: {
+        version,
+        content_hash: contentHash,
+        epistemic_class: epistemicClass,
+        embedding,
+        chunk_index: options?.chunkIndex ?? 0,
+      },
     };
 
-    this.knowledge.set(recordId, record);
+    this.saveRecord(record);
     return record;
+  }
+
+  ingestDocument(params: {
+    title: string;
+    text: string;
+    domain?: string;
+    chunk_size?: number;
+    source_uri?: string;
+    epistemic_class?: EpistemicClass;
+  }): { chunks_created: number; records: KnowledgeRecord[] } {
+    const chunkSize = Math.max(200, Math.min(2000, params.chunk_size || 700));
+    const clean = params.text.trim();
+    const chunks: string[] = [];
+    for (let i = 0; i < clean.length; i += chunkSize) {
+      chunks.push(clean.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) chunks.push(params.title);
+
+    const created: KnowledgeRecord[] = [];
+    chunks.forEach((chunk, idx) => {
+      const rec = this.ingest(
+        chunks.length > 1 ? `${params.title} (Part ${idx + 1}/${chunks.length})` : params.title,
+        chunk,
+        [chunk.split(/[.!?]/)[0].trim()].filter(Boolean),
+        null,
+        'doc-ingestor',
+        params.domain || 'general',
+        {
+          epistemicClass: params.epistemic_class || 'RETRIEVED',
+          sourceUri: params.source_uri || null,
+          chunkIndex: idx,
+        }
+      );
+      created.push(rec);
+    });
+
+    return { chunks_created: created.length, records: created };
+  }
+
+  async ingestUrl(params: { url: string; title?: string; domain?: string }): Promise<KnowledgeRecord[]> {
+    const check = validateSafeHttpUrl(params.url);
+    if (!check.safe) {
+      throw new Error(`Blocked URL ingestion (${check.reason})`);
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const resp = await fetch(params.url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch URL: HTTP ${resp.status}`);
+    }
+    const rawText = (await resp.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const doc = this.ingestDocument({
+      title: params.title || check.url!.hostname,
+      text: rawText.slice(0, 12000),
+      domain: params.domain || 'web_source',
+      source_uri: params.url,
+      epistemic_class: 'RETRIEVED',
+    });
+    return doc.records;
   }
 
   verifyRecord(
@@ -72,16 +218,23 @@ export class KnowledgeStore {
     reviewNotes: string = '',
     sourceUri?: string | null
   ): KnowledgeRecord | null {
-    const rec = this.knowledge.get(recordId);
+    const rec = this.get(recordId);
     if (!rec) return null;
 
     rec.verification_status = status;
     rec.reviewed_by = reviewerNodeId;
     rec.review_notes = reviewNotes || `Reviewed by ${reviewerNodeId}`;
+    rec.metadata = {
+      ...rec.metadata,
+      epistemic_class:
+        status === VerificationStatus.SUPPORTED || status === VerificationStatus.HUMAN_REVIEWED
+          ? 'VERIFIED'
+          : 'UNVERIFIED',
+    };
+    this.saveRecord(rec);
 
-    // Propagate verification metadata to associated evidence records if not individually contradicted
     for (const eid of rec.evidence_ids) {
-      const ev = this.evidence.get(eid);
+      const ev = this.getEvidence(eid);
       if (ev && ev.verification_status === VerificationStatus.UNVERIFIED) {
         ev.verification_status = status;
         ev.reviewed_by = reviewerNodeId;
@@ -89,6 +242,7 @@ export class KnowledgeStore {
         ev.retrieved_at = new Date().toISOString();
         if (sourceUri) ev.source_uri = sourceUri;
         if (reviewNotes) ev.note = reviewNotes;
+        this.saveEvidence(ev);
       }
     }
 
@@ -103,7 +257,7 @@ export class KnowledgeStore {
     sourceUri?: string | null,
     sourceTitle?: string | null
   ): EvidenceRecord | null {
-    const ev = this.evidence.get(evidenceId);
+    const ev = this.getEvidence(evidenceId);
     if (!ev) return null;
 
     ev.verification_status = status;
@@ -113,9 +267,9 @@ export class KnowledgeStore {
     if (note) ev.note = note;
     if (sourceUri) ev.source_uri = sourceUri;
     if (sourceTitle) ev.source_title = sourceTitle;
+    this.saveEvidence(ev);
 
-    // Update parent knowledge record status based on aggregate evidence
-    for (const rec of this.knowledge.values()) {
+    for (const rec of this.list()) {
       if (rec.evidence_ids.includes(evidenceId)) {
         const allEv = this.listEvidenceForRecord(rec.record_id);
         const statuses = allEv.map((e) => e.verification_status);
@@ -123,10 +277,12 @@ export class KnowledgeStore {
           rec.verification_status = VerificationStatus.PARTIALLY_SUPPORTED;
         } else if (statuses.every((s) => s === VerificationStatus.SUPPORTED || s === VerificationStatus.HUMAN_REVIEWED)) {
           rec.verification_status = VerificationStatus.HUMAN_REVIEWED;
+          rec.metadata = { ...rec.metadata, epistemic_class: 'VERIFIED' };
         } else if (statuses.some((s) => s !== VerificationStatus.UNVERIFIED)) {
           rec.verification_status = VerificationStatus.PARTIALLY_SUPPORTED;
         }
         rec.reviewed_by = reviewerNodeId;
+        this.saveRecord(rec);
       }
     }
 
@@ -134,24 +290,38 @@ export class KnowledgeStore {
   }
 
   saveReproducibility(record: ReproducibilityRecord) {
-    this.reproducibility.set(record.task_id, record);
+    getDb()
+      .prepare('INSERT OR REPLACE INTO reproducibility_records (task_id, data_json) VALUES (?, ?)')
+      .run(record.task_id, JSON.stringify(record));
     return record;
   }
 
   getReproducibility(taskId: string): ReproducibilityRecord | undefined {
-    return this.reproducibility.get(taskId);
+    const row = getDb()
+      .prepare('SELECT data_json FROM reproducibility_records WHERE task_id = ?')
+      .get(taskId) as { data_json: string } | undefined;
+    return row ? (JSON.parse(row.data_json) as ReproducibilityRecord) : undefined;
   }
 
   listReproducibility(): ReproducibilityRecord[] {
-    return Array.from(this.reproducibility.values());
+    const rows = getDb()
+      .prepare('SELECT data_json FROM reproducibility_records')
+      .all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as ReproducibilityRecord);
   }
 
   get(recordId: string): KnowledgeRecord | undefined {
-    return this.knowledge.get(recordId);
+    const row = getDb()
+      .prepare('SELECT data_json FROM knowledge_records WHERE record_id = ?')
+      .get(recordId) as { data_json: string } | undefined;
+    return row ? (JSON.parse(row.data_json) as KnowledgeRecord) : undefined;
   }
 
   list(domain?: string | null): KnowledgeRecord[] {
-    const items = Array.from(this.knowledge.values());
+    const rows = getDb()
+      .prepare('SELECT data_json FROM knowledge_records ORDER BY updated_at DESC')
+      .all() as Array<{ data_json: string }>;
+    const items = rows.map((r) => JSON.parse(r.data_json) as KnowledgeRecord);
     if (domain) {
       return items.filter((k) => k.domain === domain);
     }
@@ -159,25 +329,71 @@ export class KnowledgeStore {
   }
 
   getEvidence(evidenceId: string): EvidenceRecord | undefined {
-    return this.evidence.get(evidenceId);
+    const row = getDb()
+      .prepare('SELECT data_json FROM evidence_records WHERE evidence_id = ?')
+      .get(evidenceId) as { data_json: string } | undefined;
+    return row ? (JSON.parse(row.data_json) as EvidenceRecord) : undefined;
   }
 
   listEvidenceForRecord(recordId: string): EvidenceRecord[] {
-    const rec = this.knowledge.get(recordId);
+    const rec = this.get(recordId);
     if (!rec) return [];
     return rec.evidence_ids
-      .map((eid) => this.evidence.get(eid))
+      .map((eid) => this.getEvidence(eid))
       .filter((e): e is EvidenceRecord => e !== undefined);
   }
 
   search(query: string): KnowledgeRecord[] {
     const q = query.toLowerCase();
-    return Array.from(this.knowledge.values()).filter(
+    const lexical = this.list().filter(
       (k) =>
         k.title.toLowerCase().includes(q) ||
         k.content.toLowerCase().includes(q) ||
         k.claims.some((c) => c.toLowerCase().includes(q))
     );
+    if (lexical.length > 0) return lexical;
+    return this.semanticSearch(query, 5).map((h) => h.record);
+  }
+
+  semanticSearch(query: string, topK: number = 5): KnowledgeSearchHit[] {
+    const qVec = computeTextEmbedding(query);
+    const qTerms = new Set(tokenize(query));
+    const hits: KnowledgeSearchHit[] = [];
+
+    for (const rec of this.list()) {
+      const recVec: number[] = Array.isArray(rec.metadata?.embedding)
+        ? rec.metadata.embedding
+        : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
+      const sim = cosineSimilarity(qVec, recVec);
+      const recTerms = new Set(tokenize(`${rec.title} ${rec.content}`));
+      const matched = Array.from(qTerms).filter((t) => recTerms.has(t));
+      const blended = Math.round((sim * 0.75 + (matched.length / Math.max(1, qTerms.size)) * 0.25) * 1000) / 1000;
+      if (blended > 0.05 || matched.length > 0) {
+        hits.push({ record: rec, similarity_score: blended, matched_terms: matched });
+      }
+    }
+
+    return hits.sort((a, b) => b.similarity_score - a.similarity_score).slice(0, topK);
+  }
+
+  buildKnowledgeGraphSnapshot() {
+    const records = this.list();
+    const nodes: Array<{ id: string; label: string; type: string; status: string }> = [];
+    const edges: Array<{ source: string; relation: string; target: string }> = [];
+
+    for (const r of records.slice(0, 50)) {
+      nodes.push({
+        id: r.record_id,
+        label: r.title,
+        type: r.metadata?.epistemic_class || 'UNVERIFIED',
+        status: r.verification_status,
+      });
+      edges.push({ source: r.record_id, relation: 'IN_DOMAIN', target: r.domain });
+      for (const eid of r.evidence_ids.slice(0, 4)) {
+        edges.push({ source: r.record_id, relation: 'HAS_EVIDENCE', target: eid });
+      }
+    }
+    return { node_count: nodes.length, edge_count: edges.length, nodes, edges };
   }
 }
 
@@ -188,4 +404,8 @@ export function getKnowledgeStore(): KnowledgeStore {
     knowledgeStoreInstance = new KnowledgeStore();
   }
   return knowledgeStoreInstance;
+}
+
+export function resetKnowledgeStoreForTests(): void {
+  knowledgeStoreInstance = null;
 }

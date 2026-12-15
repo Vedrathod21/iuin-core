@@ -19,15 +19,14 @@ import { getScheduler } from './distributed.js';
 import { getKnowledgeStore } from './knowledge.js';
 import { getMarketplace } from './marketplace.js';
 import { getNodeRegistry, getAuditLog } from './registry.js';
+import { getMemoryManager } from './memory.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { runUamiePipeline } from './uamie.js';
 import { compareResults, generateVerificationNotes, buildExecutiveSummary } from './verification.js';
 import { createTaskRequest, createResultMessage } from './uicp.js';
-
-function generateShortId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).substring(2, 10)}`;
-}
+import { getDb } from './storage.js';
+import { secureId, detectPromptInjection, sanitizeUntrustedText } from './security.js';
 
 function makeEnvelope(
   type: MessageType,
@@ -39,7 +38,7 @@ function makeEnvelope(
   return {
     protocol: 'UICP',
     protocol_version: '0.1',
-    message_id: generateShortId('msg'),
+    message_id: secureId('msg'),
     message_type: type,
     timestamp: new Date().toISOString(),
     correlation_id: taskId,
@@ -53,8 +52,20 @@ function makeEnvelope(
   };
 }
 
-const taskHistory = new Map<string, CombinedReport>();
-const idempotencyCache = new Map<string, CombinedReport>();
+function saveTaskReport(report: CombinedReport, idempotencyKey?: string | null) {
+  getDb()
+    .prepare(
+      'INSERT OR REPLACE INTO tasks (task_id, idempotency_key, title, status, report_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      report.task_id,
+      idempotencyKey || null,
+      report.title,
+      report.status,
+      JSON.stringify(report),
+      report.created_at
+    );
+}
 
 export function listTasks(): Array<{
   task_id: string;
@@ -68,9 +79,12 @@ export function listTasks(): Array<{
   domains_count: number;
   execution_mode?: string;
 }> {
-  return Array.from(taskHistory.values())
-    .reverse()
-    .map((r) => ({
+  const rows = getDb()
+    .prepare('SELECT report_json FROM tasks ORDER BY created_at DESC LIMIT 100')
+    .all() as Array<{ report_json: string }>;
+  return rows.map((row) => {
+    const r = JSON.parse(row.report_json) as CombinedReport;
+    return {
       task_id: r.task_id,
       title: r.title,
       status: r.status,
@@ -81,18 +95,27 @@ export function listTasks(): Array<{
       models_count: r.model_results.length,
       domains_count: r.domain_results.length,
       execution_mode: r.execution_mode,
-    }));
+    };
+  });
 }
 
 export function getTask(taskId: string): CombinedReport | undefined {
-  return taskHistory.get(taskId);
+  const row = getDb()
+    .prepare('SELECT report_json FROM tasks WHERE task_id = ?')
+    .get(taskId) as { report_json: string } | undefined;
+  return row ? (JSON.parse(row.report_json) as CombinedReport) : undefined;
+}
+
+export function updateTaskReport(report: CombinedReport) {
+  saveTaskReport(report);
 }
 
 export function cancelTask(taskId: string): CombinedReport | null {
-  const report = taskHistory.get(taskId);
+  const report = getTask(taskId);
   if (!report) return null;
   report.status = TaskStatus.CANCELLED;
   report.completed_at = new Date().toISOString();
+  saveTaskReport(report);
   getAuditLog().record('node-user-001', 'TASK_CANCELLED', taskId, `Task '${report.title}' cancelled`);
   return report;
 }
@@ -101,18 +124,31 @@ export async function runCollaborativeTask(
   request: TaskRequest,
   idempotencyKey?: string | null
 ): Promise<{ report: CombinedReport; deduplicated: boolean }> {
-  if (idempotencyKey && idempotencyCache.has(idempotencyKey)) {
-    const existing = idempotencyCache.get(idempotencyKey)!;
-    return { report: existing, deduplicated: true };
+  if (idempotencyKey) {
+    const existingRow = getDb()
+      .prepare('SELECT report_json FROM tasks WHERE idempotency_key = ?')
+      .get(idempotencyKey) as { report_json: string } | undefined;
+    if (existingRow) {
+      return { report: JSON.parse(existingRow.report_json) as CombinedReport, deduplicated: true };
+    }
   }
 
-  const taskId = generateShortId('task');
+  const taskId = secureId('task');
   const createdAt = new Date().toISOString();
   const settings = getSettings();
   const nodeReg = getNodeRegistry();
 
-  const executionMode: 'gemini' | 'mock' | 'external' =
-    request.execution_mode ||
+  const cleanTitle = sanitizeUntrustedText(request.title, 300);
+  const cleanQuestion = sanitizeUntrustedText(request.question, 6000);
+  const cleanContext = request.context ? sanitizeUntrustedText(request.context, 4000) : undefined;
+
+  const injectionScan = detectPromptInjection(
+    [cleanTitle, cleanQuestion, cleanContext || '', request.additional_requirements || ''].join('\n')
+  );
+
+  const explicitMode = request.execution_mode;
+  let executionMode: 'gemini' | 'mock' | 'external' =
+    explicitMode ||
     (isGeminiConfigured() ? 'gemini' : settings.mock_mode ? 'mock' : 'external');
 
   const professions = Array.isArray(request.professions) ? request.professions : [];
@@ -135,15 +171,14 @@ export async function runCollaborativeTask(
     });
   };
 
-  // Initial UICP task ingress
   uicpTrace.push(
     createTaskRequest(
       'node-user-001',
       'agent-planning-001',
-      request.title,
-      request.question,
+      cleanTitle,
+      cleanQuestion,
       {
-        context: request.context || '',
+        context: cleanContext || '',
         professions,
         available_resources: request.available_resources || '',
         additional_requirements: request.additional_requirements || '',
@@ -153,17 +188,24 @@ export async function runCollaborativeTask(
       taskId
     )
   );
-  logDecision('tool-uicp-001', 'validate_uicp_ingress', `Validated UICP/0.1 envelope for ${taskId} (${executionMode} mode)`);
+  logDecision('tool-uicp-001', 'validate_uicp_ingress', `Validated & signed UICP envelope for ${taskId} (${executionMode} mode)`);
+  if (injectionScan.flagged) {
+    logDecision(
+      'agent-security-001',
+      'prompt_injection_screen',
+      `Sanitized suspicious prompt markers (${injectionScan.matches.join(', ')})`
+    );
+  }
 
-  // ----- Phase 3: Planning + Research Agents -----
+  // ----- Phase 3 + 10: Planning + Research Agents -----
   let agentPlan: AgentPlanSummary | null = null;
   let agentResearch: Record<string, any> | null = null;
 
   if (request.use_agents !== false) {
     const router = getAgentRouter();
     const planResult = await router.runPlanning({
-      title: request.title,
-      question: request.question,
+      title: cleanTitle,
+      question: cleanQuestion,
       constraints,
     });
     agentPlan = {
@@ -187,8 +229,8 @@ export async function runCollaborativeTask(
     connectionsTraversed.add('agent-planning-001 -> agent-research-001');
 
     const researchResult = await router.runResearch({
-      title: request.title,
-      question: request.question,
+      title: cleanTitle,
+      question: cleanQuestion,
     });
     agentResearch = researchResult.output;
     logDecision(
@@ -198,14 +240,14 @@ export async function runCollaborativeTask(
     );
   }
 
-  // ----- Phase 5: Domain Intelligence -----
+  // ----- Phase 5 + 16: Domain Intelligence -----
   const domainResults: Array<Record<string, any>> = [];
   if (request.use_domains !== false) {
     const drouter = getDomainRouter();
     const dresults = await drouter.runDetected({
-      title: request.title,
-      question: request.question,
-      context: [request.context || '', professions.join(' ')].join(' '),
+      title: cleanTitle,
+      question: cleanQuestion,
+      context: [cleanContext || '', professions.join(' ')].join(' '),
     });
     for (const dr of dresults) {
       domainResults.push({
@@ -232,13 +274,13 @@ export async function runCollaborativeTask(
     }
   }
 
-  // ----- Phase 1 + Phase 6: 3-Model Execution + UAMIE Engine in Parallel -----
+  // ----- Phase 1 + Phase 6 + UAMIE in Parallel -----
   const adapters = buildAdapters();
   let distributedExecution: Record<string, any> | null = null;
   let results: ModelResult[] = [];
   let uamieAnalysis: UAMIEAnalysis | null = null;
 
-  const runModels = async (): Promise<ModelResult[]> => {
+  const runModels = async (mode: 'gemini' | 'mock' | 'external'): Promise<ModelResult[]> => {
     return Promise.all(
       adapters.map((a) =>
         executeModel(
@@ -246,12 +288,12 @@ export async function runCollaborativeTask(
           a.modelName,
           a.baseUrl,
           a.apiKey,
-          request.title,
-          request.question,
-          request.context,
+          cleanTitle,
+          cleanQuestion,
+          cleanContext,
           constraints,
           {
-            executionMode,
+            executionMode: mode,
             professions,
             availableResources: request.available_resources,
           }
@@ -260,25 +302,25 @@ export async function runCollaborativeTask(
     );
   };
 
-  const runUamiePromise =
+  const runUamieForMode = (mode: 'gemini' | 'mock' | 'external') =>
     request.enable_uamie !== false
       ? runUamiePipeline({
-          title: request.title,
-          question: request.question,
-          context: request.context,
+          title: cleanTitle,
+          question: cleanQuestion,
+          context: cleanContext,
           constraints,
           professions,
           additionalRequirements: request.additional_requirements,
           availableResources: request.available_resources,
-          executionMode,
+          executionMode: mode,
         })
       : Promise.resolve(null);
 
-  const runDistributedModels = async (): Promise<ModelResult[]> => {
+  const runDistributedModels = async (mode: 'gemini' | 'mock' | 'external'): Promise<ModelResult[]> => {
     if (request.use_distributed !== false) {
       const scheduler = getScheduler();
       connectionsTraversed.add('agent-planning-001 -> compute-pool-001');
-      const execRecord = await scheduler.submit(taskId, runModels, false, 2);
+      const execRecord = await scheduler.submit(taskId, () => runModels(mode), false, 2);
       if (execRecord.status === 'failed' && execRecord.error) {
         throw new Error(execRecord.error);
       }
@@ -301,10 +343,30 @@ export async function runCollaborativeTask(
       );
       return Array.isArray(execRecord.result) ? execRecord.result : [];
     }
-    return runModels();
+    return runModels(mode);
   };
 
-  [results, uamieAnalysis] = await Promise.all([runDistributedModels(), runUamiePromise]);
+  try {
+    [results, uamieAnalysis] = await Promise.all([
+      runDistributedModels(executionMode),
+      runUamieForMode(executionMode),
+    ]);
+  } catch (err: any) {
+    if (!explicitMode && executionMode === 'gemini' && settings.mock_mode) {
+      executionMode = 'mock';
+      logDecision(
+        'agent-orchestrator-001',
+        'gemini_auto_fallback',
+        `Gemini live inference unavailable (${(err?.message || String(err)).slice(0, 140)}); fell back honestly to Deterministic Prototype mode`
+      );
+      [results, uamieAnalysis] = await Promise.all([
+        runDistributedModels('mock'),
+        runUamieForMode('mock'),
+      ]);
+    } else {
+      throw err;
+    }
+  }
 
   for (const r of results) {
     participatingNodes.add(r.node_id);
@@ -331,7 +393,6 @@ export async function runCollaborativeTask(
     );
   }
 
-  // Record UAMIE node traversal & UICP handoffs
   if (uamieAnalysis) {
     for (const prof of uamieAnalysis.professional_team) {
       participatingNodes.add(prof.node_id);
@@ -390,12 +451,12 @@ export async function runCollaborativeTask(
   logDecision(
     'research-node-001',
     'cross_model_comparison',
-    `Computed lexical agreement score ${comparison.agreement_score}; ${comparison.common_findings.length} shared themes`
+    `Computed semantic agreement score ${comparison.agreement_score}; ${comparison.common_findings.length} shared themes`
   );
   connectionsTraversed.add('research-node-001 -> verification-001');
 
   const verificationNotes = generateVerificationNotes(results);
-  const executiveSummary = buildExecutiveSummary(request.title, results, comparison);
+  const executiveSummary = buildExecutiveSummary(cleanTitle, results, comparison);
 
   uicpTrace.push(
     makeEnvelope(MessageType.VERIFICATION_REQUEST, 'research-node-001', 'verification-001', taskId, {
@@ -419,21 +480,24 @@ export async function runCollaborativeTask(
   }
 
   const limitationsSet = new Set<string>([
-    'Cross-model agreement scoring uses lexical overlap heuristics; semantic verification requires human review.',
+    'Cross-model agreement scoring uses semantic vector similarity and contradiction heuristics; human verification is required.',
     'No external citation retrieval performed automatically; attach verified DOIs/sources via Expert Verification.',
     'Human expert review is required for any safety-critical, structural, electrical, or medical decision.',
     executionMode === 'gemini'
       ? 'Live AI synthesis executed via Gemini 4 Hydrogen; analytical simulations remain unmeasured until field/lab testing.'
       : 'Deterministic prototype mode active; switch to Gemini Live Engine for task-specific dynamic synthesis.',
-    'Knowledge store is in-memory for this runtime session.',
+    'State is persisted locally in SQLite WAL storage; configure external PostgreSQL/Redis for multi-node clustering.',
   ]);
+  if (injectionScan.flagged) {
+    limitationsSet.add(`Prompt-injection screening sanitized suspicious tokens: ${injectionScan.matches.join(', ')}`);
+  }
   for (const r of results) {
     for (const lim of r.limitations || []) {
       limitationsSet.add(lim);
     }
   }
 
-  // ----- Phase 4: Knowledge ingest & Human review request -----
+  // ----- Phase 4 + 12: Persistent Knowledge ingest & Human review request -----
   let knowledgeSummary: KnowledgeIngestSummary | null = null;
   const store = getKnowledgeStore();
   if (
@@ -459,12 +523,13 @@ export async function runCollaborativeTask(
     }
 
     const record = store.ingest(
-      request.title,
+      cleanTitle,
       executiveSummary,
       uniqueClaims.slice(0, 12),
       taskId,
       'orchestrator',
-      'iuin_research'
+      'iuin_research',
+      { epistemicClass: 'INFERRED' }
     );
 
     knowledgeSummary = {
@@ -494,9 +559,9 @@ export async function runCollaborativeTask(
     .createHash('sha256')
     .update(
       JSON.stringify({
-        title: request.title,
-        question: request.question,
-        context: request.context || '',
+        title: cleanTitle,
+        question: cleanQuestion,
+        context: cleanContext || '',
         professions,
         constraints,
         executionMode,
@@ -511,7 +576,7 @@ export async function runCollaborativeTask(
   }
 
   const reproducibility: ReproducibilityRecord = {
-    record_id: generateShortId('repro'),
+    record_id: secureId('repro'),
     task_id: taskId,
     input_hash: inputHash,
     participating_nodes: Array.from(participatingNodes),
@@ -522,6 +587,21 @@ export async function runCollaborativeTask(
   };
   store.saveReproducibility(reproducibility);
 
+  // ----- Phase 18: Record task memory -----
+  getMemoryManager().put({
+    scope: 'task',
+    owner_id: taskId,
+    key_name: 'task_summary',
+    value: {
+      title: cleanTitle,
+      agreement_score: comparison.agreement_score,
+      professions,
+      input_hash: inputHash,
+    },
+    provenance: 'orchestrator',
+    ttl_seconds: 86400 * 7,
+  });
+
   nodeReg.heartbeat('agent-planning-001');
   nodeReg.heartbeat('verification-001');
   nodeReg.heartbeat('tool-docgen-001');
@@ -529,10 +609,9 @@ export async function runCollaborativeTask(
     'node-user-001',
     'TASK_EXECUTED',
     taskId,
-    `Executed '${request.title}' (${executionMode}) across ${results.length} models, ${domainResults.length} domains, ${uamieAnalysis?.professional_team.length || 0} professions (SHA-256: ${inputHash})`
+    `Executed '${cleanTitle}' (${executionMode}) across ${results.length} models, ${domainResults.length} domains, ${uamieAnalysis?.professional_team.length || 0} professions (SHA-256: ${inputHash})`
   );
 
-  // ----- Phase 7: Marketplace hints -----
   const marketplaceHints: string[] = [];
   const mkt = getMarketplace();
   if (domainResults.length > 0) {
@@ -542,8 +621,8 @@ export async function runCollaborativeTask(
 
   const report: CombinedReport = {
     task_id: taskId,
-    title: request.title,
-    question: request.question,
+    title: cleanTitle,
+    question: cleanQuestion,
     professions,
     additional_requirements: request.additional_requirements,
     available_resources: request.available_resources,
@@ -570,10 +649,7 @@ export async function runCollaborativeTask(
     uamie: uamieAnalysis,
   };
 
-  taskHistory.set(taskId, report);
-  if (idempotencyKey) {
-    idempotencyCache.set(idempotencyKey, report);
-  }
+  saveTaskReport(report, idempotencyKey);
 
   return { report, deduplicated: false };
 }

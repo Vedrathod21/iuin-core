@@ -1,0 +1,20 @@
+# IUIN Evolution Roadmap
+
+| Phase | Scope | Status |
+| :--- | :--- | :--- |
+| Phases 1–7 | Multi-model research, UICP nodes, Agents, Knowledge stubs, 20 Domains, Workers, Marketplace + UAMIE v1.0 & DOCX/PDF | Implemented |
+| Phase 8 | Production hardening, SQLite WAL persistence, migrations, Node 22 Dockerfiles, Vitest suite | Implemented |
+| Phase 9 | Universal AI Model Hub (provider registry, health probes, latency/cost/quality selection) | Implemented |
+| Phase 10 | 10-agent specialized ecosystem with delegation and tool permission boundaries | Implemented |
+| Phase 11 | Autonomous DAG Workflow Engine with checkpoints and human approval gates | Implemented |
+| Phase 12 | Persistent Knowledge Graph & Vector RAG (128-dim TF-IDF cosine search, chunking, URL ingestion) | Implemented |
+| Phase 13 | Semantic Verification Engine (embedding clustering, contradiction checks, RAG matching) | Implemented |
+| Phase 14 | Distributed Compute Queue & HTTP Remote Worker Lease Protocol | Implemented (local + HTTP worker leases; external multi-host cluster requires Redis/Postgres config) |
+| Phase 15 | Universal Tool & Plugin Ecosystem (Zod validation, safe math parser, SSRF fetch, static analyzer) | Implemented |
+| Phase 16 | Extensible Domain Intelligence + high-impact oversight gates | Implemented |
+| Phase 17 | Marketplace 2.0 (SHA-256 manifests, security review gate, installs, ratings) | Implemented |
+| Phase 18 | Scoped Memory Intelligence with TTL retention policies | Implemented |
+| Phase 19 | TypeScript & Python SDKs (`sdk/`) + `/openapi.json` + `/v2` API alias | Implemented |
+| Phase 20 | Control Center UI (9 integrated views for Research, Network, Verification, Domains, UICP, Marketplace, Models, Workflows, Ops) | Implemented |
+| Phase 21 | RBAC API Keys (`scrypt`), UICP HMAC-SHA256 signing, SSRF & prompt-injection guards | Implemented |
+| Phase 22 | Observability metrics (`/v1/metrics`), `x-trace-id`, JSON backup export (`/v1/admin/backup`) | Implemented |

@@ -1,67 +1,43 @@
-# IUIN Core v0.3
+# IUIN Core — Cloud Dynasty
 
 **Infinity Universal Intelligence Network**  
-**Cloud Dynasty** branded · **Phases 1–7 active**
+**Cloud Dynasty** · **Phases 1–22 + UAMIE v1.0 Active**
 
 > Beyond Boundaries. Beyond Time.
 
-## Phase Status
+## Overview
 
-| Phase | Scope | Status |
-|-------|--------|--------|
-| 1 | Multi-model collaborative research | ✅ |
-| 2 | Node registry, UICP 0.1, capabilities, auth | ✅ |
-| 3 | Planning & research agents, decomposition | ✅ |
-| 4 | Knowledge store + evidence stubs | ✅ |
-| 5 | Domain nodes (Interior, Cafe, Logic) + cross-domain | ✅ |
-| 6 | Worker pool, scheduler, resource accounting, recovery | ✅ (simulated) |
-| 7 | Marketplace catalog + Python SDK stub | ✅ (baseline) |
+IUIN Core is a TypeScript / Node.js collaborative intelligence platform connecting independent AI models, specialized agents, domain teams, human verification gates, sandboxed tools, and persistent knowledge storage under the **UICP 0.1 / 0.2** protocol.
 
 ## Quick Start
 
 ```bash
-pip install -r requirements.txt
-PYTHONPATH=. python demo.py
-uvicorn app.main:app --reload   # http://localhost:8000/docs
-pytest -v                       # 39 tests
+npm install
+npm run dev        # http://localhost:3000 (Dashboard + API)
+npm test           # Run Vitest + Supertest integration & security suites
+npm run build      # Compile TypeScript to dist/
+npm start          # Production Node server
 ```
 
-## Notable Endpoints
+## Implemented Phases (1–22)
 
-- `POST /v1/tasks` — full pipeline (models + agents + domains + distributed + knowledge)
-- `GET /v1/domains` · `POST /v1/domains/{key}/run`
-- `GET /v1/workers` · `GET /v1/workers/summary`
-- `GET /v1/marketplace`
-- SDK sketch: `sdk/iuin_sdk.py`
+- **Phases 1–7**: 3-model parallel collaboration, UICP node registry, Planning/Research agents, Knowledge/Evidence verification, 20 Domain nodes, Worker pool, Marketplace, plus **UAMIE v1.0** & **DOCX/PDF export**.
+- **Phase 8**: SQLite WAL persistence (`src/storage.ts`) with migrations, security headers (`helmet`), rate limiting, Zod validation, Node 22 Dockerfiles, and Vitest test suite.
+- **Phase 9**: Universal AI Model Hub (`src/modelHub.ts`) with provider registry, health probing, and latency/cost/quality routing.
+- **Phase 10**: 10-agent modular ecosystem (`src/agents.ts`) with capability matching, delegation, and tool permissions.
+- **Phase 11**: Autonomous DAG Workflow Engine (`src/workflows.ts`) with checkpoints and mandatory human approval gates.
+- **Phase 12**: Persistent Knowledge Graph & Vector RAG (`src/knowledge.ts`) using 128-dim TF-IDF embeddings, chunking, versioning, and SSRF-safe URL ingestion.
+- **Phase 13**: Semantic Cross-Model Verification (`src/verification.ts`) with contradiction detection and RAG claim alignment.
+- **Phase 14**: Distributed Worker Queue & HTTP Lease Protocol (`src/distributed.ts`) alongside local in-process pool.
+- **Phase 15**: Universal Tool System (`src/tools.ts`) with safe math parser, RAG search, SSRF-guarded fetch, and static code analyzer.
+- **Phase 16**: Extensible Domain Intelligence (`src/domains.ts`) supporting runtime registration and mandatory oversight flags.
+- **Phase 17**: Marketplace 2.0 (`src/marketplace.ts`) with SHA-256 manifest digests, security review gates, installs, and ratings.
+- **Phase 18**: Scoped Memory Intelligence (`src/memory.ts`) across `task`, `session`, `agent`, `project`, `organizational`, and `long_term` scopes with TTL retention.
+- **Phase 19**: TypeScript (`sdk/iuin-client.ts`) & Python (`sdk/iuin_sdk.py`) SDKs + `/openapi.json` + `/v2/*` alias.
+- **Phase 20–22**: Control Center dashboard tabs, RBAC API keys, HMAC-SHA256 UICP signing, prompt-injection defense, live metrics (`/v1/metrics`), and JSON backup export (`/v1/admin/backup`).
 
-## Limitations
+## Scope & Honest Boundaries
 
-- Domain outputs are conceptual prototypes (not certified designs)
-- Workers are in-process simulations (not real remote GPU cluster)
-- Marketplace is local catalog (not public network)
-- All claims remain **UNVERIFIED**
-
-## Brand
-
-Cloud Dynasty · IUIN  
-Built on Vision. United by Purpose. Defined by Infinity.
-
-
-## Phase 8.1 — Infrastructure Foundation (implemented)
-
-This increment hardens the existing prototype without replacing Phases 1–7:
-
-- Environment-driven API-key configuration; no hardcoded development secret.
-- Optional local-development authentication and fail-closed API-key enforcement when `REQUIRE_API_KEY=true`.
-- Configurable CORS origins (set `CORS_ORIGINS` as a JSON array).
-- `/ready` process-readiness endpoint (does not yet claim database or queue readiness).
-- Non-root Docker runtime, read-only container filesystem, dropped Linux capabilities, and a container healthcheck.
-- `.dockerignore` and updated `.env.example`.
-
-### Local configuration
-
-Copy `.env.example` to `.env` for local configuration. For a shared deployment, set a strong unique `API_KEY`, set `REQUIRE_API_KEY=true`, and restrict `CORS_ORIGINS` to trusted frontend origins. Never commit `.env`.
-
-### Phase 8.1 scope boundary
-
-PostgreSQL persistence, Redis/message broker, migrations, remote worker agents, TLS/ingress, and production identity/RBAC are not implemented in this increment. They require dedicated follow-on milestones and integration tests. Worker pool and knowledge store remain in-process prototype implementations.
+- **Persistence**: Uses embedded SQLite WAL (`data/iuin.sqlite`) out of the box; configure external PostgreSQL/Redis clusters when scaling horizontally across multiple server hosts.
+- **Simulated vs. Remote Workers**: Default local workers run in-process; remote workers connect via the authenticated `/v1/workers/:id/lease` HTTP queue protocol.
+- **Verification**: All AI claims start `UNVERIFIED` until human expert review or verified evidence attachment.

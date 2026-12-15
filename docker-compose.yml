@@ -2,24 +2,28 @@ services:
   iuin-core:
     build: .
     ports:
-      - "8000:8000"
+      - "3000:3000"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       MOCK_MODE: ${MOCK_MODE:-true}
       REQUIRE_API_KEY: ${REQUIRE_API_KEY:-false}
       API_KEY: ${API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000"]}
+      IUIN_DB_PATH: /app/data/iuin.sqlite
+    volumes:
+      - iuin_data:/app/data
     restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  iuin_data:

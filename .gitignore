@@ -16,3 +16,5 @@ build/
 .idea/
 .vscode/
 node_modules/
+data/
+*.sqlite*

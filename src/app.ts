@@ -1,0 +1,1085 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import { getSettings } from './config.js';
+import {
+  getNodeRegistry,
+  getCapabilityRegistry,
+  FIVE_DEPARTMENTS,
+  GOVERNANCE_OFFICES,
+  TWELVE_TECHNICAL_LAYERS,
+  UICP_MODULES,
+  getAuditLog,
+} from './registry.js';
+import { validateEnvelope, createTaskRequest, signEnvelope } from './uicp.js';
+import { getAgentRouter } from './agents.js';
+import { getKnowledgeStore } from './knowledge.js';
+import { getDomainRouter } from './domains.js';
+import { getWorkerPool, getScheduler } from './distributed.js';
+import { getMarketplace } from './marketplace.js';
+import { getModelHub } from './modelHub.js';
+import { getWorkflowEngine } from './workflows.js';
+import { getToolRegistry } from './tools.js';
+import { getMemoryManager, MemoryScope } from './memory.js';
+import {
+  runCollaborativeTask,
+  listTasks,
+  getTask,
+  updateTaskReport,
+  cancelTask,
+} from './orchestrator.js';
+import { generateReportDocx, generateReportPdf } from './exporter.js';
+import { isGeminiConfigured } from './gemini.js';
+import { renderDashboardHtml } from './ui.js';
+import {
+  rbacGuard,
+  issueApiKey,
+  listApiKeys,
+  revokeApiKey,
+  detectPromptInjection,
+  RbacRole,
+} from './security.js';
+import { getStorageStatus, exportDatabaseBackupSnapshot } from './storage.js';
+import { observabilityMiddleware, getMetricsSnapshot } from './observability.js';
+import { NodeType, NodeStatus, ListingType, VerificationStatus } from './types.js';
+
+function buildOpenApiSpec(version: string) {
+  return {
+    openapi: '3.0.2',
+    info: {
+      title: 'IUIN Core — Cloud Dynasty',
+      description: 'Infinity Universal Intelligence Network · Core API (Phases 1–22)',
+      version,
+    },
+    paths: {
+      '/health': { get: { summary: 'System Health', responses: { '200': { description: 'Healthy' } } } },
+      '/ready': { get: { summary: 'Readiness & Storage Check', responses: { '200': { description: 'Ready' } } } },
+      '/v1/tasks': {
+        get: { summary: 'List collaborative task history', responses: { '200': { description: 'Task list' } } },
+        post: { summary: 'Execute collaborative task (supports Idempotency-Key)', responses: { '200': { description: 'Task response' } } },
+      },
+      '/v1/tasks/{task_id}': { get: { summary: 'Get collaborative task report', responses: { '200': { description: 'Task report' } } } },
+      '/v1/tasks/{task_id}/export/docx': { get: { summary: 'Download collaborative task report as DOCX', responses: { '200': { description: 'DOCX file' } } } },
+      '/v1/tasks/{task_id}/export/pdf': { get: { summary: 'Download collaborative task report as PDF', responses: { '200': { description: 'PDF file' } } } },
+      '/v1/models': {
+        get: { summary: 'List Model Hub providers & health telemetry', responses: { '200': { description: 'Models' } } },
+        post: { summary: 'Register AI model provider', responses: { '200': { description: 'Registered model' } } },
+      },
+      '/v1/models/select': { post: { summary: 'Select optimal models by quality/latency/cost strategy', responses: { '200': { description: 'Selected models' } } } },
+      '/v1/models/{model_id}/benchmark': { post: { summary: 'Benchmark & probe model health', responses: { '200': { description: 'Benchmark result' } } } },
+      '/v1/agents': {
+        get: { summary: 'List 10+ specialized agents', responses: { '200': { description: 'Agents' } } },
+        post: { summary: 'Register custom specialized agent', responses: { '200': { description: 'Agent' } } },
+      },
+      '/v1/agents/{agent_id}/run': { post: { summary: 'Execute a specific agent with task payload', responses: { '200': { description: 'Agent output' } } } },
+      '/v1/workflows': {
+        get: { summary: 'List autonomous DAG workflows', responses: { '200': { description: 'Workflows' } } },
+        post: { summary: 'Create and start autonomous DAG workflow', responses: { '200': { description: 'Workflow' } } },
+      },
+      '/v1/workflows/{workflow_id}/approve': { post: { summary: 'Approve human workflow gate and resume DAG', responses: { '200': { description: 'Updated workflow' } } } },
+      '/v1/knowledge/semantic': { get: { summary: 'Vector cosine semantic RAG search', responses: { '200': { description: 'Ranked hits' } } } },
+      '/v1/knowledge/ingest-document': { post: { summary: 'Chunk & vector-index text document', responses: { '200': { description: 'Ingested chunks' } } } },
+      '/v1/knowledge/ingest-url': { post: { summary: 'SSRF-guarded URL knowledge ingestion', responses: { '200': { description: 'Ingested chunks' } } } },
+      '/v1/knowledge/graph': { get: { summary: 'Knowledge graph triples snapshot', responses: { '200': { description: 'Graph' } } } },
+      '/v1/tools': { get: { summary: 'List sandboxed plugin tools', responses: { '200': { description: 'Tools' } } } },
+      '/v1/tools/{tool_id}/execute': { post: { summary: 'Execute schema-validated tool', responses: { '200': { description: 'Tool output' } } } },
+      '/v1/workers/jobs': {
+        get: { summary: 'List remote worker queue jobs', responses: { '200': { description: 'Jobs' } } },
+        post: { summary: 'Enqueue job for remote worker lease', responses: { '200': { description: 'Enqueued job' } } },
+      },
+      '/v1/workers/{worker_id}/lease': { post: { summary: 'Lease next queued job for worker', responses: { '200': { description: 'Leased job or empty' } } } },
+      '/v1/workers/{worker_id}/complete': { post: { summary: 'Complete or fail leased worker job', responses: { '200': { description: 'Updated job' } } } },
+      '/v1/memory': {
+        get: { summary: 'Query scoped memory intelligence', responses: { '200': { description: 'Memory entries' } } },
+        post: { summary: 'Store scoped memory with optional TTL', responses: { '200': { description: 'Memory entry' } } },
+      },
+      '/v1/marketplace': { get: { summary: 'List Marketplace 2.0 catalog', responses: { '200': { description: 'Listings' } } } },
+      '/v1/marketplace/{listing_id}/install': { post: { summary: 'Install security-reviewed marketplace item', responses: { '200': { description: 'Install record' } } } },
+      '/v1/security/keys': {
+        get: { summary: 'List RBAC API keys (hashes excluded)', responses: { '200': { description: 'Key metadata' } } },
+        post: { summary: 'Issue scoped RBAC API key', responses: { '200': { description: 'Issued key' } } },
+      },
+      '/v1/metrics': { get: { summary: 'Observability & storage metrics snapshot', responses: { '200': { description: 'Metrics' } } } },
+      '/v1/admin/backup': { get: { summary: 'Export JSON backup snapshot of persistent SQLite state', responses: { '200': { description: 'Backup JSON' } } } },
+    },
+  };
+}
+
+export function createApp() {
+  const settings = getSettings();
+  const app = express();
+  app.set('trust proxy', 1);
+
+  // Security headers (iframe-compatible for AI Studio preview)
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      frameguard: false,
+      crossOriginResourcePolicy: false,
+    })
+  );
+
+  // Safe CORS policy: never combine wildcard '*' with credentials: true
+  const hasWildcardCors = settings.cors_origins.includes('*');
+  app.use(
+    cors({
+      origin: hasWildcardCors ? true : settings.cors_origins,
+      credentials: !hasWildcardCors,
+    })
+  );
+
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+  app.use(observabilityMiddleware);
+
+  // API v2 compatibility alias -> rewrite /v2/* to /v1/* cleanly
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.url.startsWith('/v2/')) {
+      req.url = '/v1/' + req.url.slice(4);
+    }
+    next();
+  });
+
+  if (process.env.NODE_ENV !== 'test') {
+    const apiLimiter = rateLimit({
+      windowMs: 60 * 1000,
+      max: 240,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { detail: 'Too many requests; rate limit exceeded' },
+    });
+    app.use('/v1', apiLimiter);
+  }
+
+  // ---------- System & Observability Endpoints ----------
+
+  app.get('/health', (_req: Request, res: Response) => {
+    res.json({
+      status: 'healthy',
+      version: settings.version,
+      brand: settings.brand_name,
+      project: settings.project_name,
+      mock_mode: settings.mock_mode,
+      gemini_configured: isGeminiConfigured(),
+      phases_active: [
+        '1-models',
+        '2-nodes-uicp',
+        '3-agents',
+        '4-knowledge',
+        '5-domains',
+        '6-distributed',
+        '7-marketplace',
+        '8-persistence-security',
+        '9-model-hub',
+        '10-multi-agent',
+        '11-workflows',
+        '12-vector-rag',
+        '13-verification',
+        '14-worker-leases',
+        '15-tools',
+        '16-domains-extensible',
+        '17-marketplace-v2',
+        '18-memory-intelligence',
+        '19-sdks-openapi',
+        '20-control-center',
+        '21-rbac-signing',
+        '22-observability-backup',
+        'uamie-1.0',
+      ],
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/ready', (_req: Request, res: Response) => {
+    let storageOk = false;
+    let storageDetail: any = null;
+    try {
+      storageDetail = getStorageStatus();
+      storageOk = true;
+    } catch (err: any) {
+      storageDetail = { error: err.message };
+    }
+    res.status(storageOk ? 200 : 503).json({
+      status: storageOk ? 'ready' : 'degraded',
+      version: settings.version,
+      environment: settings.environment,
+      mock_mode: settings.mock_mode,
+      gemini_configured: isGeminiConfigured(),
+      authentication_required: settings.require_api_key,
+      checks: { application: 'ok', sqlite_storage: storageOk ? 'ok' : 'error' },
+      storage: storageDetail,
+    });
+  });
+
+  app.get('/openapi.json', (_req: Request, res: Response) => {
+    res.json(buildOpenApiSpec(settings.version));
+  });
+
+  app.get('/', (req: Request, res: Response) => {
+    const accept = req.headers.accept || '';
+    const wantsJson =
+      req.query.format === 'json' ||
+      (accept.includes('application/json') && !accept.includes('text/html') && !accept.includes('*/*'));
+    if (!wantsJson) {
+      return res.type('html').send(renderDashboardHtml());
+    }
+    res.json({
+      project: settings.project_name,
+      abbr: settings.project_abbr,
+      brand: settings.brand_name,
+      tagline: settings.tagline,
+      version: settings.version,
+      phases: '1-22',
+      docs: '/docs',
+      openapi: '/openapi.json',
+      health: '/health',
+    });
+  });
+
+  app.get('/console', (_req: Request, res: Response) => {
+    res.type('html').send(renderDashboardHtml());
+  });
+
+  app.get('/favicon.ico', (_req: Request, res: Response) => {
+    res.status(204).end();
+  });
+
+  app.get('/docs', (_req: Request, res: Response) => {
+    const docsHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <title>IUIN Core API Documentation</title>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+  <style>body { margin: 0; background: #fafafa; }</style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    SwaggerUIBundle({ dom_id: '#swagger-ui', url: '/openapi.json' });
+  </script>
+</body>
+</html>`;
+    res.type('html').send(docsHtml);
+  });
+
+  app.get('/v1/metrics', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getMetricsSnapshot());
+  });
+
+  app.get('/v1/storage/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getStorageStatus());
+  });
+
+  app.get('/v1/admin/backup', rbacGuard('admin'), (req: Request, res: Response) => {
+    const snapshot = exportDatabaseBackupSnapshot();
+    getAuditLog().record(req.auth?.actor_id || 'admin', 'BACKUP_EXPORTED', 'sqlite', 'Exported system backup snapshot');
+    res.json(snapshot);
+  });
+
+  // ---------- Phase 1 & UAMIE: Tasks ----------
+
+  const taskSchema = z.object({
+    title: z.string().min(1).max(300),
+    question: z.string().min(1).max(8000),
+    context: z.string().max(5000).optional(),
+    constraints: z.array(z.string().max(300)).max(25).optional(),
+    professions: z.array(z.string().max(120)).max(20).optional(),
+    additional_requirements: z.string().max(3000).optional(),
+    available_resources: z.string().max(3000).optional(),
+    execution_mode: z.enum(['gemini', 'mock', 'external']).optional(),
+    enable_uamie: z.boolean().optional(),
+    output_format: z.string().max(80).optional(),
+    use_agents: z.boolean().optional(),
+    ingest_knowledge: z.boolean().optional(),
+    use_domains: z.boolean().optional(),
+    use_distributed: z.boolean().optional(),
+    idempotency_key: z.string().max(128).optional(),
+  });
+
+  app.get('/v1/tasks', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(listTasks());
+  });
+
+  app.get('/v1/tasks/:task_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const report = getTask(req.params.task_id);
+    if (!report) return res.status(404).json({ detail: 'Task not found' });
+    res.json({ task_id: report.task_id, status: report.status, report });
+  });
+
+  app.post('/v1/tasks/:task_id/cancel', rbacGuard('operator'), (req: Request, res: Response) => {
+    const updated = cancelTask(req.params.task_id);
+    if (!updated) return res.status(404).json({ detail: 'Task not found' });
+    res.json({ task_id: updated.task_id, status: updated.status, report: updated });
+  });
+
+  app.get('/v1/tasks/:task_id/export/docx', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    try {
+      const report = getTask(req.params.task_id);
+      if (!report) return res.status(404).json({ detail: 'Task not found' });
+      const buffer = await generateReportDocx(report);
+      getAuditLog().record('tool-docgen-001', 'EXPORT_DOCX', report.task_id, `Generated DOCX deliverable (${buffer.length} bytes)`);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.docx"`);
+      res.send(buffer);
+    } catch (err: any) {
+      res.status(500).json({ detail: err.message || String(err) });
+    }
+  });
+
+  app.get('/v1/tasks/:task_id/export/pdf', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    try {
+      const report = getTask(req.params.task_id);
+      if (!report) return res.status(404).json({ detail: 'Task not found' });
+      const buffer = await generateReportPdf(report);
+      getAuditLog().record('tool-docgen-001', 'EXPORT_PDF', report.task_id, `Generated PDF deliverable (${buffer.length} bytes)`);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="IUIN-Report-${report.task_id}.pdf"`);
+      res.send(buffer);
+    } catch (err: any) {
+      res.status(500).json({ detail: err.message || String(err) });
+    }
+  });
+
+  app.post('/v1/tasks', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const parsed = taskSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        detail: 'Invalid task payload',
+        errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
+      });
+    }
+    try {
+      const body = parsed.data;
+      const idempotencyKey = (req.headers['idempotency-key'] as string | undefined) || body.idempotency_key || null;
+      const { report, deduplicated } = await runCollaborativeTask(
+        {
+          title: body.title,
+          question: body.question,
+          context: body.context,
+          constraints: body.constraints || [],
+          professions: body.professions || [],
+          additional_requirements: body.additional_requirements,
+          available_resources: body.available_resources,
+          execution_mode: body.execution_mode,
+          enable_uamie: body.enable_uamie !== false,
+          output_format: body.output_format || 'structured_research_report',
+          use_agents: body.use_agents !== false,
+          ingest_knowledge: body.ingest_knowledge !== false,
+          use_domains: body.use_domains !== false,
+          use_distributed: body.use_distributed !== false,
+        },
+        idempotencyKey
+      );
+      res.json({
+        task_id: report.task_id,
+        status: report.status,
+        deduplicated,
+        message: deduplicated
+          ? 'Returned deduplicated task report for Idempotency-Key.'
+          : 'Collaborative task completed (IUIN Core + UAMIE v1.0). Review verification notes carefully.',
+        report,
+      });
+    } catch (err: any) {
+      const statusCode = err?.status || (String(err?.message || '').includes('GEMINI_API_KEY') ? 400 : 500);
+      res.status(statusCode).json({ detail: err.message || String(err) });
+    }
+  });
+
+  // ---------- Phase 9: Universal AI Model Hub ----------
+
+  app.get('/v1/models', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const hub = getModelHub();
+    res.json(
+      hub.list({
+        provider: req.query.provider as any,
+        capability: req.query.capability as string | undefined,
+      })
+    );
+  });
+
+  app.post('/v1/models', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      display_name: z.string().min(2).max(120),
+      provider: z.enum(['gemini', 'openai_compatible', 'ollama', 'mock']),
+      model_name: z.string().min(1).max(120),
+      node_id: z.string().max(80).optional(),
+      base_url: z.string().url().optional(),
+      capabilities: z.array(z.string()).optional(),
+      cost_per_1k_tokens: z.number().min(0).optional(),
+      quality_score: z.number().min(0).max(1).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    try {
+      const created = getModelHub().register(parsed.data);
+      res.json(created);
+    } catch (err: any) {
+      res.status(400).json({ detail: err.message });
+    }
+  });
+
+  app.post('/v1/models/select', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    const selected = getModelHub().selectModels({
+      strategy: body.strategy || 'balanced',
+      capability: body.capability,
+      count: body.count,
+    });
+    res.json({ strategy: body.strategy || 'balanced', models: selected });
+  });
+
+  app.post('/v1/models/:model_id/benchmark', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      const bench = await getModelHub().benchmark(req.params.model_id);
+      res.json(bench);
+    } catch (err: any) {
+      res.status(404).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 2 & 21: Node Registry, UICP & Security ----------
+
+  app.get('/v1/nodes', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const reg = getNodeRegistry();
+    res.json(
+      reg.list({
+        node_type: req.query.node_type as NodeType | undefined,
+        capability: req.query.capability as string | undefined,
+      })
+    );
+  });
+
+  app.post('/v1/nodes', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.name) return res.status(400).json({ detail: 'Node name is required' });
+    const nodeType = body.node_type || NodeType.AI_MODEL;
+    if (!Object.values(NodeType).includes(nodeType)) {
+      return res.status(400).json({ detail: `Invalid node_type. Allowed: ${Object.values(NodeType).join(', ')}` });
+    }
+    res.json(
+      getNodeRegistry().register({
+        name: body.name,
+        node_type: nodeType,
+        version: body.version || '1.0.0',
+        description: body.description || '',
+        capabilities: body.capabilities || [],
+        endpoints: body.endpoints || {},
+      })
+    );
+  });
+
+  app.get('/v1/nodes/:node_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const node = getNodeRegistry().get(req.params.node_id);
+    if (!node) return res.status(404).json({ detail: 'Node not found' });
+    res.json(node);
+  });
+
+  app.patch('/v1/nodes/:node_id', rbacGuard('operator'), (req: Request, res: Response) => {
+    const nextStatus = String(req.body?.status || '').toLowerCase() as NodeStatus;
+    if (!Object.values(NodeStatus).includes(nextStatus)) {
+      return res.status(400).json({ detail: `Invalid status. Allowed: ${Object.values(NodeStatus).join(', ')}` });
+    }
+    const updated = getNodeRegistry().updateStatus(req.params.node_id, nextStatus, req.auth?.actor_id || 'human-expert-001');
+    if (!updated) return res.status(404).json({ detail: 'Node not found' });
+    res.json(updated);
+  });
+
+  app.delete('/v1/nodes/:node_id', rbacGuard('admin'), (req: Request, res: Response) => {
+    const removed = getNodeRegistry().remove(req.params.node_id, req.auth?.actor_id || 'human-expert-001');
+    if (!removed) return res.status(404).json({ detail: 'Node not found' });
+    res.json({ deleted: true, node_id: req.params.node_id });
+  });
+
+  app.post('/v1/nodes/:node_id/heartbeat', rbacGuard('node'), (req: Request, res: Response) => {
+    const node = getNodeRegistry().heartbeat(req.params.node_id);
+    if (!node) return res.status(404).json({ detail: 'Node not found' });
+    res.json({ node_id: node.node_id, status: node.status, last_heartbeat: node.last_heartbeat || '' });
+  });
+
+  app.get('/v1/network', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    getDomainRouter();
+    res.json(getNodeRegistry().getGraphSnapshot());
+  });
+
+  app.get('/v1/departments', rbacGuard('readonly'), (_req: Request, res: Response) => res.json(FIVE_DEPARTMENTS));
+
+  app.get('/v1/blueprint', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json({
+      version: '2.0',
+      departments: FIVE_DEPARTMENTS,
+      governance_offices: GOVERNANCE_OFFICES,
+      technical_layers: TWELVE_TECHNICAL_LAYERS,
+      uicp_modules: UICP_MODULES,
+    });
+  });
+
+  app.get('/v1/audit', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+    res.json(getAuditLog().list(limit));
+  });
+
+  app.get('/v1/connections', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(getNodeRegistry().listConnections(req.query.node_id as string | undefined));
+  });
+
+  app.post('/v1/connections', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.source_node_id || !body.target_node_id) {
+      return res.status(400).json({ detail: 'source_node_id and target_node_id are required' });
+    }
+    const conn = getNodeRegistry().connect(
+      body.source_node_id,
+      body.target_node_id,
+      body.relation_type || 'collaborates_with',
+      Array.isArray(body.permissions) ? body.permissions : ['execute', 'submit_result', 'read_evidence']
+    );
+    if (!conn) return res.status(404).json({ detail: 'Source or target node not found' });
+    res.json(conn);
+  });
+
+  app.delete('/v1/connections/:connection_id', rbacGuard('admin'), (req: Request, res: Response) => {
+    const removed = getNodeRegistry().disconnect(req.params.connection_id);
+    if (!removed) return res.status(404).json({ detail: 'Connection not found' });
+    res.json({ deleted: true, connection_id: req.params.connection_id });
+  });
+
+  app.get('/v1/capabilities', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getCapabilityRegistry().list());
+  });
+
+  app.post('/v1/uicp/validate', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    const message = body.message || body;
+    res.json(
+      validateEnvelope(message, {
+        checkReplay: body.check_replay === true,
+        verifySignature: body.verify_signature === true,
+      })
+    );
+  });
+
+  app.post('/v1/uicp/sign', rbacGuard('operator'), (req: Request, res: Response) => {
+    const msg = req.body?.message || req.body;
+    const baseCheck = validateEnvelope(msg);
+    if (!baseCheck.valid) return res.status(400).json(baseCheck);
+    res.json(signEnvelope(msg));
+  });
+
+  app.post('/v1/uicp/task-request', rbacGuard('operator'), (req: Request, res: Response) => {
+    const title = (req.query.title as string) || req.body?.title || 'Default Title';
+    const description = (req.query.description as string) || req.body?.description || 'Default Description';
+    const sourceNodeId = (req.query.source_node_id as string) || req.body?.source_node_id || 'node-user-001';
+    const targetNodeId = (req.query.target_node_id as string) || req.body?.target_node_id || null;
+    res.json(createTaskRequest(sourceNodeId, targetNodeId, title, description));
+  });
+
+  // Phase 21: RBAC API Key Management & Prompt Injection Scanner
+  app.get('/v1/security/keys', rbacGuard('admin'), (_req: Request, res: Response) => {
+    res.json(listApiKeys());
+  });
+
+  app.post('/v1/security/keys', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      role: z.enum(['admin', 'operator', 'reviewer', 'node', 'readonly']),
+      label: z.string().min(2).max(80),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'Valid role and label required' });
+    const issued = issueApiKey(parsed.data.role as RbacRole, parsed.data.label);
+    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_ISSUED', issued.key_id, `Role=${issued.role}`);
+    res.json(issued);
+  });
+
+  app.delete('/v1/security/keys/:key_id', rbacGuard('admin'), (req: Request, res: Response) => {
+    const ok = revokeApiKey(req.params.key_id);
+    if (!ok) return res.status(404).json({ detail: 'API key not found' });
+    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_REVOKED', req.params.key_id, 'Revoked key');
+    res.json({ revoked: true, key_id: req.params.key_id });
+  });
+
+  app.post('/v1/security/scan-prompt', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const text = String(req.body?.text || '');
+    res.json(detectPromptInjection(text));
+  });
+
+  // ---------- Phase 3 & 10: Agents ----------
+
+  app.get('/v1/agents', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getAgentRouter().listAgents());
+  });
+
+  app.post('/v1/agents', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      name: z.string().min(2).max(100),
+      role: z.string().min(2).max(200),
+      capabilities: z.array(z.string()).min(1),
+      allowed_tools: z.array(z.string()).optional(),
+      requires_human_gate: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const agent = getAgentRouter().registerAgent(parsed.data);
+    res.json({ agent_id: agent.agent_id, name: agent.name, role: agent.role, capabilities: agent.capabilities });
+  });
+
+  app.post('/v1/agents/plan', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const router = getAgentRouter();
+    const title = (req.query.title as string) || req.body?.title || 'Untitled';
+    const question = (req.query.question as string) || req.body?.question || '';
+    const constraints = Array.isArray(req.body?.constraints) ? req.body.constraints : [];
+    res.json(await router.runPlanning({ title, question, constraints }));
+  });
+
+  app.post('/v1/agents/research', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const title = (req.query.title as string) || req.body?.title || '';
+    const question = (req.query.question as string) || req.body?.question || '';
+    res.json(await getAgentRouter().runResearch({ title, question }));
+  });
+
+  app.post('/v1/agents/delegate', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      const { from_agent_id, to_agent_id, task } = req.body || {};
+      if (!from_agent_id || !to_agent_id) return res.status(400).json({ detail: 'from_agent_id and to_agent_id required' });
+      res.json(await getAgentRouter().delegate(from_agent_id, to_agent_id, task || {}));
+    } catch (err: any) {
+      res.status(404).json({ detail: err.message });
+    }
+  });
+
+  app.post('/v1/agents/:agent_id/run', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      res.json(await getAgentRouter().runAgent(req.params.agent_id, req.body || {}));
+    } catch (err: any) {
+      res.status(404).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 11: Autonomous Workflow Engine ----------
+
+  app.get('/v1/workflows', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getWorkflowEngine().list());
+  });
+
+  app.get('/v1/workflows/:workflow_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const wf = getWorkflowEngine().get(req.params.workflow_id);
+    if (!wf) return res.status(404).json({ detail: 'Workflow not found' });
+    res.json(wf);
+  });
+
+  app.post('/v1/workflows', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      title: z.string().min(2).max(200),
+      objective: z.string().min(2).max(4000),
+      require_human_approval: z.boolean().optional(),
+      auto_run: z.boolean().optional(),
+      custom_steps: z.array(z.any()).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    res.json(await getWorkflowEngine().createWorkflow(parsed.data));
+  });
+
+  app.post('/v1/workflows/:workflow_id/approve', rbacGuard('reviewer'), async (req: Request, res: Response) => {
+    try {
+      const stepId = req.body?.step_id || 'step-human-gate';
+      const reviewerId = req.body?.reviewer_id || req.auth?.actor_id || 'human-expert-001';
+      res.json(await getWorkflowEngine().approveStep(req.params.workflow_id, stepId, reviewerId));
+    } catch (err: any) {
+      res.status(400).json({ detail: err.message });
+    }
+  });
+
+  app.post('/v1/workflows/:workflow_id/resume', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      res.json(await getWorkflowEngine().executeReadyWaves(req.params.workflow_id));
+    } catch (err: any) {
+      res.status(404).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 4 & 12: Knowledge, Vector RAG & Verification ----------
+
+  app.post('/v1/knowledge', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.title) return res.status(400).json({ detail: 'Title is required' });
+    res.json(
+      getKnowledgeStore().ingest(
+        body.title,
+        body.content || '',
+        body.claims || [],
+        body.task_id,
+        'api',
+        body.domain || 'general',
+        { epistemicClass: body.epistemic_class || 'UNVERIFIED' }
+      )
+    );
+  });
+
+  app.post('/v1/knowledge/ingest-document', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      title: z.string().min(1).max(200),
+      text: z.string().min(10).max(50000),
+      domain: z.string().max(80).optional(),
+      chunk_size: z.number().int().min(200).max(2000).optional(),
+      source_uri: z.string().url().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    res.json(getKnowledgeStore().ingestDocument(parsed.data));
+  });
+
+  app.post('/v1/knowledge/ingest-url', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      url: z.string().url().max(500),
+      title: z.string().max(200).optional(),
+      domain: z.string().max(80).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'Valid http/https URL required' });
+    try {
+      const records = await getKnowledgeStore().ingestUrl(parsed.data);
+      res.json({ chunks_created: records.length, records });
+    } catch (err: any) {
+      res.status(400).json({ detail: err.message });
+    }
+  });
+
+  app.get('/v1/knowledge/semantic', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.status(400).json({ detail: 'Query parameter q is required' });
+    const topK = Math.min(20, Math.max(1, parseInt(String(req.query.top_k || '5'), 10) || 5));
+    res.json(getKnowledgeStore().semanticSearch(q, topK));
+  });
+
+  app.get('/v1/knowledge/graph', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getKnowledgeStore().buildKnowledgeGraphSnapshot());
+  });
+
+  app.get('/v1/knowledge', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const store = getKnowledgeStore();
+    const q = req.query.q as string | undefined;
+    if (q) return res.json(store.search(q));
+    res.json(store.list(req.query.domain as string | undefined));
+  });
+
+  app.get('/v1/knowledge/:record_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const store = getKnowledgeStore();
+    const record = store.get(req.params.record_id);
+    if (!record) return res.status(404).json({ detail: 'Knowledge record not found' });
+    res.json({ ...record, evidence: store.listEvidenceForRecord(record.record_id) });
+  });
+
+  app.post('/v1/knowledge/:record_id/verify', rbacGuard('reviewer'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    const status = String(body.status || VerificationStatus.HUMAN_REVIEWED).toUpperCase() as VerificationStatus;
+    if (!Object.values(VerificationStatus).includes(status)) {
+      return res.status(400).json({ detail: 'Invalid verification status' });
+    }
+    const updated = getKnowledgeStore().verifyRecord(
+      req.params.record_id,
+      status,
+      body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001',
+      body.review_notes || '',
+      body.source_uri
+    );
+    if (!updated) return res.status(404).json({ detail: 'Knowledge record not found' });
+    if (updated.task_id) {
+      const taskRep = getTask(updated.task_id);
+      if (taskRep) {
+        taskRep.human_review_status = status;
+        updateTaskReport(taskRep);
+      }
+    }
+    getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
+    res.json(updated);
+  });
+
+  app.post('/v1/evidence/:evidence_id/review', rbacGuard('reviewer'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    const status = String(body.status || VerificationStatus.SUPPORTED).toUpperCase() as VerificationStatus;
+    if (!Object.values(VerificationStatus).includes(status)) {
+      return res.status(400).json({ detail: 'Invalid verification status' });
+    }
+    const updated = getKnowledgeStore().reviewEvidence(
+      req.params.evidence_id,
+      status,
+      body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001',
+      body.note || '',
+      body.source_uri,
+      body.source_title
+    );
+    if (!updated) return res.status(404).json({ detail: 'Evidence record not found' });
+    getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'EVIDENCE_REVIEWED', req.params.evidence_id, `Marked ${status}`);
+    res.json(updated);
+  });
+
+  app.get('/v1/reproducibility', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getKnowledgeStore().listReproducibility());
+  });
+
+  app.get('/v1/reproducibility/:task_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const rec = getKnowledgeStore().getReproducibility(req.params.task_id);
+    if (!rec) return res.status(404).json({ detail: 'Reproducibility record not found' });
+    res.json(rec);
+  });
+
+  // ---------- Phase 15: Universal Tools ----------
+
+  app.get('/v1/tools', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getToolRegistry().list());
+  });
+
+  app.post('/v1/tools/:tool_id/execute', rbacGuard('operator'), async (req: Request, res: Response) => {
+    try {
+      const result = await getToolRegistry().execute(req.params.tool_id, req.body, req.auth?.actor_id || 'api-caller');
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 5 & 16: Domains ----------
+
+  app.get('/v1/domains', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(
+      getDomainRouter().listDomains().map((d) => ({
+        domain_id: d.domain_id,
+        key: d.key,
+        name: d.name,
+        team_tier: d.team_tier,
+        department: d.department,
+        specializations: d.specializations,
+        capabilities: d.capabilities,
+        requires_human_oversight: Boolean(d.requires_human_oversight),
+      }))
+    );
+  });
+
+  app.post('/v1/domains', rbacGuard('admin'), (req: Request, res: Response) => {
+    const schema = z.object({
+      key: z.string().min(2).max(60),
+      name: z.string().min(2).max(120),
+      department: z.string().min(2).max(120),
+      specializations: z.array(z.string()).min(1),
+      keywords: z.array(z.string()).min(1),
+      related_domains: z.array(z.string()).optional(),
+      requires_human_oversight: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    const d = getDomainRouter().registerDomain(parsed.data);
+    res.json({ domain_id: d.domain_id, key: d.key, name: d.name, department: d.department });
+  });
+
+  app.post('/v1/domains/:domain_key/run', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const title = (req.query.title as string) || req.body?.title || '';
+    const question = (req.query.question as string) || req.body?.question || '';
+    const context = (req.query.context as string) || req.body?.context || '';
+    res.json(await getDomainRouter().runDomain(req.params.domain_key, { title, question, context }));
+  });
+
+  // ---------- Phase 6 & 14: Distributed Workers & Remote Leases ----------
+
+  app.get('/v1/workers', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getWorkerPool().list());
+  });
+
+  app.get('/v1/workers/summary', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getWorkerPool().resourceSummary());
+  });
+
+  app.post('/v1/workers/register', rbacGuard('operator'), (req: Request, res: Response) => {
+    const name = (req.query.name as string) || req.body?.name;
+    if (!name) return res.status(400).json({ detail: 'name is required' });
+    const worker = getWorkerPool().register({
+      name,
+      region: (req.query.region as string) || req.body?.region || 'remote',
+      cpu_cores: parseInt(String(req.query.cpu_cores || req.body?.cpu_cores || '4'), 10),
+      memory_gb: parseFloat(String(req.query.memory_gb || req.body?.memory_gb || '8.0')),
+      has_gpu: req.query.has_gpu === 'true' || req.body?.has_gpu === true,
+      gpu_memory_gb: parseFloat(String(req.query.gpu_memory_gb || req.body?.gpu_memory_gb || '0.0')),
+    });
+    res.json(worker);
+  });
+
+  app.post('/v1/workers/:worker_id/heartbeat', rbacGuard('node'), (req: Request, res: Response) => {
+    const updated = getWorkerPool().heartbeat(req.params.worker_id);
+    if (!updated) return res.status(404).json({ detail: 'Worker not found' });
+    res.json(updated);
+  });
+
+  app.get('/v1/workers/jobs', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getScheduler().listJobs());
+  });
+
+  app.post('/v1/workers/jobs', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.task_id || !body.job_type) return res.status(400).json({ detail: 'task_id and job_type required' });
+    res.json(
+      getScheduler().enqueueRemoteJob({
+        task_id: body.task_id,
+        job_type: body.job_type,
+        payload: body.payload || {},
+        require_gpu: body.require_gpu === true,
+      })
+    );
+  });
+
+  app.post('/v1/workers/:worker_id/lease', rbacGuard('node'), (req: Request, res: Response) => {
+    const leaseSeconds = Math.min(600, Math.max(10, Number(req.body?.lease_seconds || 120)));
+    const job = getScheduler().leaseNextJob(req.params.worker_id, leaseSeconds);
+    if (!job) return res.json({ leased: false, job: null });
+    res.json({ leased: true, job });
+  });
+
+  app.post('/v1/workers/:worker_id/complete', rbacGuard('node'), (req: Request, res: Response) => {
+    try {
+      const { job_id, success, result, error } = req.body || {};
+      if (!job_id) return res.status(400).json({ detail: 'job_id is required' });
+      const updated = getScheduler().completeLeasedJob(req.params.worker_id, job_id, {
+        success: success !== false,
+        result,
+        error,
+      });
+      if (!updated) return res.status(404).json({ detail: 'Job not found' });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(403).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 7 & 17: Marketplace 2.0 ----------
+
+  app.get('/v1/marketplace', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const mkt = getMarketplace();
+    const q = req.query.q as string | undefined;
+    const listingType = req.query.listing_type as ListingType | undefined;
+    if (q) return res.json(mkt.search(q));
+    if (listingType) return res.json(mkt.list({ listing_type: listingType }));
+    res.json(mkt.list());
+  });
+
+  app.get('/v1/marketplace/installs', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getMarketplace().listInstalls());
+  });
+
+  app.get('/v1/marketplace/:listing_id', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const item = getMarketplace().get(req.params.listing_id);
+    if (!item) return res.status(404).json({ detail: 'Listing not found' });
+    res.json(item);
+  });
+
+  app.post('/v1/marketplace', rbacGuard('operator'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (!body.name) return res.status(400).json({ detail: 'name is required' });
+    const listingType = (body.listing_type || ListingType.AGENT) as ListingType;
+    if (!Object.values(ListingType).includes(listingType)) {
+      return res.status(400).json({ detail: 'Invalid listing_type' });
+    }
+    const item = getMarketplace().publish({
+      name: body.name,
+      listing_type: listingType,
+      version: body.version || '0.1.0',
+      description: body.description || '',
+      capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
+      publisher: body.publisher || 'community',
+      license: body.license || 'Apache-2.0',
+      metadata: { dependencies: Array.isArray(body.dependencies) ? body.dependencies : [] },
+    });
+    getAuditLog().record(item.publisher, 'MARKETPLACE_PUBLISHED', item.listing_id, `Published ${item.listing_type} '${item.name}'`);
+    res.json(item);
+  });
+
+  app.post('/v1/marketplace/:listing_id/review', rbacGuard('reviewer'), (req: Request, res: Response) => {
+    const decision = req.body?.decision;
+    if (!['passed', 'rejected', 'pending'].includes(decision)) {
+      return res.status(400).json({ detail: 'decision must be passed, rejected, or pending' });
+    }
+    const updated = getMarketplace().reviewSecurity(req.params.listing_id, decision, req.auth?.actor_id || 'reviewer');
+    if (!updated) return res.status(404).json({ detail: 'Listing not found' });
+    res.json(updated);
+  });
+
+  app.post('/v1/marketplace/:listing_id/install', rbacGuard('operator'), (req: Request, res: Response) => {
+    try {
+      res.json(getMarketplace().installListing(req.params.listing_id, req.auth?.actor_id || 'operator'));
+    } catch (err: any) {
+      res.status(400).json({ detail: err.message });
+    }
+  });
+
+  app.delete('/v1/marketplace/:listing_id/install', rbacGuard('operator'), (req: Request, res: Response) => {
+    const removed = getMarketplace().uninstallListing(req.params.listing_id, req.auth?.actor_id || 'operator');
+    if (!removed) return res.status(404).json({ detail: 'Install record not found' });
+    res.json({ uninstalled: true, listing_id: req.params.listing_id });
+  });
+
+  app.get('/v1/marketplace/:listing_id/reviews', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(getMarketplace().listReviews(req.params.listing_id));
+  });
+
+  app.post('/v1/marketplace/:listing_id/reviews', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      rating: z.number().min(1).max(5),
+      comment: z.string().min(1).max(1000),
+      author: z.string().max(80).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: 'rating (1-5) and comment required' });
+    try {
+      res.json(getMarketplace().addReview(req.params.listing_id, parsed.data.rating, parsed.data.comment, parsed.data.author));
+    } catch (err: any) {
+      res.status(404).json({ detail: err.message });
+    }
+  });
+
+  // ---------- Phase 18: Scoped Memory Intelligence ----------
+
+  app.get('/v1/memory', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(
+      getMemoryManager().list({
+        scope: req.query.scope as MemoryScope | undefined,
+        owner_id: req.query.owner_id as string | undefined,
+        q: req.query.q as string | undefined,
+      })
+    );
+  });
+
+  app.post('/v1/memory', rbacGuard('operator'), (req: Request, res: Response) => {
+    const schema = z.object({
+      scope: z.enum(['task', 'session', 'agent', 'project', 'organizational', 'long_term']),
+      owner_id: z.string().min(1).max(100),
+      key_name: z.string().min(1).max(140),
+      value: z.any(),
+      provenance: z.string().max(200).optional(),
+      ttl_seconds: z.number().int().positive().nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    res.json(getMemoryManager().put(parsed.data));
+  });
+
+  app.delete('/v1/memory/:memory_id', rbacGuard('operator'), (req: Request, res: Response) => {
+    const deleted = getMemoryManager().delete(req.params.memory_id, req.auth?.actor_id || 'api');
+    if (!deleted) return res.status(404).json({ detail: 'Memory entry not found' });
+    res.json({ deleted: true, memory_id: req.params.memory_id });
+  });
+
+  // 404 Handler
+  app.use((req: Request, res: Response) => {
+    res.status(404).json({ detail: 'Not Found', path: req.path });
+  });
+
+  // Centralized Error Handler
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[IUIN Core Error]', err?.message || 'Unexpected error');
+    res.status(500).json({ detail: 'Internal Server Error' });
+  });
+
+  return app;
+}

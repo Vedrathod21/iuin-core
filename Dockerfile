@@ -1,24 +1,30 @@
-FROM python:3.11-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1 \\
-    PYTHONUNBUFFERED=1 \\
-    HOST=0.0.0.0 \\
-    PORT=8000
+FROM node:22-alpine AS builder
 
 WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \\
-    && useradd --create-home --uid 10001 appuser
-
-COPY app/ ./app/
+COPY package*.json ./
+RUN npm ci
+COPY tsconfig.json server.ts ./
+COPY src/ ./src/
 COPY sdk/ ./sdk/
+RUN npm run build
+
+FROM node:22-alpine AS runtime
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    DEFAULT_APP_PORT=3000 \
+    IUIN_DB_PATH=/app/data/iuin.sqlite
+
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev && addgroup -S appgroup && adduser -S -u 10001 -G appgroup appuser
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/sdk ./sdk
+RUN mkdir -p /app/data && chown -R appuser:appgroup /app
 
 USER 10001:10001
+EXPOSE 3000
 
-EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \\
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
-
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["node", "dist/server.js"]

@@ -7,10 +7,8 @@ import {
   DepartmentInfo,
   AuditEvent,
 } from './types.js';
-
-function generateId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).substring(2, 10)}`;
-}
+import { getDb } from './storage.js';
+import { secureId } from './security.js';
 
 export const FIVE_DEPARTMENTS: DepartmentInfo[] = [
   {
@@ -114,8 +112,6 @@ export const UICP_MODULES = [
 ];
 
 export class AuditLog {
-  private events: AuditEvent[] = [];
-
   record(
     actorNodeId: string,
     action: string,
@@ -124,7 +120,7 @@ export class AuditLog {
     classification: string = 'public'
   ): AuditEvent {
     const evt: AuditEvent = {
-      event_id: generateId('audit'),
+      event_id: secureId('audit'),
       actor_node_id: actorNodeId,
       action,
       target_id: targetId,
@@ -132,15 +128,19 @@ export class AuditLog {
       classification,
       timestamp: new Date().toISOString(),
     };
-    this.events.push(evt);
-    if (this.events.length > 500) {
-      this.events.shift();
-    }
+    const db = getDb();
+    db.prepare(
+      'INSERT INTO audit_events (event_id, data_json, timestamp) VALUES (?, ?, ?)'
+    ).run(evt.event_id, JSON.stringify(evt), evt.timestamp);
     return evt;
   }
 
   list(limit: number = 100): AuditEvent[] {
-    return this.events.slice(-limit).reverse();
+    const db = getDb();
+    const rows = db
+      .prepare('SELECT data_json FROM audit_events ORDER BY id DESC LIMIT ?')
+      .all(limit) as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json));
   }
 }
 
@@ -153,18 +153,34 @@ export function getAuditLog(): AuditLog {
 }
 
 export class NodeRegistry {
-  private nodes = new Map<string, NodeRecord>();
-  private connections = new Map<string, NodeConnection>();
-
   constructor() {
-    this.seedDefaultNodes();
-    this.seedDefaultConnections();
+    this.ensureSeeded();
+  }
+
+  private ensureSeeded() {
+    const db = getDb();
+    const existingCount = (db.prepare('SELECT COUNT(*) as c FROM nodes').get() as { c: number }).c;
+    if (existingCount === 0) {
+      this.seedDefaultNodes();
+      this.seedDefaultConnections();
+    }
+  }
+
+  private saveNode(node: NodeRecord) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO nodes (node_id, data_json, updated_at) VALUES (?, ?, ?)')
+      .run(node.node_id, JSON.stringify(node), node.updated_at);
+  }
+
+  private saveConnection(conn: NodeConnection) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO connections (connection_id, data_json, created_at) VALUES (?, ?, ?)')
+      .run(conn.connection_id, JSON.stringify(conn), conn.created_at);
   }
 
   private seedDefaultNodes() {
     const now = new Date().toISOString();
     const defaults: NodeRecord[] = [
-      // 1. AI Model Nodes (3 independent open-source model families)
       {
         node_id: 'model-a',
         name: 'Research Model Node A (Llama 3.2)',
@@ -173,7 +189,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Primary open-source research intelligence node (llama family)',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['scientific_research', 'logical_analysis', 'summarization'],
         endpoints: { health: '/health', tasks: '/v1/tasks' },
         metadata: { department: 'Research & Innovation Department' },
@@ -189,7 +205,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Secondary open-source research intelligence node (mistral family)',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['scientific_research', 'logical_analysis', 'summarization'],
         endpoints: { health: '/health', tasks: '/v1/tasks' },
         metadata: { department: 'Research & Innovation Department' },
@@ -205,7 +221,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Tertiary open-source research intelligence node (phi family)',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['scientific_research', 'logical_analysis', 'summarization'],
         endpoints: { health: '/health', tasks: '/v1/tasks' },
         metadata: { department: 'Research & Innovation Department' },
@@ -213,7 +229,6 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 2. AI Agent Nodes
       {
         node_id: 'agent-planning-001',
         name: 'Planning & Decomposition Agent',
@@ -222,7 +237,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Task decomposition, dependency graph & workflow routing agent',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['planning_agent', 'logical_analysis'],
         endpoints: { plan: '/v1/agents/plan' },
         metadata: { department: 'Production & Project Management Department' },
@@ -238,7 +253,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Structured research synthesis and risk extraction agent',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['research_agent', 'scientific_research'],
         endpoints: { research: '/v1/agents/research' },
         metadata: { department: 'Research & Innovation Department' },
@@ -246,7 +261,6 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 3. Human Expert Nodes
       {
         node_id: 'human-expert-001',
         name: 'Lead Systems Verification Expert',
@@ -255,7 +269,7 @@ export class NodeRegistry {
         owner_id: 'human-council',
         description: 'Human-in-the-loop safety, claim sign-off, and architectural reviewer',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['human_review', 'verification', 'safety_audit'],
         endpoints: { review: '/v1/knowledge' },
         metadata: { department: 'Testing, Safety & Quality Department', role: 'Principal Reviewer' },
@@ -271,7 +285,7 @@ export class NodeRegistry {
         owner_id: 'human-council',
         description: 'Human domain expert overseeing Interior, Cafe, and Logic Design teams',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['human_review', 'interior_design', 'cafe_design', 'logic_design'],
         endpoints: { review: '/v1/domains' },
         metadata: { department: 'Concept & Creative Design Department', role: 'Domain Lead' },
@@ -279,7 +293,6 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 4. Research Node
       {
         node_id: 'research-node-001',
         name: 'Cross-Model Comparison Engine',
@@ -288,7 +301,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Identifies agreements, unique insights, and contradictions across model nodes',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['cross_model_comparison', 'scientific_research'],
         endpoints: {},
         metadata: { department: 'Research & Innovation Department' },
@@ -296,16 +309,15 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 5. Tool Node
       {
         node_id: 'tool-uicp-001',
         name: 'UICP Protocol & Audit Tool',
         node_type: NodeType.TOOL,
-        version: '0.1.0',
+        version: '0.2.0',
         owner_id: 'system',
-        description: 'Envelope validator, task handoff formatter, and reproducibility hash generator',
+        description: 'Envelope validator, HMAC signer, replay guard, and reproducibility hash generator',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['uicp_validation', 'reproducibility_logging'],
         endpoints: { validate: '/v1/uicp/validate' },
         metadata: { department: 'Technical Engineering Department' },
@@ -313,16 +325,15 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 6. Computing Node
       {
         node_id: 'compute-pool-001',
         name: 'Distributed Compute Scheduler',
         node_type: NodeType.COMPUTE,
         version: '1.0.0',
         owner_id: 'system',
-        description: 'Allocates CPU/GPU workers with automatic retry & failure recovery',
+        description: 'Allocates CPU/GPU workers with queue leases, retries & failure recovery',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['distributed_scheduling', 'gpu_compute'],
         endpoints: { workers: '/v1/workers' },
         metadata: { department: 'Production & Project Management Department' },
@@ -330,16 +341,15 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 7. Knowledge Node
       {
         node_id: 'knowledge-001',
         name: 'Shared Knowledge & Evidence Graph',
         node_type: NodeType.KNOWLEDGE,
         version: '1.0.0',
         owner_id: 'system',
-        description: 'Shared institutional memory storing claims, citations, and provenance',
+        description: 'Persistent SQLite + vector-indexed institutional memory with evidence provenance',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['knowledge_ingest', 'evidence_tracking'],
         endpoints: { knowledge: '/v1/knowledge' },
         metadata: { department: 'Research & Innovation Department' },
@@ -347,16 +357,15 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 8. Verification Node
       {
         node_id: 'verification-001',
         name: 'Evidence & Claim Verification Engine',
         node_type: NodeType.VERIFICATION,
         version: '1.0.0',
         owner_id: 'system',
-        description: 'Tracks verification status and coordinates human expert sign-off',
+        description: 'Semantic alignment, contradiction detection, confidence calibration & human gate',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['verification', 'evidence_tracking'],
         endpoints: { verify: '/v1/knowledge' },
         metadata: { department: 'Testing, Safety & Quality Department' },
@@ -364,7 +373,6 @@ export class NodeRegistry {
         created_at: now,
         updated_at: now,
       },
-      // 9. UAMIE v1.0 Engine Nodes (Innovation, Simulation, Audit, Meta-Intelligence, Knowledge Graph, DocGen)
       {
         node_id: 'agent-innovation-001',
         name: 'UAMIE Innovation Lab Node',
@@ -373,7 +381,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Generates unconventional architectures, emerging tech synthesis, and proven vs experimental proposals',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['innovation_lab', 'scientific_research'],
         endpoints: { tasks: '/v1/tasks' },
         metadata: { department: 'Research & Innovation Department', engine: 'IUIN UAMIE v1.0' },
@@ -389,7 +397,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Evaluates normal, high-load, failure, and A-D architectural scenarios with explicit assumptions',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['simulation_lab', 'logical_analysis'],
         endpoints: { tasks: '/v1/tasks' },
         metadata: { department: 'Technical Engineering Department', engine: 'IUIN UAMIE v1.0' },
@@ -405,7 +413,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Challenges team assumptions across safety, security, cost, feasibility, and standards compliance',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['audit_intelligence', 'verification'],
         endpoints: { tasks: '/v1/tasks' },
         metadata: { department: 'Testing, Safety & Quality Department', engine: 'IUIN UAMIE v1.0' },
@@ -421,7 +429,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Discovers missing professions, optimizes parallel workflows, and checks cross-department compatibility',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['meta_intelligence', 'planning_agent'],
         endpoints: { tasks: '/v1/tasks' },
         metadata: { department: 'Production & Project Management Department', engine: 'IUIN UAMIE v1.0' },
@@ -437,9 +445,9 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Links professions, departments, technologies, tasks, claims, evidence, and architectural decisions',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['knowledge_graph', 'knowledge_ingest'],
-        endpoints: { knowledge: '/v1/knowledge' },
+        endpoints: { knowledge: '/v1/knowledge/graph' },
         metadata: { department: 'Research & Innovation Department', engine: 'IUIN UAMIE v1.0' },
         last_heartbeat: now,
         created_at: now,
@@ -453,7 +461,7 @@ export class NodeRegistry {
         owner_id: 'system',
         description: 'Compiles structured multi-department reports into downloadable DOCX and PDF deliverables',
         status: NodeStatus.ACTIVE,
-        protocol_versions: ['0.1'],
+        protocol_versions: ['0.1', '0.2'],
         capabilities: ['document_export', 'summarization'],
         endpoints: { export_docx: '/v1/tasks/{task_id}/export/docx', export_pdf: '/v1/tasks/{task_id}/export/pdf' },
         metadata: { department: 'Production & Project Management Department', engine: 'IUIN UAMIE v1.0' },
@@ -464,7 +472,7 @@ export class NodeRegistry {
     ];
 
     for (const node of defaults) {
-      this.nodes.set(node.node_id, node);
+      this.saveNode(node);
     }
   }
 
@@ -507,23 +515,24 @@ export class NodeRegistry {
     relationType: string = 'collaborates_with',
     permissions: string[] = ['execute', 'submit_result', 'read_evidence']
   ): NodeConnection | null {
-    if (!this.nodes.has(sourceNodeId) || !this.nodes.has(targetNodeId)) {
+    if (!this.get(sourceNodeId) || !this.get(targetNodeId)) {
       return null;
     }
-    // Check if connection already exists
-    for (const c of this.connections.values()) {
+
+    for (const c of this.listConnections()) {
       if (
         c.source_node_id === sourceNodeId &&
         c.target_node_id === targetNodeId &&
         c.relation_type === relationType
       ) {
         c.active = true;
+        this.saveConnection(c);
         return c;
       }
     }
 
     const conn: NodeConnection = {
-      connection_id: generateId('conn'),
+      connection_id: secureId('conn'),
       source_node_id: sourceNodeId,
       target_node_id: targetNodeId,
       relation_type: relationType,
@@ -532,22 +541,31 @@ export class NodeRegistry {
       active: true,
       created_at: new Date().toISOString(),
     };
-    this.connections.set(conn.connection_id, conn);
+    this.saveConnection(conn);
     getAuditLog().record(sourceNodeId, 'NODE_CONNECTED', targetNodeId, `Linked via ${relationType} (${conn.protocol})`);
     return conn;
   }
 
   disconnect(connectionId: string): boolean {
-    const existing = this.connections.get(connectionId);
-    const removed = this.connections.delete(connectionId);
-    if (removed && existing) {
+    const db = getDb();
+    const row = db
+      .prepare('SELECT data_json FROM connections WHERE connection_id = ?')
+      .get(connectionId) as { data_json: string } | undefined;
+    if (!row) return false;
+    const existing = JSON.parse(row.data_json) as NodeConnection;
+    const res = db.prepare('DELETE FROM connections WHERE connection_id = ?').run(connectionId);
+    if (res.changes > 0) {
       getAuditLog().record(existing.source_node_id, 'NODE_DISCONNECTED', existing.target_node_id, `Removed link ${connectionId}`);
+      return true;
     }
-    return removed;
+    return false;
   }
 
   listConnections(nodeId?: string): NodeConnection[] {
-    const all = Array.from(this.connections.values());
+    const rows = getDb()
+      .prepare('SELECT data_json FROM connections')
+      .all() as Array<{ data_json: string }>;
+    const all = rows.map((r) => JSON.parse(r.data_json) as NodeConnection);
     if (nodeId) {
       return all.filter((c) => c.source_node_id === nodeId || c.target_node_id === nodeId);
     }
@@ -556,7 +574,7 @@ export class NodeRegistry {
 
   register(data: Partial<NodeRecord> & { name: string; node_type: NodeType }): NodeRecord {
     const now = new Date().toISOString();
-    const nodeId = data.node_id || generateId('iuin-node');
+    const nodeId = data.node_id || secureId('iuin-node');
     const record: NodeRecord = {
       node_id: nodeId,
       name: data.name,
@@ -565,7 +583,7 @@ export class NodeRegistry {
       owner_id: data.owner_id || 'system',
       description: data.description || '',
       status: NodeStatus.ACTIVE,
-      protocol_versions: data.protocol_versions || ['0.1'],
+      protocol_versions: data.protocol_versions || ['0.1', '0.2'],
       capabilities: data.capabilities || [],
       endpoints: data.endpoints || {},
       metadata: data.metadata || {},
@@ -573,10 +591,9 @@ export class NodeRegistry {
       created_at: now,
       updated_at: now,
     };
-    this.nodes.set(nodeId, record);
+    this.saveNode(record);
     getAuditLog().record(record.owner_id, 'NODE_REGISTERED', nodeId, `Registered ${record.node_type} node '${record.name}'`);
 
-    // Auto-connect domain nodes to human-architect-001 & research-node-001
     if (record.node_type === NodeType.DOMAIN) {
       this.connect('agent-planning-001', record.node_id, 'domain_handoff');
       this.connect(record.node_id, 'human-architect-001', 'domain_review');
@@ -586,7 +603,10 @@ export class NodeRegistry {
   }
 
   get(nodeId: string): NodeRecord | undefined {
-    return this.nodes.get(nodeId);
+    const row = getDb()
+      .prepare('SELECT data_json FROM nodes WHERE node_id = ?')
+      .get(nodeId) as { data_json: string } | undefined;
+    return row ? (JSON.parse(row.data_json) as NodeRecord) : undefined;
   }
 
   list(filters?: {
@@ -594,7 +614,10 @@ export class NodeRegistry {
     status?: NodeStatus;
     capability?: string;
   }): NodeRecord[] {
-    let result = Array.from(this.nodes.values());
+    const rows = getDb()
+      .prepare('SELECT data_json FROM nodes')
+      .all() as Array<{ data_json: string }>;
+    let result = rows.map((r) => JSON.parse(r.data_json) as NodeRecord);
     if (filters?.node_type) {
       result = result.filter((n) => n.node_type === filters.node_type);
     }
@@ -608,7 +631,7 @@ export class NodeRegistry {
   }
 
   heartbeat(nodeId: string): NodeRecord | null {
-    const node = this.nodes.get(nodeId);
+    const node = this.get(nodeId);
     if (!node) return null;
     const now = new Date().toISOString();
     node.last_heartbeat = now;
@@ -616,30 +639,29 @@ export class NodeRegistry {
     if (node.status === NodeStatus.OFFLINE || node.status === NodeStatus.DEGRADED) {
       node.status = NodeStatus.ACTIVE;
     }
+    this.saveNode(node);
     return node;
   }
 
   updateStatus(nodeId: string, status: NodeStatus, actorId: string = 'system'): NodeRecord | null {
-    const node = this.nodes.get(nodeId);
+    const node = this.get(nodeId);
     if (!node) return null;
     const prev = node.status;
     node.status = status;
     node.updated_at = new Date().toISOString();
+    this.saveNode(node);
     getAuditLog().record(actorId, 'NODE_STATUS_UPDATED', nodeId, `Status changed from ${prev} to ${status}`);
     return node;
   }
 
   remove(nodeId: string, actorId: string = 'system'): boolean {
-    const node = this.nodes.get(nodeId);
+    const node = this.get(nodeId);
     if (!node) return false;
-    node.status = NodeStatus.DELETED;
-    node.updated_at = new Date().toISOString();
-    for (const [cid, conn] of this.connections.entries()) {
-      if (conn.source_node_id === nodeId || conn.target_node_id === nodeId) {
-        this.connections.delete(cid);
-      }
+    const db = getDb();
+    for (const c of this.listConnections(nodeId)) {
+      db.prepare('DELETE FROM connections WHERE connection_id = ?').run(c.connection_id);
     }
-    this.nodes.delete(nodeId);
+    db.prepare('DELETE FROM nodes WHERE node_id = ?').run(nodeId);
     getAuditLog().record(actorId, 'NODE_REMOVED', nodeId, `Removed node '${node.name}'`);
     return true;
   }
@@ -661,34 +683,45 @@ export class NodeRegistry {
   }
 }
 
+export interface ExtendedCapability extends Capability {
+  input_schema?: Record<string, any>;
+  output_schema?: Record<string, any>;
+  security_permissions?: string[];
+  health_status?: 'healthy' | 'degraded';
+}
+
 export class CapabilityRegistry {
-  private capabilities = new Map<string, Capability>();
+  private capabilities = new Map<string, ExtendedCapability>();
 
   constructor() {
     this.seedDefaults();
   }
 
   private seedDefaults() {
-    const seeds: Capability[] = [
+    const seeds: ExtendedCapability[] = [
       {
         capability_id: 'cap-research-001',
         name: 'scientific_research',
-        version: '1.0',
+        version: '1.1',
         description: 'Scientific literature analysis and research synthesis',
         input_formats: ['text', 'json'],
         output_formats: ['json', 'markdown'],
         supported_operations: ['literature_review', 'source_analysis', 'evidence_extraction'],
-        resource_requirements: {},
+        resource_requirements: { memory: '1GB' },
+        security_permissions: ['read_knowledge', 'submit_claim'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-analysis-001',
         name: 'logical_analysis',
-        version: '1.0',
+        version: '1.1',
         description: 'Logical and structured analysis of problems',
         input_formats: ['text', 'json'],
         output_formats: ['json', 'markdown'],
         supported_operations: ['decompose', 'compare', 'evaluate'],
-        resource_requirements: {},
+        resource_requirements: { cpu: '1 core' },
+        security_permissions: ['execute'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-summarization-001',
@@ -696,19 +729,23 @@ export class CapabilityRegistry {
         version: '1.0',
         description: 'Concise summarization of complex material',
         input_formats: ['text', 'json'],
-        output_formats: ['json', 'markdown'],
+        output_formats: ['json', 'markdown', 'docx', 'pdf'],
         supported_operations: ['summarize', 'extract_key_points'],
         resource_requirements: {},
+        security_permissions: ['read_result'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-verification-001',
         name: 'verification',
-        version: '1.0',
-        description: 'Claim and evidence verification support',
+        version: '1.1',
+        description: 'Semantic claim alignment, contradiction detection, and evidence verification',
         input_formats: ['text', 'json'],
         output_formats: ['json', 'markdown'],
-        supported_operations: ['claim_extraction', 'source_check', 'human_signoff'],
+        supported_operations: ['claim_extraction', 'contradiction_check', 'source_check', 'human_signoff'],
         resource_requirements: {},
+        security_permissions: ['verify_claim', 'read_evidence'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-human-review-001',
@@ -717,38 +754,46 @@ export class CapabilityRegistry {
         description: 'Human expert verification, governance, and safety approval',
         input_formats: ['json', 'markdown'],
         output_formats: ['json'],
-        supported_operations: ['approve_claim', 'contradict_claim', 'attach_evidence'],
+        supported_operations: ['approve_claim', 'contradict_claim', 'attach_evidence', 'approve_workflow_gate'],
         resource_requirements: {},
+        security_permissions: ['reviewer', 'admin'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-agent-research-001',
         name: 'research_agent',
-        version: '1.0',
+        version: '1.1',
         description: 'Specialized research agent behaviour',
         input_formats: ['text', 'json'],
         output_formats: ['json', 'markdown'],
-        supported_operations: ['research', 'collect_evidence'],
+        supported_operations: ['research', 'collect_evidence', 'rag_query'],
         resource_requirements: {},
+        security_permissions: ['execute', 'read_knowledge'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-agent-planning-001',
         name: 'planning_agent',
-        version: '1.0',
-        description: 'Task decomposition and planning agent',
+        version: '1.1',
+        description: 'Task decomposition and DAG workflow planning agent',
         input_formats: ['text', 'json'],
         output_formats: ['json', 'markdown'],
-        supported_operations: ['decompose_task', 'plan_workflow'],
+        supported_operations: ['decompose_task', 'plan_workflow', 'delegate_agent'],
         resource_requirements: {},
+        security_permissions: ['execute', 'delegate'],
+        health_status: 'healthy',
       },
       {
         capability_id: 'cap-knowledge-001',
         name: 'knowledge_ingest',
-        version: '1.0',
-        description: 'Ingest and index knowledge records with evidence tracking',
-        input_formats: ['text', 'json'],
+        version: '1.1',
+        description: 'Ingest, chunk, vector-index, and retrieve knowledge records',
+        input_formats: ['text', 'json', 'url'],
         output_formats: ['json', 'markdown'],
-        supported_operations: ['ingest', 'index', 'retrieve'],
-        resource_requirements: {},
+        supported_operations: ['ingest', 'vector_index', 'semantic_retrieve'],
+        resource_requirements: { storage: 'sqlite-wal' },
+        security_permissions: ['write_knowledge', 'read_knowledge'],
+        health_status: 'healthy',
       },
     ];
 
@@ -758,9 +803,9 @@ export class CapabilityRegistry {
     }
   }
 
-  list(): Capability[] {
+  list(): ExtendedCapability[] {
     const seen = new Set<string>();
-    const result: Capability[] = [];
+    const result: ExtendedCapability[] = [];
     for (const c of this.capabilities.values()) {
       if (!seen.has(c.capability_id)) {
         seen.add(c.capability_id);
@@ -770,13 +815,13 @@ export class CapabilityRegistry {
     return result;
   }
 
-  get(key: string): Capability | undefined {
+  get(key: string): ExtendedCapability | undefined {
     return this.capabilities.get(key);
   }
 
-  register(cap: Partial<Capability> & { name: string }): Capability {
-    const cid = cap.capability_id || generateId('cap');
-    const record: Capability = {
+  register(cap: Partial<ExtendedCapability> & { name: string }): ExtendedCapability {
+    const cid = cap.capability_id || secureId('cap');
+    const record: ExtendedCapability = {
       capability_id: cid,
       name: cap.name,
       version: cap.version || '1.0',
@@ -785,6 +830,10 @@ export class CapabilityRegistry {
       output_formats: cap.output_formats || ['json', 'markdown'],
       supported_operations: cap.supported_operations || [],
       resource_requirements: cap.resource_requirements || {},
+      input_schema: cap.input_schema,
+      output_schema: cap.output_schema,
+      security_permissions: cap.security_permissions || ['execute'],
+      health_status: cap.health_status || 'healthy',
     };
     this.capabilities.set(cid, record);
     this.capabilities.set(cap.name, record);
@@ -807,4 +856,10 @@ export function getCapabilityRegistry(): CapabilityRegistry {
     capabilityRegistryInstance = new CapabilityRegistry();
   }
   return capabilityRegistryInstance;
+}
+
+export function resetRegistriesForTests(): void {
+  nodeRegistryInstance = null;
+  capabilityRegistryInstance = null;
+  auditLogInstance = null;
 }

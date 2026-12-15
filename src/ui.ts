@@ -72,6 +72,15 @@ export function renderDashboardHtml(): string {
           <button onclick="switchView('marketplace')" id="nav-marketplace" class="nav-item w-full text-left px-3 py-2 rounded-md text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 transition-colors whitespace-nowrap">
             Compute & Marketplace
           </button>
+          <button onclick="switchView('models')" id="nav-models" class="nav-item w-full text-left px-3 py-2 rounded-md text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 transition-colors whitespace-nowrap">
+            Model Hub & Agents
+          </button>
+          <button onclick="switchView('workflows')" id="nav-workflows" class="nav-item w-full text-left px-3 py-2 rounded-md text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 transition-colors whitespace-nowrap">
+            Workflows & Tools
+          </button>
+          <button onclick="switchView('ops')" id="nav-ops" class="nav-item w-full text-left px-3 py-2 rounded-md text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 transition-colors whitespace-nowrap">
+            Memory, Ops & Security
+          </button>
         </nav>
       </div>
 
@@ -120,6 +129,9 @@ export function renderDashboardHtml(): string {
       <button onclick="switchView('domains')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">Domains</button>
       <button onclick="switchView('uicp')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">UICP</button>
       <button onclick="switchView('marketplace')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">Marketplace</button>
+      <button onclick="switchView('models')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">Models</button>
+      <button onclick="switchView('workflows')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">Workflows</button>
+      <button onclick="switchView('ops')" class="px-3 py-1.5 rounded text-xs font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0">Ops</button>
     </div>
 
     <!-- Main Content Viewport -->
@@ -666,6 +678,113 @@ export function renderDashboardHtml(): string {
         </div>
       </section>
 
+      <!-- ================================================================
+           VIEW 7: MODEL HUB & MULTI-AGENT ECOSYSTEM (PHASES 9-10)
+           ================================================================ -->
+      <section id="view-models" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-800/80 pb-5">
+          <div>
+            <h1 class="text-2xl font-semibold text-slate-50 tracking-tight">Universal AI Model Hub & Agents</h1>
+            <p class="text-sm text-slate-400 mt-1">Provider health monitoring, latency/cost routing, and specialized capability agents.</p>
+          </div>
+          <button onclick="refreshModelsAndAgents()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Refresh Hub</button>
+        </div>
+        <div class="bg-[#111827] border border-slate-800 rounded-lg overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800/80 text-sm font-semibold text-slate-100">Registered AI Models</div>
+          <div id="modelHubList" class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs"></div>
+        </div>
+        <div class="bg-[#111827] border border-slate-800 rounded-lg overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800/80 text-sm font-semibold text-slate-100">Specialized Multi-Agent Registry</div>
+          <div id="agentEcosystemList" class="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           VIEW 8: AUTONOMOUS WORKFLOWS & SANDBOXED TOOLS (PHASES 11, 15)
+           ================================================================ -->
+      <section id="view-workflows" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-800/80 pb-5">
+          <div>
+            <h1 class="text-2xl font-semibold text-slate-50 tracking-tight">Autonomous DAG Workflows & Tools</h1>
+            <p class="text-sm text-slate-400 mt-1">Stateful DAG pipelines with mandatory human approval gates and schema-validated plugin tools.</p>
+          </div>
+          <button onclick="refreshWorkflowsAndTools()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Refresh</button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <form onsubmit="submitNewWorkflow(event)" class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4">
+            <h2 class="text-sm font-semibold text-slate-100">Launch Governed Workflow</h2>
+            <input id="wfTitle" type="text" required value="Autonomous Safety Audit Pipeline" class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-xs text-slate-100" />
+            <textarea id="wfObjective" rows="2" required class="w-full bg-[#0b0f17] border border-slate-700/80 rounded-md px-3 py-2 text-xs text-slate-100">Verify system constraints, synthesize research, and pause at human approval gate before final commit.</textarea>
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" id="wfRequireApproval" checked class="rounded border-slate-700 bg-slate-900 text-amber-500" />
+              <span>Enforce Human Approval Gate</span>
+            </label>
+            <button type="submit" class="px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">Start Workflow</button>
+          </form>
+
+          <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4">
+            <h2 class="text-sm font-semibold text-slate-100">Sandboxed Tool Runner</h2>
+            <div class="flex gap-2">
+              <select id="toolSelect" class="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-xs text-slate-100">
+                <option value="calculator_eval">calculator_eval</option>
+                <option value="knowledge_rag_search">knowledge_rag_search</option>
+                <option value="code_analyzer">code_analyzer</option>
+              </select>
+              <input id="toolPayloadInput" type="text" value='{"expression":"(42 * 3) + 18"}' class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-slate-100" />
+              <button onclick="runSelectedTool()" class="px-3 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Run</button>
+            </div>
+            <pre id="toolOutputBox" class="p-3 rounded bg-[#0b0f17] border border-slate-800 text-xs text-slate-300 overflow-x-auto max-h-40">Tool output will appear here.</pre>
+          </div>
+        </div>
+
+        <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-3">
+          <h2 class="text-sm font-semibold text-slate-100">Workflow Executions</h2>
+          <div id="workflowsList" class="space-y-3 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           VIEW 9: MEMORY, OBSERVABILITY & SECURITY CENTER (PHASES 18, 21-22)
+           ================================================================ -->
+      <section id="view-ops" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-800/80 pb-5">
+          <div>
+            <h1 class="text-2xl font-semibold text-slate-50 tracking-tight">Memory, Observability & Security Center</h1>
+            <p class="text-sm text-slate-400 mt-1">Real runtime metrics, SQLite storage telemetry, scoped memory records, and RBAC key governance.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <a href="/v1/admin/backup" download="iuin-backup.json" class="px-3 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs text-slate-200">Download JSON Backup</a>
+            <button onclick="refreshOpsCenter()" class="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200">Refresh</button>
+          </div>
+        </div>
+
+        <div id="opsMetricsGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">Scoped Memory Intelligence</h2>
+            <div id="memoryEntriesList" class="space-y-2 text-xs max-h-72 overflow-y-auto"></div>
+          </div>
+
+          <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-100">RBAC API Keys & Prompt Scanner</h2>
+            <div class="flex gap-2">
+              <input id="newKeyLabel" type="text" placeholder="Operator key label" class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100" />
+              <select id="newKeyRole" class="bg-[#0b0f17] border border-slate-700 rounded-md px-2 py-1.5 text-xs text-slate-100">
+                <option value="operator">operator</option>
+                <option value="reviewer">reviewer</option>
+                <option value="readonly">readonly</option>
+                <option value="node">node</option>
+              </select>
+              <button onclick="issueNewRbacKey()" class="px-3 py-1.5 rounded-md bg-amber-500 text-slate-950 text-xs font-semibold">Issue</button>
+            </div>
+            <div id="issuedKeyBanner" class="hidden p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-xs font-mono-tabular text-amber-200 break-all"></div>
+            <div id="rbacKeysList" class="space-y-2 text-xs max-h-56 overflow-y-auto"></div>
+          </div>
+        </div>
+      </section>
+
     </main>
 
     <!-- Quiet Footer -->
@@ -684,7 +803,10 @@ export function renderDashboardHtml(): string {
       verification: 'Expert Verification',
       domains: 'Departments & Domains',
       uicp: 'UICP & Reproducibility',
-      marketplace: 'Compute & Marketplace'
+      marketplace: 'Compute & Marketplace',
+      models: 'Model Hub & Agents',
+      workflows: 'Workflows & Tools',
+      ops: 'Memory, Ops & Security'
     };
 
     let networkCache = { nodes: [], connections: [], departments: [] };
@@ -723,6 +845,9 @@ export function renderDashboardHtml(): string {
       if (viewId === 'domains') refreshDomainsView();
       if (viewId === 'uicp') refreshReproducibility();
       if (viewId === 'marketplace') refreshMarketplaceAndWorkers();
+      if (viewId === 'models') refreshModelsAndAgents();
+      if (viewId === 'workflows') refreshWorkflowsAndTools();
+      if (viewId === 'ops') refreshOpsCenter();
     }
 
     let activeReportData = null;
@@ -1703,6 +1828,138 @@ export function renderDashboardHtml(): string {
         document.getElementById('pubDesc').value = '';
         togglePublishPanel();
         refreshMarketplaceAndWorkers();
+      }
+    }
+
+    // ---------- VIEWS 7-9: PHASES 9-22 CONTROL CENTER ----------
+    async function refreshModelsAndAgents() {
+      const [mRes, aRes] = await Promise.all([fetch('/v1/models'), fetch('/v1/agents')]);
+      const models = await mRes.json();
+      const agents = await aRes.json();
+
+      document.getElementById('modelHubList').innerHTML = models.map(m =>
+        '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-2">' +
+          '<div class="flex items-center justify-between"><span class="font-semibold text-slate-100">' + esc(m.display_name) + '</span>' +
+          '<span class="font-mono-tabular text-amber-400">' + esc(m.health_status) + '</span></div>' +
+          '<div class="text-slate-400 font-mono-tabular">Provider: ' + esc(m.provider) + ' · Model: ' + esc(m.model_name) + ' · Avg: ' + esc(m.avg_latency_ms) + 'ms</div>' +
+          '<button onclick="benchmarkHubModel(\\'' + esc(m.model_id) + '\\')" class="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200">Probe Health</button>' +
+        '</div>'
+      ).join('');
+
+      document.getElementById('agentEcosystemList').innerHTML = agents.map(a =>
+        '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5">' +
+          '<div class="font-semibold text-slate-100">' + esc(a.name) + '</div>' +
+          '<div class="text-slate-400">' + esc(a.role) + '</div>' +
+          '<div class="text-slate-500 font-mono-tabular">Tools: ' + esc((a.allowed_tools || []).join(', ') || 'none') + ' · Runs: ' + esc(a.runs_completed) + '</div>' +
+        '</div>'
+      ).join('');
+    }
+
+    async function benchmarkHubModel(id) {
+      await fetch('/v1/models/' + encodeURIComponent(id) + '/benchmark', { method: 'POST' });
+      refreshModelsAndAgents();
+    }
+
+    async function refreshWorkflowsAndTools() {
+      const res = await fetch('/v1/workflows');
+      const items = await res.json();
+      document.getElementById('workflowsList').innerHTML = items.length ? items.map(wf => {
+        const awaiting = wf.steps.find(s => s.status === 'awaiting_approval');
+        return '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-2">' +
+          '<div class="flex items-center justify-between gap-2"><span class="font-semibold text-slate-100">' + esc(wf.title) + '</span>' +
+          '<span class="font-mono-tabular text-amber-400">' + esc(wf.status) + '</span></div>' +
+          '<div class="text-slate-400">' + esc(wf.steps.map(s => s.step_id + ':' + s.status).join(' → ')) + '</div>' +
+          (awaiting ? '<button onclick="approveWorkflowGate(\\'' + esc(wf.workflow_id) + '\\', \\'' + esc(awaiting.step_id) + '\\')" class="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold">Approve Human Gate (' + esc(awaiting.step_id) + ')</button>' : '') +
+        '</div>';
+      }).join('') : '<div class="text-slate-500">No workflows launched yet.</div>';
+    }
+
+    async function submitNewWorkflow(e) {
+      e.preventDefault();
+      await fetch('/v1/workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: document.getElementById('wfTitle').value,
+          objective: document.getElementById('wfObjective').value,
+          require_human_approval: document.getElementById('wfRequireApproval').checked
+        })
+      });
+      refreshWorkflowsAndTools();
+    }
+
+    async function approveWorkflowGate(wfId, stepId) {
+      await fetch('/v1/workflows/' + encodeURIComponent(wfId) + '/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step_id: stepId })
+      });
+      refreshWorkflowsAndTools();
+    }
+
+    async function runSelectedTool() {
+      const toolId = document.getElementById('toolSelect').value;
+      const box = document.getElementById('toolOutputBox');
+      try {
+        const body = JSON.parse(document.getElementById('toolPayloadInput').value);
+        const res = await fetch('/v1/tools/' + encodeURIComponent(toolId) + '/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        box.textContent = JSON.stringify(await res.json(), null, 2);
+      } catch (err) {
+        box.textContent = 'Invalid JSON payload or execution error: ' + err.message;
+      }
+    }
+
+    async function refreshOpsCenter() {
+      const [mRes, memRes, kRes] = await Promise.all([
+        fetch('/v1/metrics'),
+        fetch('/v1/memory'),
+        fetch('/v1/security/keys')
+      ]);
+      const metrics = await mRes.json();
+      const memories = await memRes.json();
+      const keys = kRes.ok ? await kRes.json() : [];
+
+      document.getElementById('opsMetricsGrid').innerHTML =
+        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Requests Served</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(metrics.total_requests) + '</div></div>' +
+        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Error Rate</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc((metrics.error_rate * 100).toFixed(2)) + '%</div></div>' +
+        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">Heap Used</div><div class="text-2xl font-bold font-mono-tabular text-slate-100 mt-1">' + esc(metrics.process_memory_mb?.heap_used) + ' MB</div></div>' +
+        '<div class="bg-[#111827] border border-slate-800 rounded-lg p-4"><div class="text-xs text-slate-400">SQLite Tasks / Nodes</div><div class="text-2xl font-bold font-mono-tabular text-amber-400 mt-1">' + esc(metrics.storage?.record_counts?.tasks) + ' / ' + esc(metrics.storage?.record_counts?.nodes) + '</div></div>';
+
+      document.getElementById('memoryEntriesList').innerHTML = memories.length ? memories.slice(0, 15).map(m =>
+        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex justify-between gap-2">' +
+          '<div class="min-w-0"><div class="font-mono-tabular text-amber-400">[' + esc(m.scope) + '] ' + esc(m.key_name) + '</div>' +
+          '<div class="text-slate-400 truncate">' + esc(JSON.stringify(m.value)) + '</div></div>' +
+        '</div>'
+      ).join('') : '<div class="text-slate-500">No memory records yet.</div>';
+
+      document.getElementById('rbacKeysList').innerHTML = keys.length ? keys.map(k =>
+        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between">' +
+          '<span>' + esc(k.label) + ' <span class="text-amber-400 font-mono-tabular">(' + esc(k.role) + ')</span></span>' +
+          '<span class="font-mono-tabular text-slate-400">' + (k.active ? 'active' : 'revoked') + '</span>' +
+        '</div>'
+      ).join('') : '<div class="text-slate-500">No scoped API keys issued yet.</div>';
+    }
+
+    async function issueNewRbacKey() {
+      const label = document.getElementById('newKeyLabel').value.trim();
+      const role = document.getElementById('newKeyRole').value;
+      if (!label) return;
+      const res = await fetch('/v1/security/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label, role })
+      });
+      const data = await res.json();
+      const banner = document.getElementById('issuedKeyBanner');
+      if (res.ok) {
+        banner.classList.remove('hidden');
+        banner.textContent = 'Issued key (copy now): ' + data.raw_key;
+        document.getElementById('newKeyLabel').value = '';
+        refreshOpsCenter();
       }
     }
 

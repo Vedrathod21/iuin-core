@@ -1,5 +1,7 @@
 import { DomainResult, NodeType, NodeStatus } from './types.js';
-import { getNodeRegistry } from './registry.js';
+import { getNodeRegistry, getAuditLog } from './registry.js';
+import { getDb } from './storage.js';
+import { secureId } from './security.js';
 
 export interface DomainNode {
   domain_id: string;
@@ -10,8 +12,18 @@ export interface DomainNode {
   specializations: string[];
   capabilities: string[];
   keywords: string[];
+  requires_human_oversight?: boolean;
   execute(task: Record<string, any>): Promise<DomainResult>;
 }
+
+const HIGH_IMPACT_DOMAINS = new Set([
+  'medical_research',
+  'biotechnology',
+  'civil_engineering',
+  'electrical_engineering',
+  'space_aerospace',
+  'robotics_automation',
+]);
 
 export class InteriorDesignDomain implements DomainNode {
   domain_id = 'domain-interior-001';
@@ -29,6 +41,7 @@ export class InteriorDesignDomain implements DomainNode {
   ];
   capabilities = ['interior_design', 'space_planning', 'lighting_design'];
   keywords = ['interior', 'furniture', 'lighting', 'space plan', 'material', 'acoustic', 'room'];
+  requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
     const title = task.title || '';
@@ -102,8 +115,9 @@ export class CafeDesignDomain implements DomainNode {
   ];
   capabilities = ['cafe_design', 'kitchen_layout', 'hospitality_planning'];
   keywords = ['cafe', 'coffee', 'kitchen', 'hospitality', 'menu', 'barista', 'espresso'];
+  requires_human_oversight = false;
 
-  async execute(task: Record<string, any>): Promise<DomainResult> {
+  async execute(_task: Record<string, any>): Promise<DomainResult> {
     const output = {
       domain: 'cafe_design',
       team: this.name,
@@ -155,6 +169,7 @@ export class LogicDesignDomain implements DomainNode {
   ];
   capabilities = ['logic_design', 'digital_systems', 'rtl_analysis'];
   keywords = ['logic', 'rtl', 'fpga', 'verilog', 'vhdl', 'digital', 'combinational', 'sequential', 'asic'];
+  requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
     const question = (task.question || task.description || '').toLowerCase();
@@ -208,6 +223,7 @@ class UniversalNetworkDomain implements DomainNode {
   specializations: string[];
   capabilities: string[];
   keywords: string[];
+  requires_human_oversight: boolean;
   private relatedDomains: string[];
 
   constructor(cfg: {
@@ -218,6 +234,7 @@ class UniversalNetworkDomain implements DomainNode {
     specializations: string[];
     keywords: string[];
     relatedDomains?: string[];
+    requires_human_oversight?: boolean;
   }) {
     this.domain_id = cfg.id;
     this.key = cfg.key;
@@ -227,6 +244,8 @@ class UniversalNetworkDomain implements DomainNode {
     this.capabilities = [cfg.key, ...cfg.specializations.slice(0, 2)];
     this.keywords = cfg.keywords;
     this.relatedDomains = cfg.relatedDomains || [];
+    this.requires_human_oversight =
+      cfg.requires_human_oversight ?? HIGH_IMPACT_DOMAINS.has(cfg.key);
   }
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
@@ -242,8 +261,11 @@ class UniversalNetworkDomain implements DomainNode {
         department: this.department,
         task_focus: title,
         analytical_scope: this.specializations,
+        requires_human_oversight: this.requires_human_oversight,
         methodology: `Cross-disciplinary evaluation across ${this.specializations.join(', ')}`,
-        evidence_requirement: 'Peer-reviewed or experimental validation required before deployment',
+        evidence_requirement: this.requires_human_oversight
+          ? 'MANDATORY licensed human domain expert review required prior to any real-world action'
+          : 'Peer-reviewed or experimental validation required before deployment',
       },
       recommendations: [
         `Apply ${this.name} safety tolerances and quantitative boundary checks to: ${question.slice(0, 90)}`,
@@ -253,7 +275,11 @@ class UniversalNetworkDomain implements DomainNode {
         target_domain: target,
         reason: `Interdisciplinary dependency from ${this.name}`,
       })),
-      notes: [`Prototype domain synthesis by ${this.name} (${this.department}).`],
+      notes: [
+        this.requires_human_oversight
+          ? `High-impact domain (${this.name}) — human oversight gate enforced.`
+          : `Conceptual domain synthesis by ${this.name} (${this.department}).`,
+      ],
     };
   }
 }
@@ -429,7 +455,20 @@ export class DomainRouter {
     for (const cfg of UNIVERSAL_DOMAIN_CONFIGS) {
       this.domains.set(cfg.key, new UniversalNetworkDomain(cfg));
     }
+    this.loadPersistedCustomDomains();
     this.ensureNodesRegistered();
+  }
+
+  private loadPersistedCustomDomains() {
+    const rows = getDb()
+      .prepare('SELECT data_json FROM domains')
+      .all() as Array<{ data_json: string }>;
+    for (const r of rows) {
+      const cfg = JSON.parse(r.data_json);
+      if (!this.domains.has(cfg.key)) {
+        this.domains.set(cfg.key, new UniversalNetworkDomain(cfg));
+      }
+    }
   }
 
   private ensureNodesRegistered() {
@@ -448,10 +487,41 @@ export class DomainRouter {
             team_tier: domain.team_tier,
             department: domain.department,
             specializations: domain.specializations,
+            requires_human_oversight: Boolean(domain.requires_human_oversight),
           },
         });
       }
     }
+  }
+
+  registerDomain(input: {
+    key: string;
+    name: string;
+    department: string;
+    specializations: string[];
+    keywords: string[];
+    related_domains?: string[];
+    requires_human_oversight?: boolean;
+  }): DomainNode {
+    const cleanKey = input.key.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const cfg = {
+      id: secureId('domain'),
+      key: cleanKey,
+      name: input.name,
+      department: input.department,
+      specializations: input.specializations,
+      keywords: input.keywords,
+      relatedDomains: input.related_domains || [],
+      requires_human_oversight: input.requires_human_oversight,
+    };
+    getDb()
+      .prepare('INSERT OR REPLACE INTO domains (domain_key, data_json) VALUES (?, ?)')
+      .run(cleanKey, JSON.stringify(cfg));
+    const node = new UniversalNetworkDomain(cfg);
+    this.domains.set(cleanKey, node);
+    this.ensureNodesRegistered();
+    getAuditLog().record('domain-router', 'DOMAIN_REGISTERED', node.domain_id, `Registered custom domain '${cleanKey}'`);
+    return node;
   }
 
   listDomains(): DomainNode[] {
@@ -462,16 +532,31 @@ export class DomainRouter {
     return this.domains.get(key);
   }
 
+  /**
+   * Weighted relevance scoring across keywords and specializations.
+   */
   detectDomains(text: string): string[] {
     const t = text.toLowerCase();
-    const hits: string[] = [];
+    const scored: Array<{ key: string; score: number }> = [];
+
     for (const domain of this.domains.values()) {
-      if (domain.keywords.some((kw) => t.includes(kw))) {
-        hits.push(domain.key);
+      let score = 0;
+      for (const kw of domain.keywords) {
+        if (t.includes(kw)) score += domain.team_tier === 'specialized_team' ? 3 : 2;
+      }
+      for (const spec of domain.specializations) {
+        const readable = spec.replace(/_/g, ' ');
+        if (t.includes(readable)) score += 2;
+      }
+      if (score > 0) {
+        scored.push({ key: domain.key, score });
       }
     }
-    // Cap auto-detected domains at 4 primary hits to keep reports focused
-    return hits.slice(0, 4);
+
+    return scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((s) => s.key);
   }
 
   async runDomain(key: string, task: Record<string, any>): Promise<DomainResult> {
@@ -509,7 +594,6 @@ export class DomainRouter {
       results.push(await this.runDomain(k, task));
     }
 
-    // Follow cross-domain requests one hop (capped to 2 extra)
     const extraKeys = new Set<string>();
     for (const r of results) {
       for (const req of r.cross_domain_requests) {
@@ -535,4 +619,8 @@ export function getDomainRouter(): DomainRouter {
     domainRouterInstance = new DomainRouter();
   }
   return domainRouterInstance;
+}
+
+export function resetDomainRouterForTests(): void {
+  domainRouterInstance = null;
 }

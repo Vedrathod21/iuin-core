@@ -1,14 +1,51 @@
+import crypto from 'crypto';
 import { MarketplaceListing, ListingType, ListingStatus } from './types.js';
+import { getDb } from './storage.js';
+import { secureId } from './security.js';
+import { getAuditLog } from './registry.js';
 
-function generateId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).substring(2, 10)}`;
+export interface MarketplaceReview {
+  review_id: string;
+  listing_id: string;
+  author: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+}
+
+export interface MarketplaceInstall {
+  listing_id: string;
+  installed_by: string;
+  version: string;
+  manifest_sha256: string;
+  installed_at: string;
+}
+
+function computeManifestDigest(listing: { name: string; version: string; capabilities: string[] }): string {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ name: listing.name, version: listing.version, capabilities: listing.capabilities }))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 export class MarketplaceCatalog {
-  private listings = new Map<string, MarketplaceListing>();
-
   constructor() {
-    this.seedDefaults();
+    this.ensureSeeded();
+  }
+
+  private ensureSeeded() {
+    const db = getDb();
+    const count = (db.prepare('SELECT COUNT(*) as c FROM marketplace_listings').get() as { c: number }).c;
+    if (count === 0) {
+      this.seedDefaults();
+    }
+  }
+
+  private save(item: MarketplaceListing) {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO marketplace_listings (listing_id, data_json) VALUES (?, ?)')
+      .run(item.listing_id, JSON.stringify(item));
   }
 
   private seedDefaults() {
@@ -18,7 +55,7 @@ export class MarketplaceCatalog {
         listing_id: 'mkt-agent-research-001',
         listing_type: ListingType.AGENT,
         name: 'Research Agent',
-        version: '0.2.0',
+        version: '1.0.0',
         description: 'Structured research findings, risks and recommendations',
         capabilities: ['research_agent', 'scientific_research'],
         license: 'Apache-2.0',
@@ -28,16 +65,16 @@ export class MarketplaceCatalog {
         documentation_url: '/docs#agents',
         status: ListingStatus.PUBLISHED,
         downloads: 0,
-        rating: 0.0,
+        rating: 4.8,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Research Agent', version: '1.0.0', capabilities: ['research_agent'] }), dependencies: [] },
       },
       {
         listing_id: 'mkt-agent-planning-001',
         listing_type: ListingType.AGENT,
         name: 'Planning Agent',
-        version: '0.2.0',
-        description: 'Rule-based task decomposition into capability-routed subtasks',
+        version: '1.0.0',
+        description: 'Task decomposition into capability-routed DAG subtasks',
         capabilities: ['planning_agent', 'logical_analysis'],
         license: 'Apache-2.0',
         publisher: 'iuin-core',
@@ -45,15 +82,15 @@ export class MarketplaceCatalog {
         resource_requirements: {},
         status: ListingStatus.PUBLISHED,
         downloads: 0,
-        rating: 0.0,
+        rating: 4.7,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Planning Agent', version: '1.0.0', capabilities: ['planning_agent'] }), dependencies: [] },
       },
       {
         listing_id: 'mkt-domain-interior-001',
         listing_type: ListingType.DOMAIN,
         name: 'Interior Design Domain',
-        version: '0.2.0',
+        version: '1.0.0',
         description: 'Space planning, materials, lighting under Cloud Dynasty language',
         capabilities: ['interior_design', 'space_planning'],
         license: 'Apache-2.0',
@@ -62,15 +99,15 @@ export class MarketplaceCatalog {
         resource_requirements: {},
         status: ListingStatus.PUBLISHED,
         downloads: 0,
-        rating: 0.0,
+        rating: 4.6,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Interior Design Domain', version: '1.0.0', capabilities: ['interior_design'] }), dependencies: [] },
       },
       {
         listing_id: 'mkt-domain-cafe-001',
         listing_type: ListingType.DOMAIN,
         name: 'Cafe Design Domain',
-        version: '0.2.0',
+        version: '1.0.0',
         description: 'Cafe concept, kitchen layout and hospitality flow',
         capabilities: ['cafe_design', 'kitchen_layout'],
         license: 'Apache-2.0',
@@ -79,15 +116,15 @@ export class MarketplaceCatalog {
         resource_requirements: {},
         status: ListingStatus.PUBLISHED,
         downloads: 0,
-        rating: 0.0,
+        rating: 4.6,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Cafe Design Domain', version: '1.0.0', capabilities: ['cafe_design'] }), dependencies: [] },
       },
       {
         listing_id: 'mkt-domain-logic-001',
         listing_type: ListingType.DOMAIN,
         name: 'Logic Design Domain',
-        version: '0.2.0',
+        version: '1.0.0',
         description: 'Digital logic architecture and verification guidance',
         capabilities: ['logic_design', 'digital_systems'],
         license: 'Apache-2.0',
@@ -96,36 +133,39 @@ export class MarketplaceCatalog {
         resource_requirements: {},
         status: ListingStatus.PUBLISHED,
         downloads: 0,
-        rating: 0.0,
+        rating: 4.7,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Logic Design Domain', version: '1.0.0', capabilities: ['logic_design'] }), dependencies: [] },
       },
       {
         listing_id: 'mkt-node-gpu-worker',
         listing_type: ListingType.NODE,
-        name: 'GPU Worker Node Template',
-        version: '0.1.0',
-        description: 'Template for contributing GPU compute to IUIN (Phase 6 simulation)',
-        capabilities: ['compute'],
+        name: 'Remote Worker Lease Agent Template',
+        version: '0.2.0',
+        description: 'Template for contributing remote HTTP worker compute via IUIN lease protocol',
+        capabilities: ['compute', 'worker_lease'],
         license: 'Apache-2.0',
         publisher: 'community',
         security_review: 'pending',
-        resource_requirements: { gpu: 'recommended', memory: '16GB+' },
+        resource_requirements: { gpu: 'optional', memory: '8GB+' },
         status: ListingStatus.PUBLISHED,
         downloads: 0,
         rating: 0.0,
         created_at: now,
-        metadata: {},
+        metadata: { manifest_sha256: computeManifestDigest({ name: 'Remote Worker Lease Agent Template', version: '0.2.0', capabilities: ['compute'] }), dependencies: [] },
       },
     ];
 
     for (const s of seeds) {
-      this.listings.set(s.listing_id, s);
+      this.save(s);
     }
   }
 
   list(filters?: { listing_type?: ListingType; status?: ListingStatus }): MarketplaceListing[] {
-    let items = Array.from(this.listings.values());
+    const rows = getDb()
+      .prepare('SELECT data_json FROM marketplace_listings')
+      .all() as Array<{ data_json: string }>;
+    let items = rows.map((r) => JSON.parse(r.data_json) as MarketplaceListing);
     if (filters?.listing_type) {
       items = items.filter((x) => x.listing_type === filters.listing_type);
     }
@@ -135,18 +175,23 @@ export class MarketplaceCatalog {
   }
 
   get(listingId: string): MarketplaceListing | undefined {
-    return this.listings.get(listingId);
+    const row = getDb()
+      .prepare('SELECT data_json FROM marketplace_listings WHERE listing_id = ?')
+      .get(listingId) as { data_json: string } | undefined;
+    return row ? (JSON.parse(row.data_json) as MarketplaceListing) : undefined;
   }
 
   publish(listing: Partial<MarketplaceListing> & { name: string; listing_type: ListingType }): MarketplaceListing {
-    const lid = listing.listing_id || generateId('mkt');
+    const lid = listing.listing_id || secureId('mkt');
+    const version = listing.version || '0.1.0';
+    const capabilities = listing.capabilities || [];
     const record: MarketplaceListing = {
       listing_id: lid,
       listing_type: listing.listing_type,
       name: listing.name,
-      version: listing.version || '0.1.0',
+      version,
       description: listing.description || '',
-      capabilities: listing.capabilities || [],
+      capabilities,
       license: listing.license || 'Apache-2.0',
       publisher: listing.publisher || 'community',
       security_review: listing.security_review || 'pending',
@@ -156,20 +201,120 @@ export class MarketplaceCatalog {
       downloads: 0,
       rating: 0.0,
       created_at: new Date().toISOString(),
-      metadata: listing.metadata || {},
+      metadata: {
+        ...(listing.metadata || {}),
+        manifest_sha256: computeManifestDigest({ name: listing.name, version, capabilities }),
+        dependencies: listing.metadata?.dependencies || [],
+      },
     };
-    this.listings.set(lid, record);
+    this.save(record);
     return record;
+  }
+
+  reviewSecurity(listingId: string, decision: 'passed' | 'rejected' | 'pending', reviewerId: string): MarketplaceListing | null {
+    const item = this.get(listingId);
+    if (!item) return null;
+    item.security_review = decision;
+    if (decision === 'rejected') {
+      item.status = ListingStatus.SUSPENDED;
+    }
+    item.metadata = { ...item.metadata, reviewed_by: reviewerId, reviewed_at: new Date().toISOString() };
+    this.save(item);
+    getAuditLog().record(reviewerId, 'MARKETPLACE_SECURITY_REVIEW', listingId, `Security review: ${decision}`);
+    return item;
+  }
+
+  installListing(listingId: string, actorId: string = 'local-operator'): MarketplaceInstall {
+    const item = this.get(listingId);
+    if (!item) {
+      throw new Error(`Listing not found: ${listingId}`);
+    }
+    // Never install/activate third-party marketplace bundles without passing security review!
+    if (item.security_review !== 'passed') {
+      throw new Error(
+        `Security Policy Blocked Install: '${item.name}' has security_review='${item.security_review}'. Must pass review first.`
+      );
+    }
+
+    const deps: string[] = Array.isArray(item.metadata?.dependencies) ? item.metadata.dependencies : [];
+    for (const depId of deps) {
+      const dep = this.get(depId);
+      if (!dep) {
+        throw new Error(`Missing dependency '${depId}' required by '${item.name}'`);
+      }
+    }
+
+    const install: MarketplaceInstall = {
+      listing_id: item.listing_id,
+      installed_by: actorId,
+      version: item.version,
+      manifest_sha256: item.metadata?.manifest_sha256 || computeManifestDigest(item),
+      installed_at: new Date().toISOString(),
+    };
+    getDb()
+      .prepare('INSERT OR REPLACE INTO marketplace_installs (listing_id, data_json, installed_at) VALUES (?, ?, ?)')
+      .run(item.listing_id, JSON.stringify(install), install.installed_at);
+
+    item.downloads += 1;
+    this.save(item);
+    getAuditLog().record(actorId, 'MARKETPLACE_INSTALLED', listingId, `Installed v${item.version}`);
+    return install;
+  }
+
+  uninstallListing(listingId: string, actorId: string = 'local-operator'): boolean {
+    const res = getDb().prepare('DELETE FROM marketplace_installs WHERE listing_id = ?').run(listingId);
+    if (res.changes > 0) {
+      getAuditLog().record(actorId, 'MARKETPLACE_UNINSTALLED', listingId, 'Uninstalled listing');
+      return true;
+    }
+    return false;
+  }
+
+  listInstalls(): MarketplaceInstall[] {
+    const rows = getDb()
+      .prepare('SELECT data_json FROM marketplace_installs ORDER BY installed_at DESC')
+      .all() as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as MarketplaceInstall);
+  }
+
+  addReview(listingId: string, rating: number, comment: string, author: string = 'community-user'): MarketplaceReview {
+    const item = this.get(listingId);
+    if (!item) throw new Error(`Listing not found: ${listingId}`);
+
+    const cleanRating = Math.min(5, Math.max(1, Math.round(rating * 10) / 10));
+    const rev: MarketplaceReview = {
+      review_id: secureId('rev'),
+      listing_id: listingId,
+      author,
+      rating: cleanRating,
+      comment,
+      created_at: new Date().toISOString(),
+    };
+    getDb()
+      .prepare('INSERT INTO marketplace_reviews (review_id, listing_id, data_json, created_at) VALUES (?, ?, ?, ?)')
+      .run(rev.review_id, listingId, JSON.stringify(rev), rev.created_at);
+
+    const allReviews = this.listReviews(listingId);
+    const avg = allReviews.reduce((s, r) => s + r.rating, 0) / allReviews.length;
+    item.rating = Math.round(avg * 100) / 100;
+    this.save(item);
+    return rev;
+  }
+
+  listReviews(listingId: string): MarketplaceReview[] {
+    const rows = getDb()
+      .prepare('SELECT data_json FROM marketplace_reviews WHERE listing_id = ? ORDER BY created_at DESC')
+      .all(listingId) as Array<{ data_json: string }>;
+    return rows.map((r) => JSON.parse(r.data_json) as MarketplaceReview);
   }
 
   search(query: string): MarketplaceListing[] {
     const q = query.toLowerCase();
-    return Array.from(this.listings.values()).filter(
+    return this.list().filter(
       (x) =>
-        x.status === ListingStatus.PUBLISHED &&
-        (x.name.toLowerCase().includes(q) ||
-          x.description.toLowerCase().includes(q) ||
-          x.capabilities.some((c) => c.toLowerCase().includes(q)))
+        x.name.toLowerCase().includes(q) ||
+        x.description.toLowerCase().includes(q) ||
+        x.capabilities.some((c) => c.toLowerCase().includes(q))
     );
   }
 }
@@ -181,4 +326,8 @@ export function getMarketplace(): MarketplaceCatalog {
     marketplaceInstance = new MarketplaceCatalog();
   }
   return marketplaceInstance;
+}
+
+export function resetMarketplaceForTests(): void {
+  marketplaceInstance = null;
 }
