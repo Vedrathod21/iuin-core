@@ -14,7 +14,7 @@ import { resetKnowledgeStoreForTests, getKnowledgeStore } from '../src/knowledge
 import { resetDomainRouterForTests } from '../src/domains.js';
 import { resetDistributedForTests, getScheduler, getWorkerPool } from '../src/distributed.js';
 import { resetMarketplaceForTests } from '../src/marketplace.js';
-import { resetEventBusForTests } from '../src/events.js';
+import { resetEventBusForTests, getEventBus } from '../src/events.js';
 
 function resetAll() {
   process.env.IUIN_DB_PATH = ':memory:';
@@ -212,6 +212,64 @@ describe('Cluster Readiness Adapter & Live SSE Event Stream', () => {
     expect(html.text).toContain('Developer & Cluster');
     expect(html.text).toContain('view-developer');
     expect(html.text).toContain('/v1/events/stream');
+  });
+
+  it('Resumes SSE /v1/events/stream cleanly from Last-Event-ID and exposes complete OpenAPI spec', async () => {
+    const app = createApp();
+    const bus = getEventBus();
+    const e1 = bus.publish('test.step', 'tester', 'target-1', 'first event');
+    const e2 = bus.publish('test.step', 'tester', 'target-1', 'second event');
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+
+    try {
+      const received = await new Promise<string>((resolve, reject) => {
+        let buffer = '';
+        const req = http.get(
+          {
+            hostname: '127.0.0.1',
+            port: addr.port,
+            path: '/v1/events/stream',
+            headers: { 'Last-Event-ID': e1.event_id },
+          },
+          (res) => {
+            expect(res.statusCode).toBe(200);
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => {
+              buffer += chunk;
+              if (buffer.includes(e2.event_id)) {
+                req.destroy();
+                resolve(buffer);
+              }
+            });
+            res.on('error', () => {
+              if (buffer.includes(e2.event_id)) resolve(buffer);
+            });
+          }
+        );
+        req.on('error', (err) => {
+          if (!buffer.includes(e2.event_id)) reject(err);
+        });
+      });
+
+      expect(received).toContain('retry: 3000');
+      expect(received).toContain(`id: ${e2.event_id}`);
+      expect(received).toContain('second event');
+      expect(received).not.toContain(`id: ${e1.event_id}`);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const spec = await request(app).get('/openapi.json');
+    expect(spec.status).toBe(200);
+    expect(spec.body.paths['/v1/uicp/keys']).toBeDefined();
+    expect(spec.body.paths['/v1/verification/nli/multi']).toBeDefined();
+    expect(spec.body.paths['/v1/admin/retention/sweep']).toBeDefined();
+    expect(spec.body.paths['/v1/nodes']).toBeDefined();
+    expect(spec.body.paths['/v1/blueprint']).toBeDefined();
   });
 });
 

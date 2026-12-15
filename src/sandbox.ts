@@ -1,4 +1,5 @@
 import { Worker } from 'worker_threads';
+import { isProductionEnvironment } from './config.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { secureId } from './security.js';
@@ -397,7 +398,10 @@ export class PluginSandbox {
     const timeoutMs = Math.max(50, Math.min(5000, params.timeout_ms ?? 1000));
     const maxMemoryMb = Math.max(16, Math.min(64, params.max_memory_mb ?? 32));
 
-    const strictWasm = params.strict_wasm_only ?? process.env.STRICT_WASM_SANDBOX === 'true';
+    const strictWasm =
+      params.strict_wasm_only ??
+      (process.env.STRICT_WASM_SANDBOX === 'true' ||
+        (isProductionEnvironment() && process.env.STRICT_WASM_SANDBOX !== 'false'));
     if (strictWasm) {
       const err = 'STRICT_WASM_SANDBOX policy enabled: only WebAssembly (wasm) plugins are permitted';
       recordPluginExecution({

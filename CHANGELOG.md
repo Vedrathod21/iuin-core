@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — Stages E4 & E5 Federated Security, 15-Section Control Center & Hardening
+- **Stage E4 (Federated UICP 0.2 Security, NLI & Retention)**: Added per-node Ed25519 signing keys, rotation grace windows, and revocation (`src/uicpKeys.ts`, `/v1/uicp/keys/*`), multi-source NLI entailment + citation quality scoring (`src/nli.ts`, `/v1/verification/nli/multi`), and automated TTL retention sweeps + GDPR tenant purge (`src/retention.ts`, `/v1/admin/retention/*`).
+- **Stage E5 (15-Section Control Center, SDK Streaming Parity & Failover)**: Expanded UI to 15 views (`src/ui.ts`, `src/uiSections.ts`) with visual DAG Workflow Builder and interactive Knowledge Graph & Node Mesh, added SSE streaming parity to TypeScript & Python SDKs (`sdk/`), and added Helm/Prometheus/Grafana + multi-region failover verification (`scripts/load-failover-verify.ts`).
+- **Production Hardening**: Added `Last-Event-ID` SSE resume + `retry: 3000` framing (`/v1/events/stream`), defaulted `STRICT_WASM_SANDBOX=true` when `ENVIRONMENT=production` (`src/sandbox.ts`), updated Gemini orchestration to `@google/genai` Interactions API (`ai.interactions.create`), and expanded `/openapi.json` to full `/v1` & `/api/v1` parity.
+
 ## 1.1.0 — Stages E1, E2 & E3 Evolution
 - **Stage E1 (Persistence, Async Tasks & Tamper-Evident Audit)**: Made PostgreSQL authoritative for async repository reads when active (`src/repositories.ts`), added asynchronous `POST /v1/tasks` (`async: true` -> `202 Accepted`) with live `task.progress` SSE streaming (`?task_id=` filter on `/v1/events/stream`), and implemented SHA-256 hash-chained `audit_events` with integrity verification (`GET /v1/audit/verify`).
 - **Stage E2 (Model Telemetry & Strategy Routing)**: Added persistent `model_telemetry` ledger (`database/migrations/005_evolution_e1_e2_e3.sql`), token/cost estimation (`src/adapters.ts`, `src/modelHub.ts`), `GET /v1/models/telemetry` + `GET /v1/models/:model_id/telemetry` (p50/p95 latency, tokens, USD spend), and `selection_strategy` (`balanced`, `quality`, `latency`, `cost`) + fallback routing on collaborative tasks.

@@ -6,6 +6,7 @@ import { resetRegistriesForTests } from '../src/registry.js';
 import { getSettings } from '../src/config.js';
 import { detectPromptInjection, validateSafeHttpUrl, sanitizeTraceId } from '../src/security.js';
 import { signEnvelope, validateEnvelope } from '../src/uicp.js';
+import { getPluginSandbox } from '../src/sandbox.js';
 import { MessageType } from '../src/types.js';
 
 describe('IUIN Security, RBAC, SSRF, Prompt Defense & UICP Replay Tests', () => {
@@ -240,6 +241,26 @@ describe('IUIN Security, RBAC, SSRF, Prompt Defense & UICP Replay Tests', () => 
     expect(docsRes.status).toBe(200);
     expect(docsRes.text).not.toContain('unpkg.com');
     expect(docsRes.text).toContain('/openapi.json');
+  });
+
+  it('Enforces WASM-only sandbox by default when ENVIRONMENT=production', async () => {
+    const origEnv = getSettings().environment;
+    const origStrict = process.env.STRICT_WASM_SANDBOX;
+    try {
+      getSettings().environment = 'production';
+      delete process.env.STRICT_WASM_SANDBOX;
+
+      const res = await getPluginSandbox().executeIsolatedJs({
+        code: 'return { ok: true };',
+        input: {},
+      });
+      expect(res.status).toBe('blocked');
+      expect(res.error).toContain('STRICT_WASM_SANDBOX');
+    } finally {
+      getSettings().environment = origEnv;
+      if (origStrict === undefined) delete process.env.STRICT_WASM_SANDBOX;
+      else process.env.STRICT_WASM_SANDBOX = origStrict;
+    }
   });
 });
 

@@ -211,6 +211,30 @@ function buildOpenApiSpec(version: string) {
       '/v1/admin/retention/sweep': { post: { summary: 'Execute or dry-run automated TTL retention sweep', responses: { '200': { description: 'Sweep report' } } } },
       '/v1/admin/retention/runs': { get: { summary: 'List retention sweep execution history', responses: { '200': { description: 'Runs' } } } },
       '/v1/admin/tenants/{tenant_id}/purge': { post: { summary: 'GDPR/Offboarding full tenant data purge with explicit confirmation', responses: { '200': { description: 'Purge summary' } } } },
+      '/v1/blueprint': { get: { summary: 'Get IUIN Master Blueprint & UAMIE capability manifest', responses: { '200': { description: 'Blueprint manifest' } } } },
+      '/v1/nodes': {
+        get: { summary: 'Discover nodes (filterable by node_type, status, capability, domain, protocol_version)', responses: { '200': { description: 'Nodes list' } } },
+        post: { summary: 'Register a Universal Node', responses: { '200': { description: 'Registered node' } } },
+      },
+      '/v1/nodes/{node_id}/capabilities': { get: { summary: 'List declared capabilities for a node', responses: { '200': { description: 'Node capabilities' } } } },
+      '/v1/capabilities': {
+        get: { summary: 'List registered network capabilities', responses: { '200': { description: 'Capabilities' } } },
+        post: { summary: 'Register capability schema', responses: { '200': { description: 'Capability created' } } },
+      },
+      '/v1/mesh/traverse': { post: { summary: 'Traverse governed Universal Node Mesh pathways', responses: { '200': { description: 'Mesh traversal result' } } } },
+      '/v1/uicp/send': { post: { summary: 'Send signed UICP 0.1/0.2 message envelope with replay protection', responses: { '200': { description: 'UICP delivery receipt' } } } },
+      '/v1/tasks/{task_id}/results': { get: { summary: 'Fetch structured results & comparison matrix for task', responses: { '200': { description: 'Task results' } } } },
+      '/v1/tasks/{task_id}/cancel': { post: { summary: 'Cancel an active task execution', responses: { '200': { description: 'Cancelled status' } } } },
+      '/v1/uamie/plan': { post: { summary: 'Generate standalone UAMIE v1.0 multi-department execution plan', responses: { '200': { description: 'UAMIE plan' } } } },
+      '/v1/knowledge/documents': { post: { summary: 'Document 04 alias to ingest knowledge document', responses: { '200': { description: 'Ingested record' } } } },
+      '/v1/knowledge/search': { get: { summary: 'Unified keyword or semantic knowledge search', responses: { '200': { description: 'Search results' } } } },
+      '/v1/verification/requests': { post: { summary: 'Create human/automated verification request', responses: { '200': { description: 'Verification request' } } } },
+      '/v1/verification/{verification_id}/review': { post: { summary: 'Submit expert verification decision', responses: { '200': { description: 'Reviewed verification' } } } },
+      '/v1/domains': {
+        get: { summary: 'List 20+ specialized & universal domain nodes', responses: { '200': { description: 'Domains' } } },
+        post: { summary: 'Register custom domain intelligence node', responses: { '200': { description: 'Domain registered' } } },
+      },
+      '/v1/domains/{domain_key}/evaluate': { post: { summary: 'Evaluate objective using a domain specialist node', responses: { '200': { description: 'Domain evaluation' } } } },
       '/v1/artifacts': {
         get: { summary: 'List persisted S3/local task deliverables & artifacts', responses: { '200': { description: 'Artifacts' } } },
         post: { summary: 'Persist artifact payload to S3 or local object storage', responses: { '201': { description: 'Artifact metadata' } } },
@@ -499,13 +523,18 @@ export function createApp(options?: { regionId?: string }) {
       typeof req.query.task_id === 'string' && req.query.task_id.trim()
         ? req.query.task_id.trim()
         : null;
+    const rawLastEventId = req.headers['last-event-id'] ?? req.query.last_event_id;
+    const lastEventId =
+      typeof rawLastEventId === 'string' && rawLastEventId.trim() ? rawLastEventId.trim() : null;
+
     const hello = {
       type: 'connected',
       timestamp: new Date().toISOString(),
       recent_count: bus.getRecent(30).length,
       filtered_task_id: taskIdFilter,
+      resumed_from_event_id: lastEventId,
     };
-    res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`);
+    res.write(`retry: 3000\nevent: connected\ndata: ${JSON.stringify(hello)}\n\n`);
 
     const seenIds = new Set<string>();
     const writeEvent = (evt: IUINStreamEvent) => {
@@ -521,9 +550,17 @@ export function createApp(options?: { regionId?: string }) {
       }
     };
 
-    if (taskIdFilter || req.query.replay === 'true') {
+    if (taskIdFilter || req.query.replay === 'true' || lastEventId) {
       const recentChronological = bus.getRecent(250).slice().reverse();
-      for (const evt of recentChronological) {
+      let startIdx = 0;
+      if (lastEventId) {
+        const foundIdx = recentChronological.findIndex((e) => e.event_id === lastEventId);
+        if (foundIdx >= 0) {
+          seenIds.add(lastEventId);
+          startIdx = foundIdx + 1;
+        }
+      }
+      for (const evt of recentChronological.slice(startIdx)) {
         writeEvent(evt);
       }
     }
