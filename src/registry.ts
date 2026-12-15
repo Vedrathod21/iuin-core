@@ -9,6 +9,7 @@ import {
 } from './types.js';
 import { getDb } from './storage.js';
 import { secureId } from './security.js';
+import { getEventBus } from './events.js';
 
 export const FIVE_DEPARTMENTS: DepartmentInfo[] = [
   {
@@ -132,6 +133,7 @@ export class AuditLog {
     db.prepare(
       'INSERT INTO audit_events (event_id, data_json, timestamp) VALUES (?, ?, ?)'
     ).run(evt.event_id, JSON.stringify(evt), evt.timestamp);
+    getEventBus().publish(`audit.${action.toLowerCase()}`, actorNodeId, targetId, detail);
     return evt;
   }
 

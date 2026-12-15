@@ -16,3 +16,5 @@ IUIN Core runs as a modular **TypeScript / Node.js 22 / Express** service organi
    - Stores records in SQLite WAL, computes 128-dim TF-IDF vectors for semantic RAG search, checks cross-model contradictions, and manages TTL-scoped memory.
 6. **Domains, Distributed Compute & Marketplace (`src/domains.ts`, `src/distributed.ts`, `src/marketplace.ts`, `src/exporter.ts`)**:
    - Routes 20+ domains, manages local + remote HTTP lease worker queues, enforces Marketplace 2.0 security gates, and exports DOCX + PDF deliverables.
+7. **Live Event Streaming & Cluster Readiness (`src/events.ts`, `src/clusterAdapter.ts`, `database/migrations/001_postgres_pgvector.sql`, `docker-compose.cluster.yml`)**:
+   - Streams real audit and workflow lifecycle events via Server-Sent Events (`/v1/events/stream`) and probes optional PostgreSQL 16 + `pgvector`, Redis, and Neo4j cluster backends cleanly with zero credential leakage while running single-node SQLite WAL out of the box.

@@ -12,8 +12,8 @@
 - **Phase 16**: Added runtime custom domain registration and high-impact oversight flags in `src/domains.ts`.
 - **Phase 17**: Upgraded `src/marketplace.ts` with SHA-256 manifests, security review gates, install lifecycle, and ratings.
 - **Phase 18**: Added Scoped Memory Intelligence (`src/memory.ts`) with TTL eviction.
-- **Phase 19**: Added TypeScript (`sdk/iuin-client.ts`) and Python (`sdk/iuin_sdk.py`) SDKs, `/openapi.json`, and `/v2` API alias.
-- **Phase 20–22**: Expanded Control Center UI (`src/ui.ts`), added RBAC API key management, UICP HMAC signing, `/v1/metrics`, `x-trace-id`, and `/v1/admin/backup`.
+- **Phase 19**: Added TypeScript (`sdk/iuin-client.ts`) and Python (`sdk/iuin_sdk.py`) SDKs with cluster & event helpers, `/openapi.json`, and `/v2` API alias.
+- **Phase 20–22**: Expanded Control Center UI (`src/ui.ts`) to 10 views including **Developer, Cluster & Live Events**, added RBAC API key management, UICP HMAC signing, `/v1/metrics`, `x-trace-id`, `/v1/admin/backup`, live SSE stream (`/v1/events/stream`, `src/events.ts`), and PostgreSQL 16 + `pgvector` DDL + Docker Compose cluster scaffolding (`src/clusterAdapter.ts`, `database/migrations/001_postgres_pgvector.sql`, `docker-compose.cluster.yml`).
 
 ## 0.3.1 — Phase 8.1 Infrastructure Foundation
 - Added environment-driven API key and CORS configuration.

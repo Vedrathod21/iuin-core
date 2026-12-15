@@ -9,12 +9,12 @@
 | Phase 11 | Autonomous DAG Workflow Engine with checkpoints and human approval gates | Implemented |
 | Phase 12 | Persistent Knowledge Graph & Vector RAG (128-dim TF-IDF cosine search, chunking, URL ingestion) | Implemented |
 | Phase 13 | Semantic Verification Engine (embedding clustering, contradiction checks, RAG matching) | Implemented |
-| Phase 14 | Distributed Compute Queue & HTTP Remote Worker Lease Protocol | Implemented (local + HTTP worker leases; external multi-host cluster requires Redis/Postgres config) |
+| Phase 14 | Distributed Compute Queue, HTTP Worker Leases & Cluster Readiness (`pgvector`/Redis/Neo4j probes + SQL DDL) | Implemented (single-node SQLite WAL active; multi-host cluster scaffolded via `docker-compose.cluster.yml`) |
 | Phase 15 | Universal Tool & Plugin Ecosystem (Zod validation, safe math parser, SSRF fetch, static analyzer) | Implemented |
 | Phase 16 | Extensible Domain Intelligence + high-impact oversight gates | Implemented |
 | Phase 17 | Marketplace 2.0 (SHA-256 manifests, security review gate, installs, ratings) | Implemented |
 | Phase 18 | Scoped Memory Intelligence with TTL retention policies | Implemented |
 | Phase 19 | TypeScript & Python SDKs (`sdk/`) + `/openapi.json` + `/v2` API alias | Implemented |
-| Phase 20 | Control Center UI (9 integrated views for Research, Network, Verification, Domains, UICP, Marketplace, Models, Workflows, Ops) | Implemented |
+| Phase 20 | Control Center UI (10 integrated views including live SSE Developer & Cluster console) | Implemented |
 | Phase 21 | RBAC API Keys (`scrypt`), UICP HMAC-SHA256 signing, SSRF & prompt-injection guards | Implemented |
-| Phase 22 | Observability metrics (`/v1/metrics`), `x-trace-id`, JSON backup export (`/v1/admin/backup`) | Implemented |
+| Phase 22 | Observability metrics (`/v1/metrics`), SSE `/v1/events/stream`, `x-trace-id`, JSON backup export | Implemented |

@@ -42,6 +42,8 @@ import {
   RbacRole,
 } from './security.js';
 import { getStorageStatus, exportDatabaseBackupSnapshot } from './storage.js';
+import { getClusterStatusSnapshot, getPostgresMigrationSql } from './clusterAdapter.js';
+import { getEventBus, IUINStreamEvent } from './events.js';
 import { observabilityMiddleware, getMetricsSnapshot } from './observability.js';
 import { NodeType, NodeStatus, ListingType, VerificationStatus } from './types.js';
 
@@ -102,6 +104,10 @@ function buildOpenApiSpec(version: string) {
         post: { summary: 'Issue scoped RBAC API key', responses: { '200': { description: 'Issued key' } } },
       },
       '/v1/metrics': { get: { summary: 'Observability & storage metrics snapshot', responses: { '200': { description: 'Metrics' } } } },
+      '/v1/cluster/status': { get: { summary: 'Live SQLite & external backend cluster readiness probe', responses: { '200': { description: 'Cluster readiness snapshot' } } } },
+      '/v1/cluster/schema': { get: { summary: 'PostgreSQL 16 + pgvector migration SQL schema', responses: { '200': { description: 'SQL schema' } } } },
+      '/v1/events/recent': { get: { summary: 'Recent live system audit and workflow events', responses: { '200': { description: 'Recent events' } } } },
+      '/v1/events/stream': { get: { summary: 'Real-time Server-Sent Events (SSE) system stream', responses: { '200': { description: 'text/event-stream' } } } },
       '/v1/admin/backup': { get: { summary: 'Export JSON backup snapshot of persistent SQLite state', responses: { '200': { description: 'Backup JSON' } } } },
     },
   };
@@ -273,6 +279,60 @@ export function createApp() {
 
   app.get('/v1/storage/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json(getStorageStatus());
+  });
+
+  app.get('/v1/cluster/status', rbacGuard('readonly'), async (_req: Request, res: Response) => {
+    res.json(await getClusterStatusSnapshot());
+  });
+
+  app.get('/v1/cluster/schema', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    const sql = getPostgresMigrationSql();
+    if (!sql) return res.status(404).json({ detail: 'Migration SQL not found' });
+    res.json({ engine: 'postgresql-pgvector', file: 'database/migrations/001_postgres_pgvector.sql', sql });
+  });
+
+  app.get('/v1/events/recent', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+    res.json(getEventBus().getRecent(limit));
+  });
+
+  app.get('/v1/events/stream', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const bus = getEventBus();
+    const hello = {
+      type: 'connected',
+      timestamp: new Date().toISOString(),
+      recent_count: bus.getRecent(30).length,
+    };
+    res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`);
+
+    const onEvent = (evt: IUINStreamEvent) => {
+      if (!res.writableEnded) {
+        res.write(`id: ${evt.event_id}\nevent: iuin_event\ndata: ${JSON.stringify(evt)}\n\n`);
+      }
+    };
+
+    bus.on('iuin_event', onEvent);
+    const keepalive = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 25000);
+    if (typeof keepalive.unref === 'function') {
+      keepalive.unref();
+    }
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      bus.off('iuin_event', onEvent);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
   });
 
   app.get('/v1/admin/backup', rbacGuard('admin'), (req: Request, res: Response) => {

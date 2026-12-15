@@ -87,4 +87,18 @@ export class IUINClient {
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   }
+
+  async getClusterStatus() {
+    const r = await fetch(`${this.baseUrl}/v1/cluster/status`, { headers: this.headers() });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }
+
+  async getRecentEvents(limit: number = 30) {
+    const r = await fetch(`${this.baseUrl}/v1/events/recent?limit=${Math.max(1, limit)}`, {
+      headers: this.headers(),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }
 }

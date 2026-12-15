@@ -64,3 +64,10 @@ class IUINClient:
 
     def execute_tool(self, tool_id: str, payload: Dict[str, Any]) -> Any:
         return self._request("POST", f"/v1/tools/{tool_id}/execute", payload)
+
+    def get_cluster_status(self) -> Dict[str, Any]:
+        return self._request("GET", "/v1/cluster/status")
+
+    def get_recent_events(self, limit: int = 30) -> List[Dict[str, Any]]:
+        q = urllib.parse.urlencode({"limit": max(1, limit)})
+        return self._request("GET", f"/v1/events/recent?{q}")

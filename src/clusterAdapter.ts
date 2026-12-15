@@ -1,0 +1,124 @@
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+import { getStorageStatus } from './storage.js';
+import { isGeminiConfigured } from './gemini.js';
+
+export interface BackendProbeResult {
+  backend: 'postgresql_pgvector' | 'redis_queue' | 'neo4j_graph';
+  configured: boolean;
+  status: 'unconfigured' | 'reachable' | 'unreachable';
+  host: string | null;
+  port: number | null;
+  latency_ms: number | null;
+  detail: string;
+}
+
+function parseHostPort(rawUrl: string | undefined, defaultPort: number): { host: string; port: number } | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (!u.hostname) return null;
+    return {
+      host: u.hostname,
+      port: u.port ? parseInt(u.port, 10) : defaultPort,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function probeTcp(host: string, port: number, timeoutMs: number = 1200): Promise<{ ok: boolean; latency_ms: number; error?: string }> {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let settled = false;
+    const finish = (ok: boolean, error?: string) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore destroy errors
+      }
+      resolve({ ok, latency_ms: Date.now() - start, error });
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on('connect', () => finish(true));
+    socket.on('timeout', () => finish(false, `TCP timeout after ${timeoutMs}ms`));
+    socket.on('error', (err) => finish(false, err.message));
+  });
+}
+
+async function probeBackend(
+  backend: BackendProbeResult['backend'],
+  rawUrl: string | undefined,
+  defaultPort: number
+): Promise<BackendProbeResult> {
+  if (!rawUrl || !rawUrl.trim()) {
+    return {
+      backend,
+      configured: false,
+      status: 'unconfigured',
+      host: null,
+      port: null,
+      latency_ms: null,
+      detail: 'Environment URL not set; using embedded SQLite WAL fallback.',
+    };
+  }
+
+  const parsed = parseHostPort(rawUrl, defaultPort);
+  if (!parsed) {
+    return {
+      backend,
+      configured: true,
+      status: 'unreachable',
+      host: null,
+      port: null,
+      latency_ms: null,
+      detail: 'Configured URL could not be parsed.',
+    };
+  }
+
+  const probe = await probeTcp(parsed.host, parsed.port);
+  return {
+    backend,
+    configured: true,
+    status: probe.ok ? 'reachable' : 'unreachable',
+    host: parsed.host,
+    port: parsed.port,
+    latency_ms: probe.latency_ms,
+    detail: probe.ok ? 'TCP endpoint reachable.' : `TCP probe failed: ${probe.error}`,
+  };
+}
+
+export async function getClusterStatusSnapshot() {
+  const storage = getStorageStatus();
+  const [postgres, redis, neo4j] = await Promise.all([
+    probeBackend('postgresql_pgvector', process.env.DATABASE_URL, 5432),
+    probeBackend('redis_queue', process.env.REDIS_URL, 6379),
+    probeBackend('neo4j_graph', process.env.NEO4J_URI, 7687),
+  ]);
+
+  return {
+    active_primary_storage: storage,
+    deployment_stage: postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
+    external_backends: [postgres, redis, neo4j],
+    environment_flags: {
+      require_api_key: process.env.REQUIRE_API_KEY === 'true',
+      api_key_configured: Boolean(process.env.API_KEY?.trim()),
+      uicp_signing_secret_configured: Boolean(process.env.UICP_SIGNING_SECRET?.trim()),
+      gemini_configured: isGeminiConfigured(),
+      mock_mode: process.env.MOCK_MODE !== 'false',
+    },
+    sql_migration_available: fs.existsSync(
+      path.resolve(process.cwd(), 'database', 'migrations', '001_postgres_pgvector.sql')
+    ),
+  };
+}
+
+export function getPostgresMigrationSql(): string | null {
+  const filePath = path.resolve(process.cwd(), 'database', 'migrations', '001_postgres_pgvector.sql');
+  if (!fs.existsSync(filePath)) return null;
+  return fs.readFileSync(filePath, 'utf-8');
+}

@@ -2,6 +2,7 @@ import { getDb } from './storage.js';
 import { secureId } from './security.js';
 import { getAgentRouter } from './agents.js';
 import { getAuditLog } from './registry.js';
+import { getEventBus } from './events.js';
 
 export type WorkflowStepStatus =
   | 'pending'
@@ -211,6 +212,12 @@ export class WorkflowEngine {
           completed_steps: Array.from(doneIds),
         });
         this.save(wf);
+        getEventBus().publish(
+          'workflow.awaiting_approval',
+          'workflow-engine',
+          wf.workflow_id,
+          `Workflow '${wf.title}' paused at gate (${blockedByGate.map((b) => b.step_id).join(', ')})`
+        );
         return wf;
       }
 
@@ -263,6 +270,12 @@ export class WorkflowEngine {
         completed_steps: wf.steps.map((s) => s.step_id),
       });
       getAuditLog().record('workflow-engine', 'WORKFLOW_COMPLETED', wf.workflow_id, `Completed all ${wf.steps.length} steps`);
+      getEventBus().publish(
+        'workflow.completed',
+        'workflow-engine',
+        wf.workflow_id,
+        `Workflow '${wf.title}' completed all ${wf.steps.length} steps`
+      );
     }
     this.save(wf);
     return wf;

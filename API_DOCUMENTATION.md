@@ -7,7 +7,7 @@ Pass credentials via `x-api-key: <key>` or `Authorization: Bearer <key>`.
 Roles: `readonly < node < reviewer < operator < admin`.
 
 ## Endpoint Groups
-- **System & Ops**: `GET /health`, `GET /ready`, `GET /v1/metrics`, `GET /v1/storage/status`, `GET /v1/admin/backup`
+- **System, Cluster & Live Events**: `GET /health`, `GET /ready`, `GET /v1/metrics`, `GET /v1/storage/status`, `GET /v1/cluster/status`, `GET /v1/cluster/schema`, `GET /v1/events/recent`, `GET /v1/events/stream` (SSE), `GET /v1/admin/backup`
 - **Tasks & Deliverables**: `GET/POST /v1/tasks`, `GET /v1/tasks/:id`, `POST /v1/tasks/:id/cancel`, `GET /v1/tasks/:id/export/docx`, `GET /v1/tasks/:id/export/pdf`
 - **Model Hub**: `GET/POST /v1/models`, `POST /v1/models/select`, `POST /v1/models/:id/benchmark`
 - **Agents**: `GET/POST /v1/agents`, `POST /v1/agents/:id/run`, `POST /v1/agents/delegate`, `POST /v1/agents/plan`, `POST /v1/agents/research`
