@@ -159,20 +159,41 @@ jobs:
 
       - name: Wait for Neo4j & start MinIO S3 bucket
         run: |
+          set -euo pipefail
+          neo4j_ready=false
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:7474 >/dev/null && (echo >/dev/tcp/127.0.0.1/7687) 2>/dev/null; then break; fi
+            if curl -sf http://127.0.0.1:7474 >/dev/null && (echo >/dev/tcp/127.0.0.1/7687) 2>/dev/null; then
+              neo4j_ready=true
+              break
+            fi
             sleep 2
           done
+          if [ "$neo4j_ready" != "true" ]; then
+            echo "Neo4j failed readiness check on 127.0.0.1:7474 / 7687" >&2
+            exit 1
+          fi
+
           docker run -d --name ci-minio -p 9000:9000 \
             -e MINIO_ROOT_USER=iuinminio \
             -e MINIO_ROOT_PASSWORD=iuinminiosecret \
-            minio/minio:RELEASE.2025-02-18T16-25-55Z server /data
-          for i in $(seq 1 20); do
-            if curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; then break; fi
+            pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
+
+          minio_ready=false
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; then
+              minio_ready=true
+              break
+            fi
             sleep 2
           done
-          docker run --rm --network host minio/mc:RELEASE.2025-02-15T10-36-16Z \
-            /bin/sh -c "mc alias set ci http://127.0.0.1:9000 iuinminio iuinminiosecret && mc mb -p ci/iuin-artifacts || true"
+          if [ "$minio_ready" != "true" ]; then
+            echo "MinIO failed health check at http://127.0.0.1:9000/minio/health/live" >&2
+            docker logs ci-minio || true
+            exit 1
+          fi
+
+          docker run --rm --network host --entrypoint /bin/sh pgsty/mc:RELEASE.2026-12-07T07-00-00Z \
+            -c "mc alias set ci http://127.0.0.1:9000 iuinminio iuinminiosecret && mc mb --ignore-existing ci/iuin-artifacts && mc ls ci/iuin-artifacts >/dev/null"
 
       - name: Execute live cluster integration test suite
         env:

@@ -112,7 +112,7 @@ const vm = require('node:vm');
       codeGeneration: { strings: false, wasm: false },
     });
     const timeoutMs = Math.max(50, Math.min(5000, Number(workerData.timeoutMs) || 1000));
-    const wrapped = "'use strict';\\n(async function(input, console) {\\n" + workerData.code + "\\n})(input, console);";
+    const wrapped = "'use strict';\\n(async function(input, console) {\\n" + workerData.code + "\\n;if (typeof run === 'function') { return await run(input, console); }\\n})(input, console);";
     const script = new vm.Script(wrapped, { filename: 'sidecar-plugin.vm.js' });
     const output = await script.runInContext(context, { timeout: timeoutMs });
     const cloned = output === undefined ? null : JSON.parse(JSON.stringify(output));

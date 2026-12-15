@@ -222,6 +222,48 @@ describe('IUIN Evolution Stages E1, E2 & E3', () => {
     expect(vmOk.output).toEqual({ sum: 21, hasGlobal: false });
     expect(vmOk.logs).toContain('vm-ok');
 
+    // Named run(input) plugin entrypoint (used by Control Center View 8 default snippet)
+    const runFnRes = await request(app)
+      .post('/v1/sandbox/js')
+      .send({
+        code: 'function run(input) { return { sum: Number(input.a || 0) + Number(input.b || 0) }; } // trailing comment',
+        input: { a: 19, b: 23 },
+      });
+    expect(runFnRes.status).toBe(200);
+    expect(runFnRes.body.status).toBe('completed');
+    expect(runFnRes.body.output).toEqual({ sum: 42 });
+
+    const asyncRunFnRes = await request(app)
+      .post('/v1/sandbox/js')
+      .send({
+        code: 'async function run(input, console) { console.log("async-run"); return { product: Number(input.a) * Number(input.b) }; }',
+        input: { a: 6, b: 7 },
+      });
+    expect(asyncRunFnRes.status).toBe(200);
+    expect(asyncRunFnRes.body.status).toBe('completed');
+    expect(asyncRunFnRes.body.output).toEqual({ product: 42 });
+    expect(asyncRunFnRes.body.logs).toContain('async-run');
+
+    // Control Center HTML default #pluginCodeInput executes cleanly via /v1/sandbox/js & /v1/sandbox/wasm
+    const uiHtml = await request(app).get('/');
+    expect(uiHtml.status).toBe(200);
+    const match = uiHtml.text.match(/<textarea id="pluginCodeInput"[^>]*>([\s\S]*?)<\/textarea>/);
+    expect(match).not.toBeNull();
+    const uiPluginCode = match![1].trim();
+    const uiValidate = await request(app).post('/v1/sandbox/validate').send({ code: uiPluginCode });
+    expect(uiValidate.body.clean).toBe(true);
+    const uiJsExec = await request(app).post('/v1/sandbox/js').send({ code: uiPluginCode, input: { a: 19, b: 23 } });
+    expect(uiJsExec.status).toBe(200);
+    expect(uiJsExec.body.status).toBe('completed');
+    expect(uiJsExec.body.output).toEqual({ sum: 42 });
+    const uiWasmExec = await request(app).post('/v1/sandbox/wasm').send({
+      wasm_base64: 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwcBA2FkZAAACgkBBwAgACABags=',
+      export_fn: 'add',
+      args: [19, 23],
+    });
+    expect(uiWasmExec.status).toBe(200);
+    expect(uiWasmExec.body.output).toBe(42);
+
     // STRICT_WASM_SANDBOX blocks JS execution
     process.env.STRICT_WASM_SANDBOX = 'true';
     const strictBlocked = await getPluginSandbox().executeIsolatedJs({

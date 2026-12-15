@@ -469,7 +469,7 @@ describe('IUIN Core v1.1–v1.3 Hardening, Hybrid RAG, Cross-Critique & Sandbox 
     expect(wasmRes.body.output).toBe(42);
     expect(wasmRes.body.logs).toContain('[sandbox-runner-sidecar]');
 
-    // Isolated JS execution routed through authenticated sidecar
+    // Isolated JS execution routed through authenticated sidecar (both top-level return and function run(input))
     const jsRes = await request(app).post('/v1/sandbox/js').send({
       code: 'return { doubled: Number(input.v || 0) * 2 };',
       input: { v: 21 },
@@ -478,6 +478,15 @@ describe('IUIN Core v1.1–v1.3 Hardening, Hybrid RAG, Cross-Critique & Sandbox 
     expect(jsRes.body.status).toBe('completed');
     expect(jsRes.body.output).toEqual({ doubled: 42 });
     expect(jsRes.body.logs).toContain('[sandbox-runner-sidecar]');
+
+    const jsRunRes = await request(app).post('/v1/sandbox/js').send({
+      code: 'function run(input) { return { sum: Number(input.a || 0) + Number(input.b || 0) }; }',
+      input: { a: 19, b: 23 },
+    });
+    expect(jsRunRes.status).toBe(200);
+    expect(jsRunRes.body.status).toBe('completed');
+    expect(jsRunRes.body.output).toEqual({ sum: 42 });
+    expect(jsRunRes.body.logs).toContain('[sandbox-runner-sidecar]');
 
     // Circuit breaker opens after 3 consecutive unreachable sidecar failures
     const deadServer = http.createServer((_req, res) => {
