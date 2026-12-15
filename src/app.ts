@@ -745,7 +745,15 @@ export function createApp() {
 
   const taskSchema = z.object({
     title: z.string().min(1).max(300),
-    question: z.string().min(1).max(8000),
+    question: z.string().min(1).max(8000).optional(),
+    description: z.string().min(1).max(8000).optional(),
+    input: z.record(z.string(), z.any()).optional(),
+    execution_policy: z
+      .object({
+        parallel: z.boolean().optional(),
+        human_review: z.boolean().optional(),
+      })
+      .optional(),
     context: z.string().max(5000).optional(),
     constraints: z.array(z.string().max(300)).max(25).optional(),
     professions: z.array(z.string().max(120)).max(20).optional(),
@@ -875,16 +883,49 @@ export function createApp() {
       return res.status(400).json({
         detail: 'Invalid task payload',
         errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid task request',
+          details: parsed.error.issues.map((i) => ({
+            field: i.path.join('.') || 'body',
+            reason: i.message,
+          })),
+          request_id: (req.headers['x-request-id'] as string) || `req-${Date.now()}`,
+        },
       });
     }
+    const body = parsed.data;
+    const resolvedQuestion = (
+      body.question ||
+      body.description ||
+      (body.input ? JSON.stringify(body.input) : '')
+    ).trim();
+    if (!resolvedQuestion) {
+      return res.status(400).json({
+        detail: 'Invalid task payload: question or description is required',
+        errors: ['question: Required field'],
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid task request',
+          details: [{ field: 'question', reason: 'question or description is required' }],
+          request_id: (req.headers['x-request-id'] as string) || `req-${Date.now()}`,
+        },
+      });
+    }
+    const resolvedContext =
+      body.context ||
+      (body.input
+        ? Object.entries(body.input)
+            .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+            .join('; ')
+        : undefined);
     try {
-      const body = parsed.data;
       const idempotencyKey = (req.headers['idempotency-key'] as string | undefined) || body.idempotency_key || null;
       const { report, deduplicated } = await runCollaborativeTask(
         {
           title: body.title,
-          question: body.question,
-          context: body.context,
+          question: resolvedQuestion,
+          context: resolvedContext,
           constraints: body.constraints || [],
           professions: body.professions || [],
           target_domains: body.target_domains || [],
@@ -906,6 +947,11 @@ export function createApp() {
         task_id: report.task_id,
         status: report.status,
         deduplicated,
+        created_at: report.created_at,
+        links: {
+          self: `/api/v1/tasks/${report.task_id}`,
+          results: `/api/v1/tasks/${report.task_id}/results`,
+        },
         message: deduplicated
           ? 'Returned deduplicated task report for Idempotency-Key.'
           : 'Collaborative task completed (IUIN Core + UAMIE v1.0). Review verification notes carefully.',

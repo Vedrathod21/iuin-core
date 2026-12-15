@@ -153,4 +153,44 @@ describe('Full IUIN Mesh Connectivity, Auth Aliases & Final Verified Outcome', (
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers['content-type']).toContain('application/pdf');
   });
+
+  it('supports Doc 04 Section 4.5 /api/v1/tasks contract (description/input/execution_policy + links) and Section 4.7 error payload', async () => {
+    const validRes = await request(app)
+      .post('/api/v1/tasks')
+      .send({
+        title: 'AI Safety Benchmark Synthesis',
+        description: 'Synthesize multi-agent verification tradeoffs across distributed model nodes.',
+        input: {
+          domain: 'artificial_intelligence',
+          horizon: '2026-2028',
+        },
+        constraints: ['Ensure reproducible evidence links', 'Flag uncertain claims'],
+        execution_policy: {
+          parallel: true,
+          human_review: true,
+        },
+        execution_mode: 'mock',
+      });
+
+    expect(validRes.status).toBe(200);
+    expect(validRes.body.task_id).toBeTruthy();
+    expect(validRes.body.created_at).toBeTruthy();
+    expect(validRes.body.links).toEqual({
+      self: `/api/v1/tasks/${validRes.body.task_id}`,
+      results: `/api/v1/tasks/${validRes.body.task_id}/results`,
+    });
+    expect(validRes.body.report.model_results).toHaveLength(3);
+
+    const badRes = await request(app)
+      .post('/api/v1/tasks')
+      .send({
+        title: 'Missing prompt payload',
+      });
+
+    expect(badRes.status).toBe(400);
+    expect(badRes.body.detail).toBeTruthy();
+    expect(badRes.body.error.code).toBe('VALIDATION_ERROR');
+    expect(badRes.body.error.request_id).toBeTruthy();
+  });
 });
+
