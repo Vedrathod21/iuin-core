@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import http from 'http';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
@@ -18,6 +21,7 @@ import { getPluginSandbox, resetSandboxRunnerCircuitForTests } from '../src/sand
 import { ListingType } from '../src/types.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 // Minimal valid WebAssembly module exporting `add(a: i32, b: i32) -> i32`
 const ADD_WASM_BASE64 = 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwcBA2FkZAAACgkBBwAgACABags=';
@@ -275,4 +279,149 @@ describe('IUIN v1.0 Evolution (v1.0-A Modularity/CSP/RL + v1.0-C Supply Chain/Py
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }, 20_000);
+
+  it('Surfaces HTTP 400 validation body in IUINClient and verifies local Python Ed25519 signing against /v1/uicp/send', async () => {
+    const app = createApp();
+    const hitPaths: string[] = [];
+    const server = http.createServer((req, res) => {
+      hitPaths.push(`${req.method} ${req.url}`);
+      app(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+
+    let shimDir: string | null = null;
+    try {
+      const addr = server.address() as { port: number };
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // 1. Verify IUINClient surfaces HTTP 400 validation JSON (error_code + errors) cleanly
+      const { stdout: errOut } = await execFileAsync(
+        'python3',
+        [
+          '-c',
+          [
+            'import json, sys, urllib.error',
+            'sys.path.insert(0, "sdk")',
+            'from iuin_sdk import IUINClient, IUINHTTPError',
+            `c = IUINClient(${JSON.stringify(baseUrl)})`,
+            'node = c.register_node("err-check-node", node_type="compute")',
+            'c.provision_node_key(node["node_id"])',
+            'env = c.build_uicp_envelope(source_node_id=node["node_id"], target_node_id=None, message_type="NODE_HEARTBEAT", payload={"probe": 1}, protocol_version="0.2")',
+            'try:',
+            '    c.send_uicp_message(env, require_ed25519=True)',
+            'except IUINHTTPError as e:',
+            '    assert isinstance(e, urllib.error.HTTPError)',
+            '    print(json.dumps({"code": e.code, "str": str(e), "parsed": e.parsed_body}))',
+          ].join('\n'),
+        ],
+        { timeout: 10_000 }
+      );
+      const errInfo = JSON.parse(errOut.trim());
+      expect(errInfo.code).toBe(400);
+      expect(errInfo.str).toContain('INVALID_SIGNATURE');
+      expect(errInfo.str).toContain('Missing Ed25519 signature');
+      expect(errInfo.parsed.error_code).toBe('INVALID_SIGNATURE');
+
+      // 2. Ensure _sign_locally_ed25519 runs (using system cryptography or OpenSSL Ed25519 shim when absent)
+      let hasCryptography = false;
+      try {
+        await execFileAsync('python3', ['-c', 'import cryptography'], { timeout: 5_000 });
+        hasCryptography = true;
+      } catch {
+        hasCryptography = false;
+      }
+
+      const pyEnv: NodeJS.ProcessEnv = { ...process.env };
+      if (!hasCryptography) {
+        shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iuin-py-ed25519-'));
+        fs.mkdirSync(path.join(shimDir, 'cryptography/hazmat/primitives/asymmetric'), { recursive: true });
+        fs.writeFileSync(path.join(shimDir, 'cryptography/__init__.py'), '');
+        fs.writeFileSync(path.join(shimDir, 'cryptography/hazmat/__init__.py'), '');
+        fs.writeFileSync(path.join(shimDir, 'cryptography/hazmat/primitives/__init__.py'), '');
+        fs.writeFileSync(path.join(shimDir, 'cryptography/hazmat/primitives/asymmetric/__init__.py'), '');
+        fs.writeFileSync(
+          path.join(shimDir, 'cryptography/hazmat/primitives/asymmetric/ed25519.py'),
+          [
+            'import os, subprocess, tempfile',
+            'class Ed25519PrivateKey:',
+            '    def __init__(self, pem_bytes: bytes):',
+            '        self._pem_bytes = pem_bytes',
+            '    def sign(self, data: bytes) -> bytes:',
+            '        with tempfile.NamedTemporaryFile(delete=False) as kf, tempfile.NamedTemporaryFile(delete=False) as df:',
+            '            kf.write(self._pem_bytes)',
+            '            df.write(data)',
+            '            kf_path, df_path = kf.name, df.name',
+            '        try:',
+            "            return subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-inkey', kf_path, '-rawin', '-in', df_path])",
+            '        finally:',
+            '            os.unlink(kf_path)',
+            '            os.unlink(df_path)',
+          ].join('\n')
+        );
+        fs.writeFileSync(
+          path.join(shimDir, 'cryptography/hazmat/primitives/serialization.py'),
+          [
+            'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey',
+            'def load_pem_private_key(data: bytes, password=None):',
+            '    return Ed25519PrivateKey(data)',
+          ].join('\n')
+        );
+        pyEnv.PYTHONPATH = pyEnv.PYTHONPATH ? `${shimDir}:${pyEnv.PYTHONPATH}` : shimDir;
+      }
+
+      const enqueue = await request(app).post('/v1/workers/jobs').send({
+        task_id: 'task-py-local-ed25519',
+        job_type: 'langgraph_research',
+        payload: { title: 'Local Sign Check', question: 'Verify canonical Ed25519 local signing' },
+      });
+      expect(enqueue.status).toBe(200);
+
+      hitPaths.length = 0;
+      const { stdout: bridgeOut } = await execFileAsync(
+        'python3',
+        ['sdk/python_uicp_worker.py', '--base-url', baseUrl, '--once', '--no-langgraph'],
+        { env: pyEnv, timeout: 15_000 }
+      );
+      const parsed = JSON.parse(bridgeOut.trim());
+      expect(parsed.cycle.heartbeat_receipt.delivered).toBe(true);
+      expect(parsed.cycle.heartbeat_receipt.signature_valid).toBe(true);
+      expect(parsed.cycle.heartbeat_receipt.signature_algorithm).toBe('Ed25519');
+      expect(parsed.cycle.result_receipt.delivered).toBe(true);
+      expect(parsed.cycle.result_receipt.signature_valid).toBe(true);
+      // Confirm local Ed25519 signing was used without falling back to /v1/uicp/sign
+      expect(hitPaths.some((p) => p.includes('/v1/uicp/sign'))).toBe(false);
+
+      // 3. Verify canonical edge cases (null target_node_id, integer-valued float 8.0, non-ASCII text)
+      const { stdout: edgeOut } = await execFileAsync(
+        'python3',
+        [
+          '-c',
+          [
+            'import json, sys',
+            'sys.path.insert(0, "sdk")',
+            'from iuin_sdk import IUINClient',
+            'from python_uicp_worker import _sign_locally_ed25519',
+            `c = IUINClient(${JSON.stringify(baseUrl)})`,
+            'node = c.register_node("canonical-edge-node", node_type="compute")',
+            'prov = c.provision_node_key(node["node_id"])',
+            'env = c.build_uicp_envelope(source_node_id=node["node_id"], target_node_id=None, message_type="NODE_HEARTBEAT", payload={"memory_gb": 8.0, "label": "café", "nested": [True, None, 2.5]}, protocol_version="0.2")',
+            'signed = _sign_locally_ed25519(env, prov["key"]["key_id"], prov["private_key_pem"])',
+            'assert signed is not None',
+            'res = c.send_uicp_message(signed, require_ed25519=True)',
+            'print(json.dumps(res))',
+          ].join('\n'),
+        ],
+        { env: pyEnv, timeout: 10_000 }
+      );
+      const edgeRes = JSON.parse(edgeOut.trim());
+      expect(edgeRes.delivered).toBe(true);
+      expect(edgeRes.signature_valid).toBe(true);
+      expect(edgeRes.signature_algorithm).toBe('Ed25519');
+    } finally {
+      if (shimDir) {
+        fs.rmSync(shimDir, { recursive: true, force: true });
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 25_000);
 });

@@ -1,9 +1,59 @@
 """IUIN Python SDK v0.5 (Stage E4/E5) — Zero-dependency standard-library client with SSE streaming parity."""
 
+import io
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterator, List, Optional
+
+
+class IUINHTTPError(urllib.error.HTTPError):
+    """HTTPError preserving response body and surfacing server validation errors safely."""
+
+    def __init__(
+        self,
+        url: str,
+        code: int,
+        msg: str,
+        hdrs: Any,
+        fp: Any,
+        response_body: str = "",
+        parsed_body: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(url, code, msg, hdrs, fp)
+        self.response_body = response_body
+        self.parsed_body = parsed_body
+
+
+def _format_http_error_summary(raw_body: str) -> tuple[str, Optional[Dict[str, Any]]]:
+    snippet = raw_body.strip()
+    if not snippet:
+        return "", None
+    parsed: Optional[Dict[str, Any]] = None
+    try:
+        loaded = json.loads(snippet)
+        if isinstance(loaded, dict):
+            parsed = loaded
+            parts: List[str] = []
+            if loaded.get("error_code"):
+                parts.append(f"error_code={loaded['error_code']}")
+            if isinstance(loaded.get("errors"), list) and loaded["errors"]:
+                errs = "; ".join(str(e) for e in loaded["errors"][:5])
+                parts.append(f"errors=[{errs}]")
+            if loaded.get("detail"):
+                parts.append(f"detail={loaded['detail']}")
+            if loaded.get("message") and not loaded.get("detail"):
+                parts.append(f"message={loaded['message']}")
+            if loaded.get("reason"):
+                parts.append(f"reason={loaded['reason']}")
+            if parts:
+                summary = " | ".join(parts)
+                return (summary[:500] + "..." if len(summary) > 500 else summary), parsed
+    except Exception:
+        pass
+    compact = " ".join(snippet.split())
+    return (compact[:500] + "..." if len(compact) > 500 else compact), parsed
 
 
 class IUINClient:
@@ -37,8 +87,27 @@ class IUINClient:
         req_headers = self._headers(headers)
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=req_headers, method=method)
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw_bytes = b""
+            try:
+                raw_bytes = exc.read(4096) or b""
+            except Exception:
+                pass
+            raw_body = raw_bytes.decode("utf-8", errors="replace")
+            summary, parsed = _format_http_error_summary(raw_body)
+            reason = f"{exc.reason} ({summary})" if summary else str(exc.reason)
+            raise IUINHTTPError(
+                exc.url,
+                exc.code,
+                reason,
+                exc.hdrs,
+                io.BytesIO(raw_bytes),
+                response_body=raw_body,
+                parsed_body=parsed,
+            ) from None
 
     def health(self) -> Dict[str, Any]:
         return self._request("GET", "/health")

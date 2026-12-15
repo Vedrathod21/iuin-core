@@ -10,6 +10,7 @@ or the built-in multi-stage DAG bridge, and reports signed results back.
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -29,6 +30,8 @@ def _sign_locally_ed25519(message: Dict[str, Any], key_id: str, private_key_pem:
         return None
 
     def _canonical(val: Any) -> str:
+        if isinstance(val, float) and math.isfinite(val) and val.is_integer():
+            return json.dumps(int(val), separators=(",", ":"), ensure_ascii=False)
         if val is None or not isinstance(val, (dict, list)):
             return json.dumps(val, separators=(",", ":"), ensure_ascii=False)
         if isinstance(val, list):
@@ -36,6 +39,7 @@ def _sign_locally_ed25519(message: Dict[str, Any], key_id: str, private_key_pem:
         keys = sorted(val.keys())
         return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{_canonical(val[k])}" for k in keys) + "}"
 
+    payload_val = message.get("payload")
     unsigned = {
         "protocol": message["protocol"],
         "protocol_version": message["protocol_version"],
@@ -44,7 +48,7 @@ def _sign_locally_ed25519(message: Dict[str, Any], key_id: str, private_key_pem:
         "timestamp": message["timestamp"],
         "source_node_id": message["source_node_id"],
         "target_node_id": message.get("target_node_id"),
-        "payload": message.get("payload", {}),
+        "payload": payload_val if payload_val is not None else {},
     }
     priv = load_pem_private_key(private_key_pem.encode("utf-8"), password=None)
     if not isinstance(priv, Ed25519PrivateKey):
