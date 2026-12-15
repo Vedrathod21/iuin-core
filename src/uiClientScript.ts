@@ -732,15 +732,23 @@ export function renderUiClientScript(): string {
 
     async function runKgSemanticSearch() {
       const q = document.getElementById('kgSemanticInput').value.trim();
+      const mode = document.getElementById('kgSearchMode')?.value || 'semantic';
       const box = document.getElementById('kgSemanticResults');
       if (!q) return;
-      const res = await fetch('/v1/knowledge/semantic?q=' + encodeURIComponent(q) + '&top_k=5');
-      const hits = await res.json();
-      box.innerHTML = (Array.isArray(hits) && hits.length) ? hits.map(h =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 space-y-1">' +
-          '<div class="flex justify-between font-mono-tabular"><span class="text-slate-100 truncate">' + esc(h.record?.title || h.record_id) + '</span><span class="text-amber-400">sim=' + esc(h.similarity_score) + '</span></div>' +
-          '<div class="text-slate-400 truncate">' + esc(h.record?.content || '') + '</div></div>'
-      ).join('') : '<div class="text-slate-500">No vector hits found.</div>';
+      const endpoint = mode === 'hybrid'
+        ? '/v1/knowledge/hybrid?q=' + encodeURIComponent(q) + '&top_k=5'
+        : '/v1/knowledge/semantic?q=' + encodeURIComponent(q) + '&top_k=5';
+      const res = await fetch(endpoint);
+      const data = await res.json();
+      const hits = mode === 'hybrid' ? (data.hits || []) : (Array.isArray(data) ? data : []);
+      box.innerHTML = (Array.isArray(hits) && hits.length) ? hits.map(h => {
+        const scoreLabel = mode === 'hybrid'
+          ? ('hybrid=' + esc(h.hybrid_score) + ' · sim=' + esc(h.similarity_score) + ' · bm25=' + esc(h.bm25_score))
+          : ('sim=' + esc(h.similarity_score));
+        return '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 space-y-1">' +
+          '<div class="flex justify-between gap-2 font-mono-tabular"><span class="text-slate-100 truncate">' + esc(h.record?.title || h.record_id) + '</span><span class="text-amber-400 shrink-0">' + scoreLabel + '</span></div>' +
+          '<div class="text-slate-400 truncate">' + esc(h.snippet || h.record?.content || '') + '</div></div>';
+      }).join('') : '<div class="text-slate-500">No RAG hits found.</div>';
     }
 
     async function ingestKgDocument() {
@@ -1318,9 +1326,20 @@ export function renderUiClientScript(): string {
 
     // ---------- VIEW 8: SANDBOXED TOOLS & WASM ----------
     async function refreshToolsAndSandbox() {
-      const [tRes, exRes] = await Promise.all([fetch('/v1/tools'), fetch('/v1/sandbox/executions')]);
+      const [tRes, exRes, stRes] = await Promise.all([
+        fetch('/v1/tools'),
+        fetch('/v1/sandbox/executions'),
+        fetch('/v1/sandbox/runner/status')
+      ]);
       const tools = await tRes.json();
       const execs = exRes.ok ? await exRes.json() : [];
+      const runnerSt = stRes.ok ? await stRes.json() : null;
+      const statusEl = document.getElementById('sandboxSidecarStatus');
+      if (statusEl && runnerSt) {
+        statusEl.textContent = runnerSt.configured
+          ? ('Sidecar: ' + (runnerSt.circuit_state || 'closed') + ' · fallback=' + Boolean(runnerSt.fallback_on_open))
+          : 'Sandbox: local worker_threads + vm';
+      }
       document.getElementById('registeredToolsList').innerHTML = tools.map(t =>
         '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between"><span class="font-mono-tabular text-amber-400">' + esc(t.tool_id) + '</span><span class="text-slate-400 truncate ml-2">' + esc(t.description) + '</span></div>'
       ).join('');
@@ -1343,6 +1362,17 @@ export function renderUiClientScript(): string {
       const code = document.getElementById('pluginCodeInput').value;
       const res = await fetch('/v1/sandbox/validate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
       document.getElementById('sandboxOutputBox').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function executeIsolatedJsSample() {
+      const code = document.getElementById('pluginCodeInput').value;
+      const res = await fetch('/v1/sandbox/js', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, input: { a: 19, b: 23 } })
+      });
+      document.getElementById('sandboxOutputBox').textContent = JSON.stringify(await res.json(), null, 2);
+      refreshToolsAndSandbox();
     }
 
     async function runSampleWasm() {
@@ -1394,8 +1424,9 @@ export function renderUiClientScript(): string {
     // ---------- VIEW 10: MULTI-AGENT ECOSYSTEM ----------
     let cachedAgentsList = [];
     async function refreshAgentsView() {
-      const res = await fetch('/v1/agents');
+      const [res, critRes] = await Promise.all([fetch('/v1/agents'), fetch('/v1/agents/critique')]);
       const agents = await res.json();
+      const critiques = critRes.ok ? await critRes.json() : [];
       cachedAgentsList = Array.isArray(agents) ? agents : [];
       const sel = document.getElementById('agentExecSelect');
       if (sel) {
@@ -1406,6 +1437,41 @@ export function renderUiClientScript(): string {
       document.getElementById('agentEcosystemList').innerHTML = cachedAgentsList.map(a =>
         '<div class="p-4 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-slate-100">' + esc(a.name) + '</div><div class="text-slate-400">' + esc(a.role) + '</div><div class="text-slate-500 font-mono-tabular">Tools: ' + esc((a.allowed_tools || []).join(', ') || 'none') + ' · Runs: ' + esc(a.runs_completed) + '</div></div>'
       ).join('');
+      const critBox = document.getElementById('critiqueSessionsList');
+      if (critBox) {
+        critBox.innerHTML = Array.isArray(critiques) && critiques.length ? critiques.slice(0, 8).map(c =>
+          '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800 space-y-1.5">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<span class="font-semibold text-slate-100">' + esc(c.title) + '</span>' +
+              '<span class="font-mono-tabular ' + (c.status === 'converged' || c.status === 'approved' ? 'text-emerald-400' : 'text-amber-400') + '">' + esc(c.status) + ' · score=' + esc(c.final_consensus_score) + ' · rounds=' + esc((c.rounds || []).length) + '</span>' +
+            '</div>' +
+            '<div class="text-slate-400 truncate">' + esc(c.final_proposal || c.question) + '</div>' +
+            (c.status === 'awaiting_human_gate' ? '<button onclick="approveCritiqueGate(\\'' + esc(c.session_id) + '\\')" class="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-semibold">Approve Gate</button>' : '') +
+          '</div>'
+        ).join('') : '<div class="text-slate-500">No cross-critique sessions run yet.</div>';
+      }
+    }
+
+    async function startCritiqueSession() {
+      const title = (document.getElementById('critiqueTitleInput')?.value || '').trim() || 'Cross-Critique Session';
+      const question = (document.getElementById('critiqueQuestionInput')?.value || '').trim();
+      const execution_mode = document.getElementById('critiqueModeSelect')?.value || 'mock';
+      if (!question) return;
+      await fetch('/v1/agents/critique', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, question, execution_mode })
+      });
+      refreshAgentsView();
+    }
+
+    async function approveCritiqueGate(sessionId) {
+      await fetch('/v1/agents/critique/' + encodeURIComponent(sessionId) + '/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved: true, notes: 'Approved via Control Center' })
+      });
+      refreshAgentsView();
     }
 
     async function runSelectedAgentWithTools() {
@@ -1577,15 +1643,24 @@ export function renderUiClientScript(): string {
       const kRes = await fetch('/v1/security/keys');
       const keys = kRes.ok ? await kRes.json() : [];
       document.getElementById('rbacKeysList').innerHTML = keys.length ? keys.map(k =>
-        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between"><span>' + esc(k.label) + ' <span class="text-amber-400 font-mono-tabular">(' + esc(k.role) + ')</span></span><span class="font-mono-tabular text-slate-400">' + (k.active ? 'active' : 'revoked') + '</span></div>'
+        '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2">' +
+          '<div class="min-w-0"><span>' + esc(k.label) + ' <span class="text-amber-400 font-mono-tabular">(' + esc(k.role) + ')</span></span>' +
+          '<div class="text-[11px] font-mono-tabular text-slate-500 truncate">scopes=' + esc((k.scopes || ['*']).join(',')) + (k.expires_at ? (' · exp=' + esc(String(k.expires_at).slice(0, 10))) : '') + '</div></div>' +
+          '<span class="font-mono-tabular text-slate-400 shrink-0">' + (k.active ? 'active' : 'revoked') + '</span>' +
+        '</div>'
       ).join('') : '<div class="text-slate-500">No scoped API keys issued yet.</div>';
     }
 
     async function issueNewRbacKey() {
       const label = document.getElementById('newKeyLabel').value.trim();
       const role = document.getElementById('newKeyRole').value;
+      const scopesRaw = (document.getElementById('newKeyScopes')?.value || '').trim();
+      const expiryRaw = Number(document.getElementById('newKeyExpiryDays')?.value || 0);
       if (!label) return;
-      const res = await fetch('/v1/security/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label, role }) });
+      const payload = { label, role };
+      if (scopesRaw) payload.scopes = scopesRaw.split(',').map(s => s.trim()).filter(Boolean);
+      if (expiryRaw > 0) payload.expires_in_days = expiryRaw;
+      const res = await fetch('/v1/security/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await res.json();
       const banner = document.getElementById('issuedKeyBanner');
       if (res.ok) {
@@ -1664,11 +1739,13 @@ export function renderUiClientScript(): string {
           const c = await clusterRes.json();
           const stageEl = document.getElementById('clusterDeploymentStage');
           if (stageEl) stageEl.textContent = (c.region || 'us-central1') + ' · ' + (c.deployment_stage || 'unknown');
-          const sqliteRow = '<div class="p-2.5 rounded bg-[#0b0f17] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-slate-100">sqlite_wal (Primary Local)</div><div class="text-slate-400">schema v' + esc(c.active_primary_storage?.schema_version || 7) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
+          const sqliteRow = '<div class="p-2.5 rounded bg-[#0b0f17] border border-emerald-500/30 flex items-center justify-between gap-2"><div><div class="font-medium text-slate-100">sqlite_wal (Primary Local)</div><div class="text-slate-400">schema v' + esc(c.active_primary_storage?.schema_version || 9) + '</div></div><span class="font-mono-tabular text-emerald-400">active</span></div>';
           const externalRows = (c.external_backends || []).map(b =>
             '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200">' + esc(b.backend) + '</div><div class="text-slate-500 truncate">' + esc(b.detail) + '</div></div><span class="font-mono-tabular text-slate-400 shrink-0">' + esc(b.status) + '</span></div>'
           ).join('');
-          document.getElementById('clusterBackendsList').innerHTML = sqliteRow + externalRows;
+          const sbx = c.sandbox_sidecar;
+          const sidecarRow = sbx ? ('<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-medium text-slate-200">sandbox_sidecar</div><div class="text-slate-500 truncate">circuit=' + esc(sbx.circuit_state || 'closed') + ' · fallback=' + esc(Boolean(sbx.fallback_on_open)) + '</div></div><span class="font-mono-tabular text-slate-400 shrink-0">' + (sbx.configured ? 'configured' : 'local') + '</span></div>') : '';
+          document.getElementById('clusterBackendsList').innerHTML = sqliteRow + externalRows + sidecarRow;
           const flags = c.environment_flags || {};
           document.getElementById('clusterEnvFlags').innerHTML = Object.keys(flags).map(k =>
             '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800 flex justify-between"><span class="text-slate-400 font-mono-tabular">' + esc(k) + '</span><span class="font-mono-tabular text-amber-400">' + esc(flags[k]) + '</span></div>'

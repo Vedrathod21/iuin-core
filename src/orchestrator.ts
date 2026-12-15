@@ -30,6 +30,7 @@ import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { runUamiePipeline } from './uamie.js';
 import { compareResults, generateVerificationNotes, buildExecutiveSummary } from './verification.js';
+import { runAutonomousCritiqueLoop } from './critique.js';
 import { createTaskRequest, createResultMessage, signEnvelope } from './uicp.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
@@ -260,7 +261,10 @@ export async function runCollaborativeTask(
   let agentPlan: AgentPlanSummary | null = null;
   let agentResearch: Record<string, any> | null = null;
   const activatedAgentNodes: string[] = ['agent-security-001'];
-  const priorKnowledgeHits = getKnowledgeStore().semanticSearch(cleanQuestion, 3);
+  const priorKnowledgeHits = await getKnowledgeStore().hybridSearchAsync(cleanQuestion, {
+    topK: 3,
+    tenantId,
+  });
   participatingNodes.add('memory-hub-001');
   participatingNodes.add('knowledge-rag-001');
   connectionsTraversed.add('memory-hub-001 -> knowledge-rag-001');
@@ -302,17 +306,20 @@ export async function runCollaborativeTask(
     activatedAgentNodes.push('agent-research-001');
     agentResearch = {
       ...researchResult.output,
+      rag_mode: 'hybrid_rrf',
       prior_knowledge_matches: priorKnowledgeHits.map((h) => ({
         record_id: h.record.record_id,
         title: h.record.title,
         similarity_score: h.similarity_score,
+        hybrid_score: h.hybrid_score,
+        bm25_score: h.bm25_score,
         verification_status: h.record.verification_status,
       })),
     };
     logDecision(
       'agent-research-001',
       'structured_research',
-      `Synthesized baseline research framing (${priorKnowledgeHits.length} prior knowledge match(es) retrieved)`
+      `Synthesized baseline research framing (${priorKnowledgeHits.length} hybrid-RAG knowledge match(es) retrieved)`
     );
 
     // Capability-route subtasks across specialized agents
@@ -949,6 +956,36 @@ export async function runCollaborativeTask(
   }
   marketplaceHints.push(`Marketplace listings published: ${mkt.list().length}`);
 
+  let critiqueSessionId: string | null = null;
+  let critiqueSummary: CombinedReport['critique_summary'] = null;
+  if (request.enable_critique_loop === true) {
+    const critiqueSession = await runAutonomousCritiqueLoop({
+      title: cleanTitle,
+      question: cleanQuestion,
+      context: cleanContext,
+      task_id: taskId,
+      tenant_id: tenantId,
+      max_rounds: request.critique_max_rounds,
+      consensus_threshold: request.critique_consensus_threshold,
+      execution_mode: executionMode,
+    });
+    critiqueSessionId = critiqueSession.session_id;
+    const latestRound = critiqueSession.rounds[critiqueSession.rounds.length - 1];
+    critiqueSummary = {
+      session_id: critiqueSession.session_id,
+      status: critiqueSession.status,
+      rounds_executed: critiqueSession.current_round,
+      final_consensus_score: critiqueSession.final_consensus_score,
+      consensus_threshold: critiqueSession.consensus_threshold,
+      blocking_issues_count: latestRound ? latestRound.blocking_issues.length : 0,
+    };
+    logDecision(
+      'agent-skeptic-001',
+      'autonomous_cross_critique',
+      `Executed ${critiqueSession.current_round}-round cross-critique session ${critiqueSession.session_id} (${critiqueSession.status}, consensus=${critiqueSession.final_consensus_score})`
+    );
+  }
+
   const report: CombinedReport = {
     task_id: taskId,
     title: cleanTitle,
@@ -979,6 +1016,8 @@ export async function runCollaborativeTask(
     reproducibility,
     human_review_status: 'PENDING_HUMAN_EXPERT_REVIEW',
     uamie: uamieAnalysis,
+    critique_session_id: critiqueSessionId,
+    critique_summary: critiqueSummary,
   };
 
   await taskRepository.saveAsync(report, tenantId, idempotencyKey);

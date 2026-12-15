@@ -78,7 +78,8 @@ export function registerAuthAndSecurityRoutes(app: Express): void {
       );
       res.json(session);
     } catch (err: any) {
-      res.status(401).json({ detail: err?.message || 'Authentication failed' });
+      const msg = err?.message || 'Authentication failed';
+      res.status(msg.includes('temporarily locked') ? 429 : 401).json({ detail: msg });
     }
   });
 
@@ -249,6 +250,7 @@ export function registerAuthAndSecurityRoutes(app: Express): void {
       provider_id: z.string().min(2),
       id_token: z.string().min(10),
       nonce: z.string().optional(),
+      state: z.string().optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -258,7 +260,8 @@ export function registerAuthAndSecurityRoutes(app: Express): void {
       const session = await verifyOidcIdTokenAndProvision(
         parsed.data.provider_id,
         parsed.data.id_token,
-        parsed.data.nonce
+        parsed.data.nonce,
+        parsed.data.state
       );
       getAuditLog().record(
         session.user.user_id,
@@ -275,24 +278,36 @@ export function registerAuthAndSecurityRoutes(app: Express): void {
   });
 
   // RBAC API Key Management & Prompt Injection Scanner
-  app.get('/v1/security/keys', rbacGuard('admin'), (req: Request, res: Response) => {
+  app.get('/v1/security/keys', rbacGuard('admin', 'security:read'), (req: Request, res: Response) => {
     res.json(listApiKeys(tenantIdOf(req)));
   });
 
-  app.post('/v1/security/keys', rbacGuard('admin'), (req: Request, res: Response) => {
+  app.post('/v1/security/keys', rbacGuard('admin', 'security:write'), (req: Request, res: Response) => {
     const schema = z.object({
       role: z.enum(['admin', 'operator', 'reviewer', 'node', 'readonly']),
       label: z.string().min(2).max(80),
+      expires_in_days: z.number().int().min(1).max(3650).optional(),
+      scopes: z.array(z.string().min(1).max(64)).max(32).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ detail: 'Valid role and label required' });
     const tenantId = tenantIdOf(req);
-    const issued = issueApiKey(parsed.data.role as RbacRole, parsed.data.label, tenantId);
-    getAuditLog().record(req.auth?.actor_id || 'admin', 'API_KEY_ISSUED', issued.key_id, `Role=${issued.role}`, 'public', tenantId);
+    const issued = issueApiKey(parsed.data.role as RbacRole, parsed.data.label, tenantId, {
+      expires_in_days: parsed.data.expires_in_days,
+      scopes: parsed.data.scopes,
+    });
+    getAuditLog().record(
+      req.auth?.actor_id || 'admin',
+      'API_KEY_ISSUED',
+      issued.key_id,
+      `Role=${issued.role} Scopes=${issued.scopes.join(',')}`,
+      'public',
+      tenantId
+    );
     res.json(issued);
   });
 
-  app.delete('/v1/security/keys/:key_id', rbacGuard('admin'), (req: Request, res: Response) => {
+  app.delete('/v1/security/keys/:key_id', rbacGuard('admin', 'security:write'), (req: Request, res: Response) => {
     const tenantId = tenantIdOf(req);
     const ok = revokeApiKey(req.params.key_id, tenantId);
     if (!ok) return res.status(404).json({ detail: 'API key not found' });
@@ -300,7 +315,7 @@ export function registerAuthAndSecurityRoutes(app: Express): void {
     res.json({ revoked: true, key_id: req.params.key_id });
   });
 
-  app.post('/v1/security/scan-prompt', rbacGuard('readonly'), (req: Request, res: Response) => {
+  app.post('/v1/security/scan-prompt', rbacGuard('readonly', 'security:read'), (req: Request, res: Response) => {
     const text = String(req.body?.text || '');
     res.json(detectPromptInjection(text));
   });

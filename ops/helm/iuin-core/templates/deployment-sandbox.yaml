@@ -1,0 +1,88 @@
+{{- if .Values.sandbox.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "iuin-core.fullname" . }}-sandbox
+  labels:
+    {{- include "iuin-core.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox
+spec:
+  replicas: {{ .Values.sandbox.replicaCount | default 2 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "iuin-core.name" . }}
+      app.kubernetes.io/component: sandbox
+  template:
+    metadata:
+      labels:
+        {{- include "iuin-core.labels" . | nindent 8 }}
+        app.kubernetes.io/component: sandbox
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-runner
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            {{- toYaml .Values.sandbox.command | nindent 12 }}
+          ports:
+            - name: sandbox-http
+              containerPort: {{ .Values.sandbox.port | default 4000 }}
+              protocol: TCP
+          env:
+            - name: SANDBOX_PORT
+              value: {{ .Values.sandbox.port | default 4000 | quote }}
+            - name: SANDBOX_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "iuin-core.secretName" . }}
+                  key: SANDBOX_RUNNER_TOKEN
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: sandbox-http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: sandbox-http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.sandbox.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "iuin-core.fullname" . }}-sandbox
+  labels:
+    {{- include "iuin-core.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.sandbox.port | default 4000 }}
+      targetPort: sandbox-http
+      protocol: TCP
+      name: sandbox-http
+  selector:
+    app.kubernetes.io/name: {{ include "iuin-core.name" . }}
+    app.kubernetes.io/component: sandbox
+{{- end }}

@@ -14,6 +14,7 @@ import { getKnowledgeStore } from '../knowledge.js';
 import { generateReportDocx, generateReportPdf } from '../exporter.js';
 import { putArtifact } from '../s3.js';
 import { VerificationStatus } from '../types.js';
+import { applyPaginationResponse } from '../pagination.js';
 import { tenantIdOf } from './helpers.js';
 
 const taskSchema = z.object({
@@ -46,11 +47,15 @@ const taskSchema = z.object({
   use_domains: z.boolean().optional(),
   use_distributed: z.boolean().optional(),
   idempotency_key: z.string().max(128).optional(),
+  enable_critique_loop: z.boolean().optional(),
+  critique_max_rounds: z.number().int().min(1).max(5).optional(),
+  critique_consensus_threshold: z.number().min(0.5).max(0.99).optional(),
 });
 
 export function registerTaskRoutes(app: Express): void {
   app.get('/v1/tasks', rbacGuard('readonly'), async (req: Request, res: Response) => {
-    res.json(await listTasksAsync(tenantIdOf(req)));
+    const items = await listTasksAsync(tenantIdOf(req));
+    res.json(applyPaginationResponse(res, req, items, 50, (t) => t.created_at, (t) => t.task_id));
   });
 
   app.get('/v1/tasks/:task_id', rbacGuard('readonly'), async (req: Request, res: Response) => {
@@ -250,6 +255,9 @@ export function registerTaskRoutes(app: Express): void {
         ingest_knowledge: body.ingest_knowledge !== false,
         use_domains: body.use_domains !== false,
         use_distributed: body.use_distributed !== false,
+        enable_critique_loop: body.enable_critique_loop === true,
+        critique_max_rounds: body.critique_max_rounds,
+        critique_consensus_threshold: body.critique_consensus_threshold,
       };
 
       if (runAsync) {

@@ -5,9 +5,10 @@ import { getAuditLog } from '../registry.js';
 import { getWorkerPool, getScheduler } from '../distributed.js';
 import { getMarketplace } from '../marketplace.js';
 import { rbacGuard } from '../security.js';
-import { getPluginSandbox, listPluginExecutions, validatePluginSource } from '../sandbox.js';
-import { putArtifact, getArtifactMetadata, listArtifacts, downloadArtifactBuffer, getS3Status } from '../s3.js';
+import { getPluginSandbox, listPluginExecutions, validatePluginSource, getSandboxRunnerStatus } from '../sandbox.js';
+import { putArtifact, getArtifactMetadata, listArtifacts, downloadArtifactBuffer, getS3Status, sanitizeFilename } from '../s3.js';
 import { ListingType } from '../types.js';
+import { applyPaginationResponse, parsePaginationQuery } from '../pagination.js';
 import { tenantIdOf } from './helpers.js';
 
 export function registerComputeAndMarketplaceRoutes(app: Express): void {
@@ -20,16 +21,35 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
     res.json(getWorkerPool().resourceSummary());
   });
 
-  app.post('/v1/workers/register', rbacGuard('operator'), (req: Request, res: Response) => {
-    const name = (req.query.name as string) || req.body?.name;
-    if (!name) return res.status(400).json({ detail: 'name is required' });
+  app.post('/v1/workers/register', rbacGuard('operator', 'workers:write'), (req: Request, res: Response) => {
+    const schema = z.object({
+      name: z.string().min(1).max(120),
+      region: z.string().max(80).optional(),
+      cpu_cores: z.coerce.number().int().min(1).max(512).optional(),
+      memory_gb: z.coerce.number().min(0.25).max(4096).optional(),
+      has_gpu: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+      gpu_memory_gb: z.coerce.number().min(0).max(2048).optional(),
+    });
+    const merged = {
+      name: (req.query.name as string) || req.body?.name,
+      region: (req.query.region as string) || req.body?.region,
+      cpu_cores: req.query.cpu_cores ?? req.body?.cpu_cores,
+      memory_gb: req.query.memory_gb ?? req.body?.memory_gb,
+      has_gpu: req.query.has_gpu ?? req.body?.has_gpu,
+      gpu_memory_gb: req.query.gpu_memory_gb ?? req.body?.gpu_memory_gb,
+    };
+    const parsed = schema.safeParse(merged);
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
     const worker = getWorkerPool().register({
-      name,
-      region: (req.query.region as string) || req.body?.region || 'remote',
-      cpu_cores: parseInt(String(req.query.cpu_cores || req.body?.cpu_cores || '4'), 10),
-      memory_gb: parseFloat(String(req.query.memory_gb || req.body?.memory_gb || '8.0')),
-      has_gpu: req.query.has_gpu === 'true' || req.body?.has_gpu === true,
-      gpu_memory_gb: parseFloat(String(req.query.gpu_memory_gb || req.body?.gpu_memory_gb || '0.0')),
+      name: parsed.data.name,
+      region: parsed.data.region || 'remote',
+      cpu_cores: parsed.data.cpu_cores ?? 4,
+      memory_gb: parsed.data.memory_gb ?? 8.0,
+      has_gpu: parsed.data.has_gpu === true || parsed.data.has_gpu === 'true',
+      gpu_memory_gb: parsed.data.gpu_memory_gb ?? 0.0,
+      tenant_id: tenantIdOf(req),
     });
     res.json(worker);
   });
@@ -52,7 +72,7 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
         authenticated: true,
         role: 'node',
         actor_id: req.params.worker_id,
-        tenant_id: 'default',
+        tenant_id: getWorkerPool().getWorkerTenantId(req.params.worker_id),
       };
       return next();
     }
@@ -72,19 +92,29 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
   });
 
   app.get('/v1/workers/jobs', rbacGuard('readonly'), (req: Request, res: Response) => {
-    res.json(getScheduler().listJobs(tenantIdOf(req)));
+    const items = getScheduler().listJobs(tenantIdOf(req));
+    res.json(applyPaginationResponse(res, req, items, 50, (j) => j.updated_at || j.created_at, (j) => j.job_id));
   });
 
-  app.post('/v1/workers/jobs', rbacGuard('operator'), (req: Request, res: Response) => {
-    const body = req.body || {};
-    if (!body.task_id || !body.job_type) return res.status(400).json({ detail: 'task_id and job_type required' });
+  app.post('/v1/workers/jobs', rbacGuard('operator', 'workers:write'), (req: Request, res: Response) => {
+    const schema = z.object({
+      task_id: z.string().min(1).max(120),
+      job_type: z.string().min(1).max(120),
+      payload: z.record(z.string(), z.any()).optional(),
+      require_gpu: z.boolean().optional(),
+      max_attempts: z.number().int().min(1).max(20).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
     res.json(
       getScheduler().enqueueRemoteJob({
-        task_id: body.task_id,
-        job_type: body.job_type,
-        payload: body.payload || {},
-        require_gpu: body.require_gpu === true,
-        max_attempts: typeof body.max_attempts === 'number' ? body.max_attempts : undefined,
+        task_id: parsed.data.task_id,
+        job_type: parsed.data.job_type,
+        payload: parsed.data.payload || {},
+        require_gpu: parsed.data.require_gpu === true,
+        max_attempts: parsed.data.max_attempts,
         tenant_id: tenantIdOf(req),
       })
     );
@@ -114,13 +144,21 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
   });
 
   app.post('/v1/workers/:worker_id/complete', workerNodeGuard, (req: Request, res: Response) => {
+    const schema = z.object({
+      job_id: z.string().min(1).max(120),
+      success: z.boolean().optional(),
+      result: z.any().optional(),
+      error: z.string().max(4000).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
     try {
-      const { job_id, success, result, error } = req.body || {};
-      if (!job_id) return res.status(400).json({ detail: 'job_id is required' });
-      const updated = getScheduler().completeLeasedJob(req.params.worker_id, job_id, {
-        success: success !== false,
-        result,
-        error,
+      const updated = getScheduler().completeLeasedJob(req.params.worker_id, parsed.data.job_id, {
+        success: parsed.data.success !== false,
+        result: parsed.data.result,
+        error: parsed.data.error,
       });
       if (!updated) return res.status(404).json({ detail: 'Job not found' });
       res.json(updated);
@@ -134,18 +172,16 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
     const mkt = getMarketplace();
     const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
     const listingType = req.query.listing_type as ListingType | undefined;
-    const items = await mkt.listAsync(listingType ? { listing_type: listingType } : undefined);
+    let items = await mkt.listAsync(listingType ? { listing_type: listingType } : undefined);
     if (q) {
-      return res.json(
-        items.filter(
-          (x) =>
-            x.name.toLowerCase().includes(q) ||
-            x.description.toLowerCase().includes(q) ||
-            x.capabilities.some((c) => c.toLowerCase().includes(q))
-        )
+      items = items.filter(
+        (x) =>
+          x.name.toLowerCase().includes(q) ||
+          x.description.toLowerCase().includes(q) ||
+          x.capabilities.some((c) => c.toLowerCase().includes(q))
       );
     }
-    res.json(items);
+    res.json(applyPaginationResponse(res, req, items, 50, (m: any) => m.created_at || m.name, (m: any) => m.listing_id));
   });
 
   app.get('/v1/marketplace/installs', rbacGuard('readonly'), (_req: Request, res: Response) => {
@@ -190,21 +226,35 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
   });
 
   app.post('/v1/marketplace', rbacGuard('operator'), (req: Request, res: Response) => {
-    const body = req.body || {};
-    if (!body.name) return res.status(400).json({ detail: 'name is required' });
-    const listingType = (body.listing_type || ListingType.AGENT) as ListingType;
-    if (!Object.values(ListingType).includes(listingType)) {
-      return res.status(400).json({ detail: 'Invalid listing_type' });
+    const schema = z.object({
+      name: z.string().min(1).max(160),
+      listing_type: z.nativeEnum(ListingType).optional(),
+      version: z.string().max(40).optional(),
+      description: z.string().max(4000).optional(),
+      capabilities: z.array(z.string().max(120)).max(50).optional(),
+      publisher: z.string().max(120).optional(),
+      license: z.string().max(80).optional(),
+      plugin_bundle: z.record(z.string(), z.any()).optional(),
+      publisher_key_id: z.string().max(120).optional(),
+      publisher_signature: z.string().max(1024).optional(),
+      dependencies: z.array(z.string().max(120)).max(50).optional(),
+      metadata: z.record(z.string(), z.any()).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
     }
+    const body = parsed.data;
+    const listingType = body.listing_type || ListingType.AGENT;
     const item = getMarketplace().publish({
       name: body.name,
       listing_type: listingType,
       version: body.version || '0.1.0',
       description: body.description || '',
-      capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
+      capabilities: body.capabilities || [],
       publisher: body.publisher || 'community',
       license: body.license || 'Apache-2.0',
-      plugin_bundle: body.plugin_bundle,
+      plugin_bundle: body.plugin_bundle as any,
       publisher_key_id: body.publisher_key_id,
       publisher_signature: body.publisher_signature,
       metadata: {
@@ -302,6 +352,30 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
     res.json(validatePluginSource(code));
   });
 
+  app.get('/v1/sandbox/runner/status', rbacGuard('readonly'), (_req: Request, res: Response) => {
+    res.json(getSandboxRunnerStatus());
+  });
+
+  app.post('/v1/sandbox/js', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      code: z.string().min(1).max(64000),
+      input: z.record(z.string(), z.any()).optional(),
+      timeout_ms: z.number().int().min(50).max(5000).optional(),
+      max_memory_mb: z.number().int().min(16).max(64).optional(),
+      strict_wasm_only: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    const result = await getPluginSandbox().executeIsolatedJs({
+      ...parsed.data,
+      tenant_id: tenantIdOf(req),
+      actor_id: req.auth?.actor_id || 'operator',
+    });
+    res.json(result);
+  });
+
   app.post('/v1/sandbox/wasm', rbacGuard('operator'), async (req: Request, res: Response) => {
     const schema = z.object({
       wasm_base64: z.string().min(8).max(1000000),
@@ -329,7 +403,13 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
 
   app.get('/v1/artifacts', rbacGuard('readonly'), (req: Request, res: Response) => {
     const taskId = typeof req.query.task_id === 'string' ? req.query.task_id : undefined;
-    res.json(listArtifacts({ tenant_id: tenantIdOf(req), task_id: taskId }));
+    const pq = parsePaginationQuery(req, 50, 200);
+    const items = listArtifacts({
+      tenant_id: tenantIdOf(req),
+      task_id: taskId,
+      limit: pq.isExplicitPagination ? 200 : pq.limit,
+    });
+    res.json(applyPaginationResponse(res, req, items, 50, (a) => a.created_at, (a) => a.artifact_id));
   });
 
   app.post('/v1/artifacts', rbacGuard('operator'), async (req: Request, res: Response) => {
@@ -366,8 +446,9 @@ export function registerComputeAndMarketplaceRoutes(app: Express): void {
     try {
       const item = await downloadArtifactBuffer(req.params.artifact_id, tenantIdOf(req));
       if (!item) return res.status(404).json({ detail: 'Artifact not found' });
+      const safeName = sanitizeFilename(item.record.filename);
       res.setHeader('Content-Type', item.record.content_type);
-      res.setHeader('Content-Disposition', `attachment; filename="${item.record.filename}"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
       res.send(item.buffer);
     } catch (err: any) {
       res.status(502).json({ detail: err?.message || 'Artifact retrieval failed' });

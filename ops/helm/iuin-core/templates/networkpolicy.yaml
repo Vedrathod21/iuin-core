@@ -1,0 +1,25 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "iuin-core.fullname" . }}-sandbox-isolation
+  labels:
+    {{- include "iuin-core.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "iuin-core.name" . }}
+      app.kubernetes.io/component: sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "iuin-core.name" . }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandbox.port | default 4000 }}
+  egress: []
+{{- end }}

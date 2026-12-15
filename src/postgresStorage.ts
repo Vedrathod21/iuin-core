@@ -52,6 +52,7 @@ export class PostgresStorageAdapter {
           '006_evolution_e4_e5.sql',
           '007_v1_hardening.sql',
           '008_v1_scholarly_grounding.sql',
+          '009_v1_1_rag_hardening.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -316,17 +317,19 @@ export class PostgresStorageAdapter {
 
   // ---------- Knowledge, Workers, DLQ & Sandbox ----------
 
-  async upsertKnowledgeRecord(rec: KnowledgeRecord, embedding: number[]): Promise<void> {
+  async upsertKnowledgeRecord(rec: KnowledgeRecord, embedding: number[], tenantId?: string): Promise<void> {
     if (!this.isActive() || !this.pool) return;
     const vecLiteral = `[${embedding.join(',')}]`;
+    const resolvedTenant = String(rec.metadata?.tenant_id || tenantId || 'default');
     const provider = String(rec.metadata?.embedding_provider || 'local_hash');
     const model = String(rec.metadata?.embedding_model || 'feature-hash-128d');
     const rawDims = Number(rec.metadata?.embedding_raw_dimensions || embedding.length || 128);
     await this.pool.query(
       `INSERT INTO knowledge_embeddings
-        (record_id, title, domain, epistemic_class, verification_status, content_hash, embedding, embedding_provider, embedding_model, raw_dimensions, metadata, data_json, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10, $11::jsonb, $12::jsonb, NOW())
+        (record_id, tenant_id, title, domain, epistemic_class, verification_status, content_hash, embedding, embedding_provider, embedding_model, raw_dimensions, metadata, data_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector, $9, $10, $11, $12::jsonb, $13::jsonb, NOW())
        ON CONFLICT (record_id) DO UPDATE SET
+        tenant_id = EXCLUDED.tenant_id,
         title = EXCLUDED.title,
         domain = EXCLUDED.domain,
         epistemic_class = EXCLUDED.epistemic_class,
@@ -341,6 +344,7 @@ export class PostgresStorageAdapter {
         updated_at = NOW()`,
       [
         rec.record_id,
+        resolvedTenant,
         rec.title,
         rec.domain,
         rec.metadata?.epistemic_class || 'UNVERIFIED',
@@ -356,40 +360,144 @@ export class PostgresStorageAdapter {
     );
   }
 
-  async findKnowledgeByContentHash(contentHash: string): Promise<KnowledgeRecord | null> {
+  async findKnowledgeByContentHash(contentHash: string, tenantId?: string): Promise<KnowledgeRecord | null> {
     if (!this.isActive() || !this.pool) return null;
-    const res = await this.pool.query(
-      'SELECT data_json FROM knowledge_embeddings WHERE content_hash = $1 LIMIT 1',
-      [contentHash]
-    );
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT data_json FROM knowledge_embeddings WHERE content_hash = $1 AND tenant_id = $2 LIMIT 1',
+          [contentHash, tenantId]
+        )
+      : await this.pool.query(
+          'SELECT data_json FROM knowledge_embeddings WHERE content_hash = $1 LIMIT 1',
+          [contentHash]
+        );
     return res.rows[0]?.data_json ? (res.rows[0].data_json as KnowledgeRecord) : null;
   }
 
-  async semanticSearchKnowledge(queryEmbedding: number[], topK: number = 5, domain?: string): Promise<PostgresSemanticHit[]> {
+  async semanticSearchKnowledge(
+    queryEmbedding: number[],
+    topK: number = 5,
+    domain?: string,
+    tenantId?: string
+  ): Promise<PostgresSemanticHit[]> {
     if (!this.isActive() || !this.pool) return [];
     const vecLiteral = `[${queryEmbedding.join(',')}]`;
     const limit = Math.max(1, Math.min(25, topK));
 
-    const res = domain
-      ? await this.pool.query(
-          `SELECT data_json, GREATEST(0, 1 - (embedding <=> $1::vector)) AS similarity
-           FROM knowledge_embeddings
-           WHERE domain = $2
-           ORDER BY embedding <=> $1::vector ASC
-           LIMIT $3`,
-          [vecLiteral, domain, limit]
-        )
-      : await this.pool.query(
-          `SELECT data_json, GREATEST(0, 1 - (embedding <=> $1::vector)) AS similarity
-           FROM knowledge_embeddings
-           ORDER BY embedding <=> $1::vector ASC
-           LIMIT $2`,
-          [vecLiteral, limit]
-        );
+    const clauses: string[] = [];
+    const params: any[] = [vecLiteral];
+    if (domain) {
+      params.push(domain);
+      clauses.push(`domain = $${params.length}`);
+    }
+    if (tenantId) {
+      params.push(tenantId);
+      clauses.push(`tenant_id = $${params.length}`);
+    }
+    params.push(limit);
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const res = await this.pool.query(
+      `SELECT data_json, GREATEST(0, 1 - (embedding <=> $1::vector)) AS similarity
+       FROM knowledge_embeddings
+       ${whereSql}
+       ORDER BY embedding <=> $1::vector ASC
+       LIMIT $${params.length}`,
+      params
+    );
 
     return res.rows.map((r: any) => ({
       record: r.data_json as KnowledgeRecord,
       similarity_score: Math.round(Number(r.similarity || 0) * 1000) / 1000,
+    }));
+  }
+
+  async hybridSearchKnowledge(
+    queryText: string,
+    queryEmbedding: number[],
+    options?: {
+      topK?: number;
+      domain?: string;
+      tenantId?: string;
+      alpha?: number;
+      rrfK?: number;
+    }
+  ): Promise<Array<{
+    record: KnowledgeRecord;
+    hybrid_score: number;
+    lexical_rank: number | null;
+    vector_rank: number | null;
+    bm25_score: number;
+    similarity_score: number;
+  }>> {
+    if (!this.isActive() || !this.pool) return [];
+    const vecLiteral = `[${queryEmbedding.join(',')}]`;
+    const topK = Math.max(1, Math.min(25, options?.topK ?? 5));
+    const alpha = Math.max(0, Math.min(1, options?.alpha ?? 0.55));
+    const rrfK = Math.max(1, Math.min(200, options?.rrfK ?? 60));
+    const candidateLimit = Math.max(topK * 4, 25);
+
+    const filterClauses: string[] = [];
+    const filterParams: any[] = [];
+    if (options?.domain) {
+      filterParams.push(options.domain);
+      filterClauses.push(`domain = $${filterParams.length + 2}`);
+    }
+    if (options?.tenantId) {
+      filterParams.push(options.tenantId);
+      filterClauses.push(`tenant_id = $${filterParams.length + 2}`);
+    }
+    const baseWhere = filterClauses.length ? `AND ${filterClauses.join(' AND ')}` : '';
+    const vecWhere = filterClauses.length ? `WHERE ${filterClauses.join(' AND ')}` : '';
+
+    const sql = `
+      WITH vec AS (
+        SELECT record_id, data_json,
+               GREATEST(0, 1 - (embedding <=> $1::vector)) AS similarity_score,
+               ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector ASC) AS vec_rank
+        FROM knowledge_embeddings
+        ${vecWhere}
+        ORDER BY embedding <=> $1::vector ASC
+        LIMIT ${candidateLimit}
+      ),
+      lex AS (
+        SELECT record_id, data_json,
+               ts_rank_cd(search_tsv, websearch_to_tsquery('english', $2)) AS bm25_score,
+               ROW_NUMBER() OVER (ORDER BY ts_rank_cd(search_tsv, websearch_to_tsquery('english', $2)) DESC) AS lex_rank
+        FROM knowledge_embeddings
+        WHERE search_tsv @@ websearch_to_tsquery('english', $2) ${baseWhere}
+        ORDER BY bm25_score DESC
+        LIMIT ${candidateLimit}
+      ),
+      fused AS (
+        SELECT
+          COALESCE(v.record_id, l.record_id) AS record_id,
+          COALESCE(v.data_json, l.data_json) AS data_json,
+          v.vec_rank,
+          l.lex_rank,
+          COALESCE(v.similarity_score, 0) AS similarity_score,
+          COALESCE(l.bm25_score, 0) AS bm25_score,
+          (
+            CASE WHEN l.lex_rank IS NOT NULL THEN ${(1 - alpha).toFixed(4)} / (${rrfK} + l.lex_rank) ELSE 0 END +
+            CASE WHEN v.vec_rank IS NOT NULL THEN ${alpha.toFixed(4)} / (${rrfK} + v.vec_rank) ELSE 0 END
+          ) AS raw_rrf
+        FROM vec v
+        FULL OUTER JOIN lex l ON v.record_id = l.record_id
+      )
+      SELECT record_id, data_json, vec_rank, lex_rank, similarity_score, bm25_score, raw_rrf
+      FROM fused
+      ORDER BY raw_rrf DESC, similarity_score DESC
+      LIMIT ${topK}
+    `;
+
+    const res = await this.pool.query(sql, [vecLiteral, queryText, ...filterParams]);
+    const maxTheoretical = 1 / (rrfK + 1);
+    return res.rows.map((r: any) => ({
+      record: r.data_json as KnowledgeRecord,
+      hybrid_score: Math.min(1, Math.round((Number(r.raw_rrf || 0) / maxTheoretical) * 1000) / 1000),
+      lexical_rank: r.lex_rank ? Number(r.lex_rank) : null,
+      vector_rank: r.vec_rank ? Number(r.vec_rank) : null,
+      bm25_score: Math.round(Number(r.bm25_score || 0) * 1000) / 1000,
+      similarity_score: Math.round(Number(r.similarity_score || 0) * 1000) / 1000,
     }));
   }
 
@@ -944,6 +1052,72 @@ export class PostgresStorageAdapter {
   async listCustomDomains<T = any>(): Promise<T[]> {
     if (!this.isActive() || !this.pool) return [];
     const res = await this.pool.query('SELECT data_json FROM custom_domains ORDER BY created_at ASC');
+    return res.rows.map((r: any) => r.data_json as T);
+  }
+
+  async upsertCritiqueSession(session: {
+    session_id: string;
+    task_id?: string | null;
+    tenant_id?: string;
+    title: string;
+    status: string;
+    current_round: number;
+    final_consensus_score: number;
+    created_at: string;
+    updated_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO critique_sessions
+        (session_id, task_id, tenant_id, title, status, current_round, final_consensus_score, data_json, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz, $10::timestamptz)
+       ON CONFLICT (session_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        current_round = EXCLUDED.current_round,
+        final_consensus_score = EXCLUDED.final_consensus_score,
+        data_json = EXCLUDED.data_json,
+        updated_at = EXCLUDED.updated_at`,
+      [
+        session.session_id,
+        session.task_id || null,
+        session.tenant_id || 'default',
+        session.title,
+        session.status,
+        session.current_round,
+        session.final_consensus_score,
+        JSON.stringify(session),
+        session.created_at,
+        session.updated_at,
+      ]
+    );
+  }
+
+  async getCritiqueSession<T = any>(sessionId: string, tenantId?: string): Promise<T | null> {
+    if (!this.isActive() || !this.pool) return null;
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT data_json FROM critique_sessions WHERE session_id = $1 AND tenant_id = $2 LIMIT 1',
+          [sessionId, tenantId]
+        )
+      : await this.pool.query(
+          'SELECT data_json FROM critique_sessions WHERE session_id = $1 LIMIT 1',
+          [sessionId]
+        );
+    return (res.rows[0]?.data_json as T) || null;
+  }
+
+  async listCritiqueSessions<T = any>(tenantId?: string, limit: number = 100): Promise<T[]> {
+    if (!this.isActive() || !this.pool) return [];
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    const res = tenantId
+      ? await this.pool.query(
+          'SELECT data_json FROM critique_sessions WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT $2',
+          [tenantId, safeLimit]
+        )
+      : await this.pool.query(
+          'SELECT data_json FROM critique_sessions ORDER BY updated_at DESC LIMIT $1',
+          [safeLimit]
+        );
     return res.rows.map((r: any) => r.data_json as T);
   }
 

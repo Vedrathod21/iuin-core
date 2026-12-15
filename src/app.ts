@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
-import { getSettings } from './config.js';
+import { getSettings, isProductionEnvironment } from './config.js';
 import { registerJwtVerifier } from './security.js';
 import { verifyJwt } from './auth.js';
 import { observabilityMiddleware } from './observability.js';
@@ -41,17 +41,38 @@ export function createApp(options?: { regionId?: string }) {
           frameAncestors: ['*'],
         },
       },
+      xContentTypeOptions: true,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       frameguard: false,
       crossOriginResourcePolicy: false,
     })
   );
 
-  // Safe CORS policy: never combine wildcard '*' with credentials: true
-  const hasWildcardCors = settings.cors_origins.includes('*');
+  // Safe CORS policy: never combine wildcard '*' with credentials: true; enforce strict origin list when enabled
+  const rawAllowed = (process.env.ALLOWED_ORIGINS || process.env.CORS_ORIGINS || '').trim();
+  let effectiveOrigins = settings.cors_origins;
+  if (rawAllowed) {
+    try {
+      const parsed = JSON.parse(rawAllowed);
+      if (Array.isArray(parsed)) effectiveOrigins = parsed.map(String);
+    } catch {
+      effectiveOrigins = rawAllowed.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+  }
+  const hasWildcardCors = effectiveOrigins.includes('*');
+  const strictCors =
+    process.env.CORS_STRICT === 'true' ||
+    settings.cors_strict ||
+    (isProductionEnvironment() && !hasWildcardCors);
   app.use(
     cors({
-      origin: hasWildcardCors ? true : settings.cors_origins,
-      credentials: !hasWildcardCors,
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (effectiveOrigins.includes(origin)) return callback(null, true);
+        if (!strictCors && hasWildcardCors) return callback(null, true);
+        return callback(new Error('Origin not allowed by CORS policy'), false);
+      },
+      credentials: !hasWildcardCors || strictCors,
     })
   );
 
@@ -100,6 +121,12 @@ export function createApp(options?: { regionId?: string }) {
 
   // Centralized Error Handler
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in err)) {
+      return res.status(400).json({ detail: 'Malformed JSON request body' });
+    }
+    if (typeof err?.message === 'string' && err.message.includes('CORS policy')) {
+      return res.status(403).json({ detail: err.message });
+    }
     console.error('[IUIN Core Error]', err?.message || 'Unexpected error');
     res.status(500).json({ detail: 'Internal Server Error' });
   });

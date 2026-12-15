@@ -7,6 +7,13 @@ import { getWorkflowEngine } from '../workflows.js';
 import { getToolRegistry } from '../tools.js';
 import { getDomainRouter } from '../domains.js';
 import { rbacGuard } from '../security.js';
+import { applyPaginationResponse } from '../pagination.js';
+import {
+  runAutonomousCritiqueLoop,
+  getCritiqueSession,
+  listCritiqueSessions,
+  approveCritiqueSession,
+} from '../critique.js';
 import { tenantIdOf } from './helpers.js';
 
 export function registerIntelligenceRoutes(app: Express): void {
@@ -183,6 +190,74 @@ export function registerIntelligenceRoutes(app: Express): void {
     }
   });
 
+  app.post('/v1/agents/critique', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      title: z.string().min(2).max(300),
+      question: z.string().min(2).max(4000),
+      context: z.string().max(3000).optional(),
+      task_id: z.string().max(120).optional(),
+      proposer_agent_id: z.string().max(120).optional(),
+      critic_agent_ids: z.array(z.string().min(1).max(120)).max(6).optional(),
+      max_rounds: z.number().int().min(1).max(5).optional(),
+      consensus_threshold: z.number().min(0.5).max(0.99).optional(),
+      require_human_gate: z.boolean().optional(),
+      execution_mode: z.enum(['gemini', 'mock', 'external']).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    try {
+      const session = await runAutonomousCritiqueLoop({
+        ...parsed.data,
+        tenant_id: tenantIdOf(req),
+      });
+      res.status(201).json(session);
+    } catch (err: any) {
+      res.status(500).json({ detail: err?.message || String(err) });
+    }
+  });
+
+  app.get('/v1/agents/critique', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const sessions = await listCritiqueSessions(tenantIdOf(req), 200);
+    res.json(
+      applyPaginationResponse(
+        res,
+        req,
+        sessions,
+        50,
+        (s) => s.updated_at || s.created_at,
+        (s) => s.session_id
+      )
+    );
+  });
+
+  app.get('/v1/agents/critique/:session_id', rbacGuard('readonly'), async (req: Request, res: Response) => {
+    const session = await getCritiqueSession(req.params.session_id, tenantIdOf(req));
+    if (!session) return res.status(404).json({ detail: 'Critique session not found' });
+    res.json(session);
+  });
+
+  app.post('/v1/agents/critique/:session_id/approve', rbacGuard('reviewer'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      approved: z.boolean().optional(),
+      notes: z.string().max(2000).optional(),
+      reviewer_id: z.string().max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    const updated = await approveCritiqueSession(req.params.session_id, {
+      approved: parsed.data.approved !== false,
+      reviewer_id: parsed.data.reviewer_id || req.auth?.actor_id || 'human-expert-001',
+      notes: parsed.data.notes,
+      tenant_id: tenantIdOf(req),
+    });
+    if (!updated) return res.status(404).json({ detail: 'Critique session not found' });
+    res.json(updated);
+  });
+
   app.post('/v1/agents/:agent_id/run', rbacGuard('operator'), async (req: Request, res: Response) => {
     try {
       res.json(await getAgentRouter().runAgent(req.params.agent_id, req.body || {}));
@@ -193,7 +268,10 @@ export function registerIntelligenceRoutes(app: Express): void {
 
   // Autonomous DAG Workflows
   app.get('/v1/workflows', rbacGuard('readonly'), async (req: Request, res: Response) => {
-    res.json(await getWorkflowEngine().listAsync(tenantIdOf(req)));
+    const items = await getWorkflowEngine().listAsync(tenantIdOf(req));
+    res.json(
+      applyPaginationResponse(res, req, items, 50, (w: any) => w.updated_at || w.created_at, (w: any) => w.workflow_id)
+    );
   });
 
   app.get('/v1/workflows/:workflow_id', rbacGuard('readonly'), async (req: Request, res: Response) => {

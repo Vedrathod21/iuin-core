@@ -17,6 +17,22 @@ worker:
       cpu: 1000m
       memory: 1Gi
 
+sandbox:
+  enabled: true
+  replicaCount: 2
+  port: 4000
+  command: ["node", "dist/sandbox-runner/server.js"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+networkPolicy:
+  enabled: true
+
 service:
   type: ClusterIP
   port: 80
@@ -63,6 +79,8 @@ config:
   otelExporterOtlpEndpoint: "http://otel-collector.monitoring.svc.cluster.local:4318"
   neo4jUri: "bolt://neo4j:7687"
   neo4jUser: "neo4j"
+  clusterStrictReadiness: "true"
+  corsStrict: "true"
 
 # Supply secret values via --set secrets.databaseUrl=... or set existingSecret
 existingSecret: ""
@@ -78,6 +96,7 @@ secrets:
   s3Endpoint: ""
   s3AccessKeyId: ""
   s3SecretAccessKey: ""
+  sandboxRunnerToken: ""
 
 resources:
   requests:

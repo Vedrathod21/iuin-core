@@ -149,6 +149,9 @@ test.describe('IUIN Core Control Center — All 15 Views E2E', () => {
     await expect(page.locator('#kgIngestStatus')).toContainText('Indexed');
     await page.click('#view-knowledge-graph button:has-text("Search")');
     await expect(page.locator('#kgSemanticResults')).toContainText('sim=');
+    await page.selectOption('#kgSearchMode', 'hybrid');
+    await page.click('#view-knowledge-graph button:has-text("Search")');
+    await expect(page.locator('#kgSemanticResults')).toContainText('hybrid=');
 
     // ---------------- VIEW 04: EXPERT VERIFICATION, MULTI-NLI & SCHOLARLY ----------------
     await page.click('#nav-verification');
@@ -200,6 +203,8 @@ test.describe('IUIN Core Control Center — All 15 Views E2E', () => {
     await expect(page.locator('#toolOutputBox')).toContainText('144');
     await page.click('button:has-text("Validate Plugin Policy")');
     await expect(page.locator('#sandboxOutputBox')).toContainText('"clean": true');
+    await page.click('button:has-text("Execute JS")');
+    await expect(page.locator('#sandboxOutputBox')).toContainText('"sum": 42');
     await page.click('button:has-text("Run Sample WASM")');
     await expect(page.locator('#sandboxOutputBox')).toContainText('42');
     await expect(page.locator('#sandboxExecutionsList')).toContainText('direct-wasm');
@@ -217,6 +222,8 @@ test.describe('IUIN Core Control Center — All 15 Views E2E', () => {
     await expect(page.locator('#agentEcosystemList > div').first()).toBeVisible();
     await page.click('button:has-text("Execute Agent")');
     await expect(page.locator('#agentExecOutput')).toContainText('"status": "completed"');
+    await page.click('button:has-text("Start Cross-Critique")');
+    await expect(page.locator('#critiqueSessionsList')).toContainText('Edge Telemetry Isolation Review');
 
     // ---------------- VIEW 11: DISTRIBUTED COMPUTE, DLQ & MARKETPLACE 2.0 ----------------
     await page.click('#nav-marketplace');
@@ -252,6 +259,8 @@ test.describe('IUIN Core Control Center — All 15 Views E2E', () => {
     await expect(page.locator('#view-developer')).toBeVisible();
     await expect(page.locator('#opsMetricsGrid > div')).toHaveCount(4);
     await expect(page.locator('#clusterBackendsList')).toContainText('sqlite_wal');
+    await expect(page.locator('#clusterBackendsList')).toContainText('sandbox_sidecar');
+    await expect(page.locator('#view-developer')).toContainText('migrations 001–009');
     await expect(page.locator('#sseStatusText')).toContainText('Connected (SSE Live)', { timeout: 10_000 });
     await page.click('button:has-text("Inspect PostgreSQL + pgvector DDL")');
     await expect(page.locator('#pgSchemaPreviewBox')).toContainText('CREATE TABLE');

@@ -18,3 +18,8 @@ data:
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
   NEO4J_URI: {{ .Values.config.neo4jUri | quote }}
   NEO4J_USER: {{ .Values.config.neo4jUser | quote }}
+  CLUSTER_STRICT_READINESS: {{ .Values.config.clusterStrictReadiness | default "true" | quote }}
+  CORS_STRICT: {{ .Values.config.corsStrict | default "true" | quote }}
+  {{- if .Values.sandbox.enabled }}
+  SANDBOX_RUNNER_URL: {{ printf "http://%s-sandbox:%d/execute" (include "iuin-core.fullname" .) (int (.Values.sandbox.port | default 4000)) | quote }}
+  {{- end }}

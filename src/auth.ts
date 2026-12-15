@@ -396,14 +396,41 @@ export async function addMemberToOrg(params: {
   return user;
 }
 
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const failedLoginAttempts = new Map<string, { count: number; firstAt: number; lockedUntil: number }>();
+
+export function resetLoginRateLimitForTests(): void {
+  failedLoginAttempts.clear();
+}
+
 export async function loginWithPassword(email: string, password: string) {
-  const existing = getUserByEmail(email);
+  const normEmail = email.trim().toLowerCase();
+  const now = Date.now();
+  const tracker = failedLoginAttempts.get(normEmail);
+  if (tracker && tracker.lockedUntil > now) {
+    throw new Error('Account temporarily locked due to too many failed login attempts');
+  }
+  if (tracker && now - tracker.firstAt > LOGIN_WINDOW_MS) {
+    failedLoginAttempts.delete(normEmail);
+  }
+
+  const existing = getUserByEmail(normEmail);
   if (!existing || !existing.password_hash || !verifySaltedSecret(password, existing.password_hash)) {
+    const prev = failedLoginAttempts.get(normEmail);
+    const nextCount = prev && now - prev.firstAt <= LOGIN_WINDOW_MS ? prev.count + 1 : 1;
+    const firstAt = prev && now - prev.firstAt <= LOGIN_WINDOW_MS ? prev.firstAt : now;
+    const lockedUntil = nextCount >= LOGIN_MAX_FAILURES ? now + LOGIN_WINDOW_MS : 0;
+    failedLoginAttempts.set(normEmail, { count: nextCount, firstAt, lockedUntil });
+    if (lockedUntil > 0) {
+      throw new Error('Account temporarily locked due to too many failed login attempts');
+    }
     throw new Error('Invalid email or password');
   }
   if (existing.status !== 'active') {
     throw new Error('User account is suspended');
   }
+  failedLoginAttempts.delete(normEmail);
   const { password_hash: _ph, ...user } = existing;
   const org = getOrganization(user.org_id);
   return {
@@ -554,6 +581,16 @@ export function buildOidcAuthUrl(provider: OidcProviderRecord, redirectUri: stri
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
 
+  const nowIso = new Date().toISOString();
+  const expiresAtIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO oidc_auth_states
+        (state, provider_id, nonce, code_verifier, redirect_uri, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(state, provider.provider_id, nonce, codeVerifier, redirectUri, expiresAtIso, nowIso);
+
   return {
     authorization_url: url.toString(),
     state,
@@ -566,11 +603,28 @@ export function buildOidcAuthUrl(provider: OidcProviderRecord, redirectUri: stri
 export async function verifyOidcIdTokenAndProvision(
   providerId: string,
   idToken: string,
-  expectedNonce?: string
+  expectedNonce?: string,
+  state?: string
 ) {
   const provider = getOidcProvider(providerId);
   if (!provider || !provider.enabled) {
     throw new Error('OIDC provider not found or disabled');
+  }
+
+  let resolvedExpectedNonce = expectedNonce;
+  if (state) {
+    const db = getDb();
+    const stateRow = db
+      .prepare('SELECT state, provider_id, nonce, expires_at FROM oidc_auth_states WHERE state = ? LIMIT 1')
+      .get(state) as { state: string; provider_id: string; nonce: string; expires_at: string } | undefined;
+    db.prepare('DELETE FROM oidc_auth_states WHERE state = ?').run(state);
+    if (!stateRow || stateRow.provider_id !== providerId || Date.parse(stateRow.expires_at) <= Date.now()) {
+      throw new Error('OIDC state is invalid, expired, or already used');
+    }
+    if (resolvedExpectedNonce && resolvedExpectedNonce !== stateRow.nonce) {
+      throw new Error('OIDC state nonce mismatch');
+    }
+    resolvedExpectedNonce = stateRow.nonce;
   }
 
   const parts = idToken.split('.');
@@ -633,8 +687,23 @@ export async function verifyOidcIdTokenAndProvision(
   if (!audList.includes(provider.client_id)) {
     throw new Error('OIDC id_token audience mismatch');
   }
-  if (expectedNonce && payload.nonce !== expectedNonce) {
+  if (resolvedExpectedNonce && payload.nonce !== resolvedExpectedNonce) {
     throw new Error('OIDC id_token nonce mismatch');
+  }
+  if (payload.nonce) {
+    const db = getDb();
+    const nonceKey = `${providerId}:${payload.nonce}`;
+    const existingNonce = db
+      .prepare('SELECT nonce_key FROM oidc_used_nonces WHERE nonce_key = ?')
+      .get(nonceKey) as { nonce_key: string } | undefined;
+    if (existingNonce) {
+      throw new Error('OIDC id_token nonce has already been consumed');
+    }
+    db.prepare('INSERT INTO oidc_used_nonces (nonce_key, expires_at, used_at) VALUES (?, ?, ?)').run(
+      nonceKey,
+      new Date(payload.exp * 1000).toISOString(),
+      new Date().toISOString()
+    );
   }
   if (!payload.sub || !payload.email) {
     throw new Error('OIDC id_token missing required sub or email claim');

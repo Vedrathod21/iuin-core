@@ -193,6 +193,7 @@ export function runRetentionSweep(options?: {
     expired_memory_entries: 0,
     expired_revoked_tokens: 0,
     expired_uicp_seen: 0,
+    expired_oidc_states: 0,
     tasks: 0,
     nli_verifications: 0,
     nli_multi_verifications: 0,
@@ -211,6 +212,18 @@ export function runRetentionSweep(options?: {
   );
   deleted.expired_revoked_tokens += countOrDelete(
     'revoked_tokens',
+    'expires_at < ?',
+    [nowIso],
+    dryRun
+  );
+  deleted.expired_oidc_states += countOrDelete(
+    'oidc_auth_states',
+    'expires_at < ?',
+    [nowIso],
+    dryRun
+  );
+  deleted.expired_oidc_states += countOrDelete(
+    'oidc_used_nonces',
     'expires_at < ?',
     [nowIso],
     dryRun
@@ -368,6 +381,8 @@ export function purgeTenantData(
     { table: 'nodes', col: 'tenant_id' },
     { table: 'connections', col: 'tenant_id' },
     { table: 'workflows', col: 'tenant_id' },
+    { table: 'knowledge_records', col: 'tenant_id' },
+    { table: 'critique_sessions', col: 'tenant_id' },
     { table: 'nli_verifications', col: 'tenant_id' },
     { table: 'nli_multi_verifications', col: 'tenant_id' },
     { table: 'artifacts', col: 'tenant_id' },
@@ -383,6 +398,9 @@ export function purgeTenantData(
   const deletedCounts: Record<string, number> = {};
   for (const t of tables) {
     deletedCounts[t.table] = countOrDelete(t.table, `${t.col} = ?`, [cleanTenant], dryRun);
+  }
+  if (!dryRun) {
+    db.prepare('DELETE FROM knowledge_fts WHERE tenant_id = ?').run(cleanTenant);
   }
 
   // Purge tenant-owned memories

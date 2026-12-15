@@ -8,6 +8,7 @@ export interface Settings {
   require_api_key: boolean;
   allow_insecure_local_dev: boolean;
   cors_origins: string[];
+  cors_strict: boolean;
   request_timeout_seconds: number;
 
   model_a_base_url: string;
@@ -48,6 +49,7 @@ export const settings: Settings = {
   require_api_key: process.env.REQUIRE_API_KEY === 'true',
   allow_insecure_local_dev: process.env.ALLOW_INSECURE_LOCAL_DEV === 'true',
   cors_origins: parsedCorsOrigins,
+  cors_strict: process.env.CORS_STRICT === 'true',
   request_timeout_seconds: parseFloat(process.env.REQUEST_TIMEOUT_SECONDS || '60.0'),
 
   model_a_base_url: process.env.MODEL_A_BASE_URL || 'http://localhost:11434/v1',

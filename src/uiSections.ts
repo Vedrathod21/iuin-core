@@ -337,13 +337,19 @@ export function renderControlCenterSections(): string {
 
           <div class="lg:col-span-4 space-y-6">
             <div class="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
-              <h2 class="text-sm font-semibold text-slate-100">Semantic Vector RAG Search</h2>
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-semibold text-slate-100">Vector & Hybrid RAG Search</h2>
+                <select id="kgSearchMode" class="bg-[#0b0f17] border border-slate-700 rounded-md px-2 py-1 text-[11px] text-slate-200">
+                  <option value="semantic">Semantic Cosine</option>
+                  <option value="hybrid">Hybrid FTS5 + Vector (RRF)</option>
+                </select>
+              </div>
               <div class="flex gap-2">
-                <input id="kgSemanticInput" type="text" placeholder="Query vector embeddings..." value="low-power telemetry ventilation" class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100" />
+                <input id="kgSemanticInput" type="text" placeholder="Query vector / hybrid RAG..." value="low-power telemetry ventilation" class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100" />
                 <button onclick="runKgSemanticSearch()" class="px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">Search</button>
               </div>
               <div id="kgSemanticResults" class="space-y-2 max-h-56 overflow-y-auto text-xs">
-                <div class="text-slate-500">Enter a query to inspect cosine-ranked chunks.</div>
+                <div class="text-slate-500">Enter a query to inspect cosine or hybrid RRF ranked chunks.</div>
               </div>
             </div>
 
@@ -721,11 +727,17 @@ export function renderControlCenterSections(): string {
           </div>
 
           <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4">
-            <h2 class="text-sm font-semibold text-slate-100">Plugin Static Security Policy & WASM Sandbox</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold text-slate-100">Plugin Static Security Policy & Isolated Sandbox</h2>
+              <span id="sandboxSidecarStatus" class="text-[11px] font-mono-tabular text-slate-400">Sandbox: checking...</span>
+            </div>
             <textarea id="pluginCodeInput" rows="4" class="w-full bg-[#0b0f17] border border-slate-700 rounded-md p-3 text-xs font-mono-tabular text-slate-200">function run(input) { return { sum: Number(input.a || 0) + Number(input.b || 0) }; }</textarea>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <button onclick="validateSandboxCode()" class="px-3.5 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Validate Plugin Policy</button>
-              <button onclick="runSampleWasm()" class="px-3.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">Run Sample WASM (add 19+23)</button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button onclick="executeIsolatedJsSample()" class="px-3.5 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-slate-200 text-xs font-medium">Execute JS</button>
+                <button onclick="runSampleWasm()" class="px-3.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">Run Sample WASM (add 19+23)</button>
+              </div>
             </div>
             <pre id="sandboxOutputBox" class="p-3 rounded bg-[#0b0f17] border border-slate-800 text-xs text-slate-300 overflow-x-auto max-h-40">Sandbox validation or WASM output will appear here.</pre>
             <div class="pt-2 border-t border-slate-800">
@@ -789,6 +801,25 @@ export function renderControlCenterSections(): string {
             <button onclick="runSelectedAgentWithTools()" class="md:col-span-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-md px-4 py-2">Execute Agent</button>
           </div>
           <pre id="agentExecOutput" class="hidden p-3 rounded bg-[#0b0f17] border border-slate-800 text-slate-300 overflow-x-auto max-h-48"></pre>
+        </div>
+
+        <div class="bg-[#111827] border border-slate-800 rounded-lg p-6 space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-100">Autonomous Multi-Agent Cross-Critique Loop</h2>
+              <p class="text-slate-400">Iterative Proposer → Security, NLI & Adversarial Skeptic Critics → Refiner consensus with human escalation gate.</p>
+            </div>
+            <button onclick="startCritiqueSession()" class="px-4 py-2 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 font-semibold">Start Cross-Critique</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <input id="critiqueTitleInput" type="text" value="Edge Telemetry Isolation Review" placeholder="Critique Title" class="md:col-span-4 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-slate-100" />
+            <input id="critiqueQuestionInput" type="text" value="Verify fail-closed authentication, key scoping, and isolated sandbox routing for edge telemetry." placeholder="Objective or proposal to critique..." class="md:col-span-6 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-2 text-slate-100" />
+            <select id="critiqueModeSelect" class="md:col-span-2 bg-[#0b0f17] border border-slate-700 rounded-md px-2.5 py-2 text-slate-100">
+              <option value="mock">mock (deterministic)</option>
+              <option value="gemini">gemini (live)</option>
+            </select>
+          </div>
+          <div id="critiqueSessionsList" class="space-y-2 max-h-56 overflow-y-auto"></div>
         </div>
 
         <div class="bg-[#111827] border border-slate-800 rounded-lg overflow-hidden">
@@ -992,6 +1023,10 @@ export function renderControlCenterSections(): string {
               </select>
               <button onclick="issueNewRbacKey()" class="px-3 py-1.5 rounded-md bg-amber-500 text-slate-950 font-semibold">Issue</button>
             </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="newKeyScopes" type="text" placeholder="Scopes (e.g. tasks:write,knowledge:write)" class="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-slate-100" />
+              <input id="newKeyExpiryDays" type="number" min="1" max="3650" placeholder="TTL days (optional)" class="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-slate-100" />
+            </div>
             <div id="issuedKeyBanner" class="hidden p-2.5 rounded bg-amber-500/10 border border-amber-500/30 font-mono-tabular text-amber-200 break-all"></div>
             <div id="rbacKeysList" class="space-y-2 max-h-56 overflow-y-auto"></div>
           </div>
@@ -1039,7 +1074,7 @@ export function renderControlCenterSections(): string {
             </div>
             <div class="pt-2 flex items-center justify-between gap-2">
               <button onclick="loadPostgresSchemaPreview()" class="px-3 py-1.5 rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-xs font-medium">Inspect PostgreSQL + pgvector DDL</button>
-              <span class="text-xs text-slate-500 font-mono-tabular">migrations 001–008</span>
+              <span class="text-xs text-slate-500 font-mono-tabular">migrations 001–009</span>
             </div>
             <pre id="pgSchemaPreviewBox" class="hidden p-3 rounded bg-[#0b0f17] border border-slate-800 text-xs text-slate-300 overflow-x-auto max-h-56"></pre>
           </div>

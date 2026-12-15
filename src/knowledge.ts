@@ -19,6 +19,17 @@ export interface KnowledgeSearchHit {
   matched_terms: string[];
 }
 
+export interface HybridKnowledgeSearchHit {
+  record: KnowledgeRecord;
+  hybrid_score: number;
+  lexical_rank: number | null;
+  vector_rank: number | null;
+  bm25_score: number;
+  similarity_score: number;
+  matched_terms: string[];
+  snippet: string;
+}
+
 const VECTOR_DIMS = 128;
 
 function tokenize(text: string): string[] {
@@ -27,6 +38,20 @@ function tokenize(text: string): string[] {
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3);
+}
+
+const FTS5_RESERVED = new Set(['and', 'or', 'not', 'near']);
+
+export function sanitizeFts5Query(raw: string): string {
+  const cleanedTokens = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_\s]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !FTS5_RESERVED.has(t));
+  const unique = Array.from(new Set(cleanedTokens)).slice(0, 12);
+  if (unique.length === 0) return '';
+  return unique.map((t) => `"${t}"`).join(' OR ');
 }
 
 /**
@@ -62,23 +87,45 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 }
 
 export class KnowledgeStore {
-  private saveRecord(rec: KnowledgeRecord) {
+  private saveRecord(rec: KnowledgeRecord, tenantId?: string) {
+    const resolvedTenant = String(rec.metadata?.tenant_id || tenantId || 'default');
+    rec.metadata = { ...(rec.metadata || {}), tenant_id: resolvedTenant };
     const contentHash = rec.metadata?.content_hash || null;
     const titleLower = rec.title.toLowerCase();
-    getDb()
-      .prepare(
-        `INSERT OR REPLACE INTO knowledge_records
-          (record_id, data_json, updated_at, content_hash, title_lower, domain)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(rec.record_id, JSON.stringify(rec), new Date().toISOString(), contentHash, titleLower, rec.domain);
+    const db = getDb();
+
+    db.prepare(
+      `INSERT OR REPLACE INTO knowledge_records
+        (record_id, tenant_id, data_json, updated_at, content_hash, title_lower, domain)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      rec.record_id,
+      resolvedTenant,
+      JSON.stringify(rec),
+      new Date().toISOString(),
+      contentHash,
+      titleLower,
+      rec.domain
+    );
+
+    db.prepare('DELETE FROM knowledge_fts WHERE record_id = ?').run(rec.record_id);
+    db.prepare(
+      'INSERT INTO knowledge_fts (record_id, tenant_id, domain, title, content, claims_text) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
+      rec.record_id,
+      resolvedTenant,
+      rec.domain,
+      rec.title,
+      rec.content,
+      Array.isArray(rec.claims) ? rec.claims.join(' ') : ''
+    );
 
     if (isPostgresActive()) {
       const emb = Array.isArray(rec.metadata?.embedding)
         ? (rec.metadata.embedding as number[])
         : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
       getPostgresAdapter()
-        .upsertKnowledgeRecord(rec, emb)
+        .upsertKnowledgeRecord(rec, emb, resolvedTenant)
         .catch(() => {
           // SQLite remains durable primary if async Postgres mirror encounters transient failure
         });
@@ -102,25 +149,27 @@ export class KnowledgeStore {
       epistemicClass?: EpistemicClass;
       sourceUri?: string | null;
       chunkIndex?: number;
+      tenantId?: string;
     }
   ): KnowledgeRecord {
+    const tenantId = options?.tenantId || 'default';
     const contentHash = crypto
       .createHash('sha256')
       .update(`${title.trim()}\n${content.trim()}`)
       .digest('hex')
       .slice(0, 16);
 
-    // Indexed duplicate detection & versioning (avoids full-table scans)
+    // Tenant-scoped duplicate detection & versioning
     const existingRow = getDb()
-      .prepare('SELECT data_json FROM knowledge_records WHERE content_hash = ? LIMIT 1')
-      .get(contentHash) as { data_json: string } | undefined;
+      .prepare('SELECT data_json FROM knowledge_records WHERE content_hash = ? AND tenant_id = ? LIMIT 1')
+      .get(contentHash, tenantId) as { data_json: string } | undefined;
     if (existingRow) {
       return JSON.parse(existingRow.data_json) as KnowledgeRecord;
     }
 
     const countRow = getDb()
-      .prepare('SELECT COUNT(*) as c FROM knowledge_records WHERE title_lower = ?')
-      .get(title.toLowerCase()) as { c: number };
+      .prepare('SELECT COUNT(*) as c FROM knowledge_records WHERE title_lower = ? AND tenant_id = ?')
+      .get(title.toLowerCase(), tenantId) as { c: number };
     const version = (countRow?.c || 0) + 1;
 
     const recordId = secureId('know');
@@ -164,6 +213,7 @@ export class KnowledgeStore {
       created_at: new Date().toISOString(),
       metadata: {
         version,
+        tenant_id: tenantId,
         content_hash: contentHash,
         epistemic_class: epistemicClass,
         embedding,
@@ -171,7 +221,7 @@ export class KnowledgeStore {
       },
     };
 
-    this.saveRecord(record);
+    this.saveRecord(record, tenantId);
     return record;
   }
 
@@ -182,6 +232,7 @@ export class KnowledgeStore {
     chunk_size?: number;
     source_uri?: string;
     epistemic_class?: EpistemicClass;
+    tenant_id?: string;
   }): { chunks_created: number; records: KnowledgeRecord[] } {
     const chunkSize = Math.max(200, Math.min(2000, params.chunk_size || 700));
     const clean = params.text.trim();
@@ -204,6 +255,7 @@ export class KnowledgeStore {
           epistemicClass: params.epistemic_class || 'RETRIEVED',
           sourceUri: params.source_uri || null,
           chunkIndex: idx,
+          tenantId: params.tenant_id,
         }
       );
       created.push(rec);
@@ -224,6 +276,7 @@ export class KnowledgeStore {
       sourceUri?: string | null;
       chunkIndex?: number;
       embeddingProvider?: EmbeddingProviderName;
+      tenantId?: string;
     }
   ): Promise<KnowledgeRecord> {
     const rec = this.ingest(title, content, claims, taskId, sourceNodeId, domain, options);
@@ -232,12 +285,13 @@ export class KnowledgeStore {
     });
     rec.metadata = {
       ...rec.metadata,
+      tenant_id: options?.tenantId || rec.metadata?.tenant_id || 'default',
       embedding: emb.vector,
       embedding_provider: emb.provider,
       embedding_model: emb.model,
       embedding_raw_dimensions: emb.raw_dimensions,
     };
-    this.saveRecord(rec);
+    this.saveRecord(rec, options?.tenantId);
     return rec;
   }
 
@@ -249,6 +303,7 @@ export class KnowledgeStore {
     source_uri?: string;
     epistemic_class?: EpistemicClass;
     embedding_provider?: EmbeddingProviderName;
+    tenant_id?: string;
   }): Promise<{ chunks_created: number; records: KnowledgeRecord[] }> {
     const chunkSize = Math.max(200, Math.min(2000, params.chunk_size || 700));
     const clean = params.text.trim();
@@ -273,6 +328,7 @@ export class KnowledgeStore {
           sourceUri: params.source_uri || null,
           chunkIndex: idx,
           embeddingProvider: params.embedding_provider,
+          tenantId: params.tenant_id,
         }
       );
       created.push(rec);
@@ -281,7 +337,7 @@ export class KnowledgeStore {
     return { chunks_created: created.length, records: created };
   }
 
-  async ingestUrl(params: { url: string; title?: string; domain?: string }): Promise<KnowledgeRecord[]> {
+  async ingestUrl(params: { url: string; title?: string; domain?: string; tenant_id?: string }): Promise<KnowledgeRecord[]> {
     const resp = await safeFetchExternal(params.url, { timeoutMs: 8000, maxRedirects: 3 });
     if (!resp.ok) {
       throw new Error(`Failed to fetch URL: HTTP ${resp.status}`);
@@ -294,6 +350,7 @@ export class KnowledgeStore {
       domain: params.domain || 'web_source',
       source_uri: params.url,
       epistemic_class: 'RETRIEVED',
+      tenant_id: params.tenant_id,
     });
     return doc.records;
   }
@@ -303,9 +360,10 @@ export class KnowledgeStore {
     status: VerificationStatus,
     reviewerNodeId: string = 'human-expert-001',
     reviewNotes: string = '',
-    sourceUri?: string | null
+    sourceUri?: string | null,
+    tenantId?: string
   ): KnowledgeRecord | null {
-    const rec = this.get(recordId);
+    const rec = this.get(recordId, tenantId);
     if (!rec) return null;
 
     rec.verification_status = status;
@@ -318,7 +376,7 @@ export class KnowledgeStore {
           ? 'VERIFIED'
           : 'UNVERIFIED',
     };
-    this.saveRecord(rec);
+    this.saveRecord(rec, rec.metadata?.tenant_id || tenantId);
 
     for (const eid of rec.evidence_ids) {
       const ev = this.getEvidence(eid);
@@ -397,21 +455,37 @@ export class KnowledgeStore {
     return rows.map((r) => JSON.parse(r.data_json) as ReproducibilityRecord);
   }
 
-  get(recordId: string): KnowledgeRecord | undefined {
-    const row = getDb()
-      .prepare('SELECT data_json FROM knowledge_records WHERE record_id = ?')
-      .get(recordId) as { data_json: string } | undefined;
+  get(recordId: string, tenantId?: string): KnowledgeRecord | undefined {
+    const row = tenantId
+      ? (getDb()
+          .prepare('SELECT data_json FROM knowledge_records WHERE record_id = ? AND tenant_id = ?')
+          .get(recordId, tenantId) as { data_json: string } | undefined)
+      : (getDb()
+          .prepare('SELECT data_json FROM knowledge_records WHERE record_id = ?')
+          .get(recordId) as { data_json: string } | undefined);
     return row ? (JSON.parse(row.data_json) as KnowledgeRecord) : undefined;
   }
 
-  list(domain?: string | null): KnowledgeRecord[] {
-    const rows = domain
-      ? (getDb()
-          .prepare('SELECT data_json FROM knowledge_records WHERE domain = ? ORDER BY updated_at DESC')
-          .all(domain) as Array<{ data_json: string }>)
-      : (getDb()
-          .prepare('SELECT data_json FROM knowledge_records ORDER BY updated_at DESC')
-          .all() as Array<{ data_json: string }>);
+  list(domain?: string | null, tenantId?: string): KnowledgeRecord[] {
+    const db = getDb();
+    let rows: Array<{ data_json: string }>;
+    if (domain && tenantId) {
+      rows = db
+        .prepare('SELECT data_json FROM knowledge_records WHERE domain = ? AND tenant_id = ? ORDER BY updated_at DESC')
+        .all(domain, tenantId) as Array<{ data_json: string }>;
+    } else if (domain) {
+      rows = db
+        .prepare('SELECT data_json FROM knowledge_records WHERE domain = ? ORDER BY updated_at DESC')
+        .all(domain) as Array<{ data_json: string }>;
+    } else if (tenantId) {
+      rows = db
+        .prepare('SELECT data_json FROM knowledge_records WHERE tenant_id = ? ORDER BY updated_at DESC')
+        .all(tenantId) as Array<{ data_json: string }>;
+    } else {
+      rows = db
+        .prepare('SELECT data_json FROM knowledge_records ORDER BY updated_at DESC')
+        .all() as Array<{ data_json: string }>;
+    }
     return rows.map((r) => JSON.parse(r.data_json) as KnowledgeRecord);
   }
 
@@ -430,24 +504,76 @@ export class KnowledgeStore {
       .filter((e): e is EvidenceRecord => e !== undefined);
   }
 
-  search(query: string): KnowledgeRecord[] {
+  lexicalSearchFts(
+    query: string,
+    options?: { topK?: number; domain?: string; tenantId?: string }
+  ): Array<{ record: KnowledgeRecord; bm25_score: number; snippet: string }> {
+    const ftsQuery = sanitizeFts5Query(query);
+    if (!ftsQuery) return [];
+    const limit = Math.max(1, Math.min(50, options?.topK ?? 15));
+
+    const clauses: string[] = ['knowledge_fts MATCH ?'];
+    const params: any[] = [ftsQuery];
+    if (options?.tenantId) {
+      clauses.push('f.tenant_id = ?');
+      params.push(options.tenantId);
+    }
+    if (options?.domain) {
+      clauses.push('f.domain = ?');
+      params.push(options.domain);
+    }
+    params.push(limit);
+
+    try {
+      const rows = getDb()
+        .prepare(
+          `SELECT k.data_json,
+                  bm25(knowledge_fts, 0.0, 0.0, 0.0, 4.0, 2.0, 1.5) AS bm25_raw,
+                  snippet(knowledge_fts, 4, '[', ']', '...', 18) AS snippet_text
+           FROM knowledge_fts f
+           INNER JOIN knowledge_records k ON f.record_id = k.record_id
+           WHERE ${clauses.join(' AND ')}
+           ORDER BY bm25_raw ASC
+           LIMIT ?`
+        )
+        .all(...params) as Array<{ data_json: string; bm25_raw: number; snippet_text: string }>;
+
+      return rows.map((r) => ({
+        record: JSON.parse(r.data_json) as KnowledgeRecord,
+        bm25_score: Math.round(Math.max(0, -Number(r.bm25_raw || 0)) * 1_000_000) / 1_000_000,
+        snippet: r.snippet_text || '',
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  search(query: string, tenantId?: string, domain?: string): KnowledgeRecord[] {
+    const ftsHits = this.lexicalSearchFts(query, { topK: 20, tenantId, domain });
+    if (ftsHits.length > 0) return ftsHits.map((h) => h.record);
+
     const q = query.toLowerCase();
-    const lexical = this.list().filter(
+    const lexical = this.list(domain, tenantId).filter(
       (k) =>
         k.title.toLowerCase().includes(q) ||
         k.content.toLowerCase().includes(q) ||
         k.claims.some((c) => c.toLowerCase().includes(q))
     );
     if (lexical.length > 0) return lexical;
-    return this.semanticSearch(query, 5).map((h) => h.record);
+    return this.semanticSearch(query, 5, tenantId, domain).map((h) => h.record);
   }
 
-  semanticSearch(query: string, topK: number = 5): KnowledgeSearchHit[] {
+  semanticSearch(
+    query: string,
+    topK: number = 5,
+    tenantId?: string,
+    domain?: string
+  ): KnowledgeSearchHit[] {
     const qVec = computeTextEmbedding(query);
     const qTerms = new Set(tokenize(query));
     const hits: KnowledgeSearchHit[] = [];
 
-    for (const rec of this.list()) {
+    for (const rec of this.list(domain, tenantId)) {
       const recVec: number[] = Array.isArray(rec.metadata?.embedding)
         ? rec.metadata.embedding
         : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
@@ -466,7 +592,9 @@ export class KnowledgeStore {
   async semanticSearchAsync(
     query: string,
     topK: number = 5,
-    provider?: EmbeddingProviderName
+    provider?: EmbeddingProviderName,
+    tenantId?: string,
+    domain?: string
   ): Promise<KnowledgeSearchHit[]> {
     const embedded = await embedTextAsync(query, { provider });
     const qVec = embedded.vector;
@@ -474,7 +602,7 @@ export class KnowledgeStore {
 
     if (isPostgresActive()) {
       try {
-        const pgHits = await getPostgresAdapter().semanticSearchKnowledge(qVec, topK);
+        const pgHits = await getPostgresAdapter().semanticSearchKnowledge(qVec, topK, domain, tenantId);
         if (pgHits.length > 0) {
           return pgHits.map((h) => {
             const recTerms = new Set(tokenize(`${h.record.title} ${h.record.content}`));
@@ -492,7 +620,7 @@ export class KnowledgeStore {
     }
 
     const hits: KnowledgeSearchHit[] = [];
-    for (const rec of this.list()) {
+    for (const rec of this.list(domain, tenantId)) {
       const recVec: number[] = Array.isArray(rec.metadata?.embedding)
         ? rec.metadata.embedding
         : computeTextEmbedding(`${rec.title} ${rec.content} ${rec.claims.join(' ')}`);
@@ -507,13 +635,176 @@ export class KnowledgeStore {
     return hits.sort((a, b) => b.similarity_score - a.similarity_score).slice(0, topK);
   }
 
-  async syncToNeo4j() {
-    const records = this.list();
+  private fuseRrfHits(
+    query: string,
+    lexicalHits: Array<{ record: KnowledgeRecord; bm25_score: number; snippet: string }>,
+    vectorHits: KnowledgeSearchHit[],
+    options?: { topK?: number; alpha?: number; rrfK?: number }
+  ): HybridKnowledgeSearchHit[] {
+    const topK = Math.max(1, Math.min(25, options?.topK ?? 5));
+    const alpha = Math.max(0, Math.min(1, options?.alpha ?? 0.55));
+    const rrfK = Math.max(1, Math.min(200, options?.rrfK ?? 60));
+    const qTerms = new Set(tokenize(query));
+
+    const map = new Map<
+      string,
+      {
+        record: KnowledgeRecord;
+        lexical_rank: number | null;
+        vector_rank: number | null;
+        bm25_score: number;
+        similarity_score: number;
+        matched_terms: string[];
+        snippet: string;
+      }
+    >();
+
+    lexicalHits.forEach((h, idx) => {
+      const id = h.record.record_id;
+      const recTerms = new Set(tokenize(`${h.record.title} ${h.record.content} ${h.record.claims.join(' ')}`));
+      const matched = Array.from(qTerms).filter((t) => recTerms.has(t));
+      map.set(id, {
+        record: h.record,
+        lexical_rank: idx + 1,
+        vector_rank: null,
+        bm25_score: h.bm25_score,
+        similarity_score: 0,
+        matched_terms: matched,
+        snippet: h.snippet || h.record.content.slice(0, 180),
+      });
+    });
+
+    vectorHits.forEach((h, idx) => {
+      const id = h.record.record_id;
+      const existing = map.get(id);
+      if (existing) {
+        existing.vector_rank = idx + 1;
+        existing.similarity_score = h.similarity_score;
+        existing.matched_terms = Array.from(new Set([...existing.matched_terms, ...h.matched_terms]));
+      } else {
+        map.set(id, {
+          record: h.record,
+          lexical_rank: null,
+          vector_rank: idx + 1,
+          bm25_score: 0,
+          similarity_score: h.similarity_score,
+          matched_terms: h.matched_terms,
+          snippet: h.record.content.slice(0, 180),
+        });
+      }
+    });
+
+    const maxTheoretical = 1 / (rrfK + 1);
+    const fused: HybridKnowledgeSearchHit[] = [];
+    for (const item of map.values()) {
+      const lexPart = item.lexical_rank ? (1 - alpha) / (rrfK + item.lexical_rank) : 0;
+      const vecPart = item.vector_rank ? alpha / (rrfK + item.vector_rank) : 0;
+      const rawRrf = lexPart + vecPart;
+      const hybridScore = Math.min(1, Math.round((rawRrf / maxTheoretical) * 1000) / 1000);
+      fused.push({
+        record: item.record,
+        hybrid_score: hybridScore,
+        lexical_rank: item.lexical_rank,
+        vector_rank: item.vector_rank,
+        bm25_score: item.bm25_score,
+        similarity_score: item.similarity_score,
+        matched_terms: item.matched_terms,
+        snippet: item.snippet,
+      });
+    }
+
+    return fused
+      .sort((a, b) => {
+        if (b.hybrid_score !== a.hybrid_score) return b.hybrid_score - a.hybrid_score;
+        if (b.similarity_score !== a.similarity_score) return b.similarity_score - a.similarity_score;
+        return b.bm25_score - a.bm25_score;
+      })
+      .slice(0, topK);
+  }
+
+  hybridSearch(
+    query: string,
+    options?: {
+      topK?: number;
+      domain?: string;
+      tenantId?: string;
+      alpha?: number;
+      rrfK?: number;
+    }
+  ): HybridKnowledgeSearchHit[] {
+    const candidateLimit = Math.max((options?.topK ?? 5) * 4, 20);
+    const lexicalHits = this.lexicalSearchFts(query, {
+      topK: candidateLimit,
+      domain: options?.domain,
+      tenantId: options?.tenantId,
+    });
+    const vectorHits = this.semanticSearch(query, candidateLimit, options?.tenantId, options?.domain);
+    return this.fuseRrfHits(query, lexicalHits, vectorHits, options);
+  }
+
+  async hybridSearchAsync(
+    query: string,
+    options?: {
+      topK?: number;
+      domain?: string;
+      tenantId?: string;
+      alpha?: number;
+      rrfK?: number;
+      provider?: EmbeddingProviderName;
+    }
+  ): Promise<HybridKnowledgeSearchHit[]> {
+    const topK = Math.max(1, Math.min(25, options?.topK ?? 5));
+    const qTerms = new Set(tokenize(query));
+
+    if (isPostgresActive()) {
+      try {
+        const embedded = await embedTextAsync(query, { provider: options?.provider });
+        const pgHits = await getPostgresAdapter().hybridSearchKnowledge(query, embedded.vector, {
+          topK,
+          domain: options?.domain,
+          tenantId: options?.tenantId,
+          alpha: options?.alpha,
+          rrfK: options?.rrfK,
+        });
+        if (pgHits.length > 0) {
+          return pgHits.map((h) => {
+            const recTerms = new Set(tokenize(`${h.record.title} ${h.record.content} ${h.record.claims.join(' ')}`));
+            const matched = Array.from(qTerms).filter((t) => recTerms.has(t));
+            return {
+              ...h,
+              matched_terms: matched,
+              snippet: h.record.content.slice(0, 180),
+            };
+          });
+        }
+      } catch {
+        // fallback cleanly to SQLite FTS5 + embedding cosine fusion
+      }
+    }
+
+    const candidateLimit = Math.max(topK * 4, 20);
+    const lexicalHits = this.lexicalSearchFts(query, {
+      topK: candidateLimit,
+      domain: options?.domain,
+      tenantId: options?.tenantId,
+    });
+    const vectorHits = await this.semanticSearchAsync(
+      query,
+      candidateLimit,
+      options?.provider,
+      options?.tenantId,
+      options?.domain
+    );
+    return this.fuseRrfHits(query, lexicalHits, vectorHits, options);
+  }
+
+  async syncToNeo4j(tenantId?: string) {
+    const records = this.list(undefined, tenantId);
     return getNeo4jSync().syncKnowledgeRecords(records, (id) => this.listEvidenceForRecord(id));
   }
 
-  buildKnowledgeGraphSnapshot() {
-    const records = this.list();
+  buildKnowledgeGraphSnapshot(tenantId?: string) {
+    const records = this.list(undefined, tenantId);
     const nodes: Array<{ id: string; label: string; type: string; status: string }> = [];
     const edges: Array<{ source: string; relation: string; target: string }> = [];
 

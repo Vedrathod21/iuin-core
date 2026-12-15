@@ -72,6 +72,31 @@ services:
       mc mb -p local/$${S3_BUCKET:-iuin-artifacts} || true
       "
 
+  sandbox-runner:
+    build:
+      context: .
+      dockerfile: sandbox-runner/Dockerfile
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      - SANDBOX_PORT=4000
+      - SANDBOX_RUNNER_TOKEN=${SANDBOX_RUNNER_TOKEN:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
   iuin-core:
     build: .
     ports:
@@ -82,6 +107,8 @@ services:
       redis:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      sandbox-runner:
         condition: service_healthy
     environment:
       - DEFAULT_APP_PORT=3000
@@ -102,6 +129,9 @@ services:
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-iuinminio}
       - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-iuinminiosecret}
       - S3_FORCE_PATH_STYLE=true
+      - SANDBOX_RUNNER_URL=http://sandbox-runner:4000/execute
+      - SANDBOX_RUNNER_TOKEN=${SANDBOX_RUNNER_TOKEN:-}
+      - CLUSTER_STRICT_READINESS=${CLUSTER_STRICT_READINESS:-true}
     volumes:
       - iuin_data:/app/data
 

@@ -384,6 +384,61 @@ export interface FinalOutcomeSummary {
   action_checklist: string[];
 }
 
+export interface CritiqueCriticFeedback {
+  critic_id: string;
+  role: string;
+  severity: 'low' | 'medium' | 'high';
+  score: number;
+  concerns: string[];
+  recommendations: string[];
+  nli_checks?: Array<{ claim: string; label: string; confidence: number }>;
+}
+
+export interface CritiqueRoundEntry {
+  round: number;
+  proposer_id: string;
+  proposal_summary: string;
+  proposal_claims: string[];
+  critiques: CritiqueCriticFeedback[];
+  refined_summary: string;
+  consensus_score: number;
+  delta_from_previous: number;
+  blocking_issues: string[];
+  timestamp: string;
+}
+
+export interface CritiqueSessionRecord {
+  session_id: string;
+  task_id?: string | null;
+  tenant_id: string;
+  title: string;
+  question: string;
+  status: 'running' | 'converged' | 'awaiting_human_gate' | 'approved' | 'rejected';
+  max_rounds: number;
+  current_round: number;
+  consensus_threshold: number;
+  final_consensus_score: number;
+  require_human_gate: boolean;
+  proposer_agent_id: string;
+  critic_agent_ids: string[];
+  prior_knowledge_matches: Array<{ record_id: string; title: string; hybrid_score: number }>;
+  rounds: CritiqueRoundEntry[];
+  final_proposal: string;
+  approved_by?: string | null;
+  review_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CritiqueSummary {
+  session_id: string;
+  status: string;
+  rounds_executed: number;
+  final_consensus_score: number;
+  consensus_threshold: number;
+  blocking_issues_count: number;
+}
+
 export interface CombinedReport {
   task_id: string;
   title: string;
@@ -414,6 +469,8 @@ export interface CombinedReport {
   reproducibility?: ReproducibilityRecord | null;
   human_review_status?: string;
   uamie?: UAMIEAnalysis | null;
+  critique_session_id?: string | null;
+  critique_summary?: CritiqueSummary | null;
 }
 
 export interface TaskRequest {
@@ -436,6 +493,9 @@ export interface TaskRequest {
   selection_strategy?: 'balanced' | 'quality' | 'latency' | 'cost';
   async?: boolean;
   preset_task_id?: string;
+  enable_critique_loop?: boolean;
+  critique_max_rounds?: number;
+  critique_consensus_threshold?: number;
 }
 
 export interface TaskResponse {

@@ -31,18 +31,18 @@ async function main() {
   results.push(
     runCheck('docker-compose.cluster.yml services', () => {
       const yml = assertFileExists('docker-compose.cluster.yml');
-      for (const svc of ['postgres:', 'redis:', 'neo4j:', 'minio:', 'iuin-core:']) {
+      for (const svc of ['postgres:', 'redis:', 'neo4j:', 'minio:', 'sandbox-runner:', 'iuin-core:']) {
         if (!yml.includes(svc)) throw new Error(`Missing service ${svc} in docker-compose.cluster.yml`);
       }
-      for (const envKey of ['DATABASE_URL=', 'REDIS_URL=', 'NEO4J_URI=', 'S3_ENDPOINT=', 'S3_BUCKET=']) {
+      for (const envKey of ['DATABASE_URL=', 'REDIS_URL=', 'NEO4J_URI=', 'S3_ENDPOINT=', 'S3_BUCKET=', 'SANDBOX_RUNNER_URL=']) {
         if (!yml.includes(envKey)) throw new Error(`Missing ${envKey} in iuin-core environment`);
       }
-      return 'Verified postgres, redis, neo4j, minio, and iuin-core cluster topology';
+      return 'Verified postgres, redis, neo4j, minio, sandbox-runner, and iuin-core cluster topology';
     })
   );
 
   results.push(
-    runCheck('PostgreSQL migrations 001..008', () => {
+    runCheck('PostgreSQL migrations 001..009', () => {
       const expected = [
         '001_postgres_pgvector.sql',
         '002_runtime_cluster_tables.sql',
@@ -52,6 +52,7 @@ async function main() {
         '006_evolution_e4_e5.sql',
         '007_v1_hardening.sql',
         '008_v1_scholarly_grounding.sql',
+        '009_v1_1_rag_hardening.sql',
       ];
       for (const file of expected) {
         const sql = assertFileExists(path.join('database', 'migrations', file));

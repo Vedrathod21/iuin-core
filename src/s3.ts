@@ -157,8 +157,13 @@ function resolveLocalArtifactDir(): string | null {
   return path.resolve(process.cwd(), 'data', 'artifacts');
 }
 
-function sanitizeFilename(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 120) || 'artifact.bin';
+export function sanitizeFilename(name: string): string {
+  const base = path.basename(String(name || 'artifact.bin').replace(/\\/g, '/'));
+  const cleaned = base
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/\.{2,}/g, '_')
+    .replace(/^[._-]+/, '');
+  return cleaned.slice(0, 120) || 'artifact.bin';
 }
 
 export async function putArtifact(params: {
@@ -364,8 +369,17 @@ export async function downloadArtifactBuffer(
     return { record, buffer: mem };
   }
 
-  if (record.local_path && fs.existsSync(record.local_path)) {
-    return { record, buffer: fs.readFileSync(record.local_path) };
+  if (record.local_path) {
+    const baseDir = resolveLocalArtifactDir();
+    if (!baseDir) return null;
+    const resolvedPath = path.resolve(record.local_path);
+    const normalizedBase = path.resolve(baseDir);
+    if (!resolvedPath.startsWith(normalizedBase + path.sep)) {
+      throw new Error('Artifact path is outside the allowed storage directory');
+    }
+    if (fs.existsSync(resolvedPath)) {
+      return { record, buffer: fs.readFileSync(resolvedPath) };
+    }
   }
 
   return null;

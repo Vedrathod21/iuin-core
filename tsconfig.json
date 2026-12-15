@@ -3,11 +3,11 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "rootDir": ".",
     "esModuleInterop": true,
     "strict": false,
     "skipLibCheck": true,
     "outDir": "./dist"
   },
-  "include": ["server.ts", "worker.ts", "src/**/*"]
+  "include": ["server.ts", "worker.ts", "src/**/*", "sandbox-runner/**/*"]
 }
-

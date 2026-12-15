@@ -7,8 +7,11 @@ import { renderDashboardHtml } from '../ui.js';
 import { renderUiClientScript } from '../uiClientScript.js';
 import { rbacGuard } from '../security.js';
 import { getStorageStatus, exportDatabaseBackupSnapshot } from '../storage.js';
+import { isPostgresActive } from '../postgresStorage.js';
 import { getClusterStatusSnapshot, getPostgresMigrationSql } from '../clusterAdapter.js';
 import { getEventBus, IUINStreamEvent } from '../events.js';
+import { getRedisQueueBridge } from '../workerRuntime.js';
+import { getSandboxRunnerStatus } from '../sandbox.js';
 import { getMetricsSnapshot, renderPrometheusMetrics } from '../observability.js';
 import { getRecentSpans, getOtelStatus, flushOtelSpans } from '../otel.js';
 import {
@@ -101,13 +104,17 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
         'v1.0-b-cluster-ops-verification',
         'v1.0-c-zero-trust-supply-chain',
         'v1.0-d-scholarly-grounding-e2e',
+        'v1.1-a-security-hardening',
+        'v1.1-b-cursor-hybrid-rag',
+        'v1.2-autonomous-critique',
+        'v1.3-sandbox-sidecar-cluster',
       ],
       region: capturedRegionId,
       timestamp: new Date().toISOString(),
     });
   });
 
-  app.get('/ready', (_req: Request, res: Response) => {
+  app.get('/ready', async (_req: Request, res: Response) => {
     let storageOk = false;
     let storageDetail: any = null;
     try {
@@ -116,14 +123,36 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
     } catch (err: any) {
       storageDetail = { error: err.message };
     }
-    res.status(storageOk ? 200 : 503).json({
-      status: storageOk ? 'ready' : 'degraded',
+
+    const strictReadiness = process.env.CLUSTER_STRICT_READINESS === 'true';
+    const pgConfigured = Boolean(process.env.DATABASE_URL?.trim());
+    const pgActive = isPostgresActive();
+    const redisConfigured = Boolean(process.env.REDIS_URL?.trim());
+    const redisEventConnected = getEventBus().getRedisBridgeStatus().connected;
+    const redisQueueStats = await getRedisQueueBridge().getStats().catch(() => ({ connected: false }));
+    const redisConnected = redisEventConnected || Boolean(redisQueueStats.connected);
+    const sandboxSidecar = getSandboxRunnerStatus();
+
+    const pgCheckOk = !strictReadiness || !pgConfigured || pgActive;
+    const redisCheckOk = !strictReadiness || !redisConfigured || redisConnected;
+    const sidecarCheckOk = !strictReadiness || !sandboxSidecar.configured || sandboxSidecar.circuit_state !== 'open';
+    const overallReady = storageOk && pgCheckOk && redisCheckOk && sidecarCheckOk;
+
+    res.status(overallReady ? 200 : 503).json({
+      status: overallReady ? 'ready' : 'degraded',
       version: settings.version,
       environment: settings.environment,
       mock_mode: settings.mock_mode,
       gemini_configured: isGeminiConfigured(),
       authentication_required: isAuthRequired(),
-      checks: { application: 'ok', sqlite_storage: storageOk ? 'ok' : 'error' },
+      strict_cluster_readiness: strictReadiness,
+      checks: {
+        application: 'ok',
+        sqlite_storage: storageOk ? 'ok' : 'error',
+        postgres: pgConfigured ? (pgActive ? 'ok' : 'degraded') : 'unconfigured',
+        redis: redisConfigured ? (redisConnected ? 'ok' : 'degraded') : 'unconfigured',
+        sandbox_sidecar: sandboxSidecar.configured ? sandboxSidecar.circuit_state : 'unconfigured',
+      },
       storage: storageDetail,
     });
   });
@@ -328,9 +357,22 @@ export function registerSystemRoutes(app: Express, capturedRegionId: string): vo
     });
   });
 
-  app.get('/v1/admin/backup', rbacGuard('admin'), (req: Request, res: Response) => {
-    const snapshot = exportDatabaseBackupSnapshot();
-    getAuditLog().record(req.auth?.actor_id || 'admin', 'BACKUP_EXPORTED', 'sqlite', 'Exported system backup snapshot');
+  app.get('/v1/admin/backup', rbacGuard('admin', 'admin:backup'), (req: Request, res: Response) => {
+    const tenantId = tenantIdOf(req);
+    const requestedAll = req.query.scope === 'all';
+    const scope = tenantId === 'default' && requestedAll ? 'all' : tenantId === 'default' && req.query.scope !== 'tenant' ? 'all' : 'tenant';
+    if (requestedAll && tenantId !== 'default') {
+      return res.status(403).json({ detail: 'Cross-tenant full backup export requires default platform admin scope' });
+    }
+    const snapshot = exportDatabaseBackupSnapshot({ tenant_id: tenantId, scope });
+    getAuditLog().record(
+      req.auth?.actor_id || 'admin',
+      'BACKUP_EXPORTED',
+      'sqlite',
+      `Exported ${scope} backup snapshot`,
+      'public',
+      tenantId
+    );
     res.json(snapshot);
   });
 

@@ -266,16 +266,43 @@ export interface ApiKeyRecord {
   role: RbacRole;
   label: string;
   tenant_id: string;
+  scopes: string[];
+  expires_at: string | null;
+  last_used_at: string | null;
   active: boolean;
   created_at: string;
 }
 
-export function issueApiKey(role: RbacRole, label: string, tenantId: string = 'default'): {
+function normalizeScopes(scopes?: string[]): string[] {
+  if (!Array.isArray(scopes) || scopes.length === 0) return ['*'];
+  const cleaned = scopes
+    .map((s) => sanitizeUntrustedText(String(s || ''), 64))
+    .filter((s) => /^[a-z0-9_:*.-]+$/i.test(s));
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)).slice(0, 32) : ['*'];
+}
+
+export function hasApiKeyScope(scopes: string[] | undefined, requiredScope: string): boolean {
+  if (!scopes || scopes.length === 0) return true;
+  if (scopes.includes('*')) return true;
+  if (scopes.includes(requiredScope)) return true;
+  const [reqNamespace] = requiredScope.split(':');
+  if (reqNamespace && scopes.includes(`${reqNamespace}:*`)) return true;
+  return false;
+}
+
+export function issueApiKey(
+  role: RbacRole,
+  label: string,
+  tenantId: string = 'default',
+  options?: { expires_in_days?: number; scopes?: string[] }
+): {
   key_id: string;
   raw_key: string;
   role: RbacRole;
   label: string;
   tenant_id: string;
+  scopes: string[];
+  expires_at: string | null;
   created_at: string;
 } {
   const db = getDb();
@@ -284,28 +311,70 @@ export function issueApiKey(role: RbacRole, label: string, tenantId: string = 'd
   const keyHash = hashSecretWithSalt(rawKey);
   const createdAt = new Date().toISOString();
   const cleanTenant = sanitizeUntrustedText(tenantId, 64) || 'default';
+  const scopes = normalizeScopes(options?.scopes);
+  const expiresAt =
+    typeof options?.expires_in_days === 'number' &&
+    Number.isFinite(options.expires_in_days) &&
+    options.expires_in_days > 0
+      ? new Date(Date.now() + Math.min(3650, Math.floor(options.expires_in_days)) * 86_400_000).toISOString()
+      : null;
 
   db.prepare(
-    'INSERT INTO api_keys (key_id, key_hash, role, label, active, created_at, tenant_id) VALUES (?, ?, ?, ?, 1, ?, ?)'
-  ).run(keyId, keyHash, role, sanitizeUntrustedText(label, 80), createdAt, cleanTenant);
+    'INSERT INTO api_keys (key_id, key_hash, role, label, active, created_at, tenant_id, expires_at, scopes_json, last_used_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)'
+  ).run(
+    keyId,
+    keyHash,
+    role,
+    sanitizeUntrustedText(label, 80),
+    createdAt,
+    cleanTenant,
+    expiresAt,
+    JSON.stringify(scopes)
+  );
 
-  return { key_id: keyId, raw_key: rawKey, role, label, tenant_id: cleanTenant, created_at: createdAt };
+  return {
+    key_id: keyId,
+    raw_key: rawKey,
+    role,
+    label,
+    tenant_id: cleanTenant,
+    scopes,
+    expires_at: expiresAt,
+    created_at: createdAt,
+  };
+}
+
+function parseScopesJson(raw: string | null | undefined): string[] {
+  if (!raw) return ['*'];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed.map(String) : ['*'];
+  } catch {
+    return ['*'];
+  }
 }
 
 export function listApiKeys(tenantId?: string): ApiKeyRecord[] {
   const db = getDb();
   const rows = tenantId
     ? (db
-        .prepare('SELECT key_id, role, label, tenant_id, active, created_at FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC')
-        .all(tenantId) as Array<{ key_id: string; role: RbacRole; label: string; tenant_id: string; active: number; created_at: string }>)
+        .prepare(
+          'SELECT key_id, role, label, tenant_id, active, created_at, expires_at, scopes_json, last_used_at FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC'
+        )
+        .all(tenantId) as Array<any>)
     : (db
-        .prepare('SELECT key_id, role, label, tenant_id, active, created_at FROM api_keys ORDER BY created_at DESC')
-        .all() as Array<{ key_id: string; role: RbacRole; label: string; tenant_id: string; active: number; created_at: string }>);
+        .prepare(
+          'SELECT key_id, role, label, tenant_id, active, created_at, expires_at, scopes_json, last_used_at FROM api_keys ORDER BY created_at DESC'
+        )
+        .all() as Array<any>);
   return rows.map((r) => ({
     key_id: r.key_id,
     role: r.role,
     label: r.label,
     tenant_id: r.tenant_id || 'default',
+    scopes: parseScopesJson(r.scopes_json),
+    expires_at: r.expires_at || null,
+    last_used_at: r.last_used_at || null,
     active: r.active === 1,
     created_at: r.created_at,
   }));
@@ -321,35 +390,61 @@ export function revokeApiKey(keyId: string, tenantId?: string): boolean {
 
 export function verifyApiKeyCredential(rawKey: string): {
   valid: boolean;
+  expired?: boolean;
   role?: RbacRole;
   key_id?: string;
   tenant_id?: string;
+  scopes?: string[];
 } {
   const settings = getSettings();
   if (settings.api_key && constantTimeEqual(rawKey, settings.api_key)) {
-    return { valid: true, role: 'admin', key_id: 'env-master-key', tenant_id: 'default' };
+    return { valid: true, role: 'admin', key_id: 'env-master-key', tenant_id: 'default', scopes: ['*'] };
   }
 
   const db = getDb();
+  const isExpired = (exp: string | null | undefined) => {
+    if (!exp) return false;
+    const ms = Date.parse(exp);
+    return Number.isFinite(ms) && ms <= Date.now();
+  };
+
   const embeddedMatch = rawKey.match(/^iuin_(?:admin|operator|reviewer|node|readonly)_(key-[a-f0-9]+)_/);
   if (embeddedMatch) {
     const row = db
-      .prepare('SELECT key_id, key_hash, role, tenant_id, active FROM api_keys WHERE key_id = ?')
-      .get(embeddedMatch[1]) as
-      | { key_id: string; key_hash: string; role: RbacRole; tenant_id: string; active: number }
-      | undefined;
+      .prepare('SELECT key_id, key_hash, role, tenant_id, active, expires_at, scopes_json FROM api_keys WHERE key_id = ?')
+      .get(embeddedMatch[1]) as any;
     if (row && row.active === 1 && verifySaltedSecret(rawKey, row.key_hash)) {
-      return { valid: true, role: row.role, key_id: row.key_id, tenant_id: row.tenant_id || 'default' };
+      if (isExpired(row.expires_at)) {
+        return { valid: false, expired: true };
+      }
+      db.prepare('UPDATE api_keys SET last_used_at = ? WHERE key_id = ?').run(new Date().toISOString(), row.key_id);
+      return {
+        valid: true,
+        role: row.role,
+        key_id: row.key_id,
+        tenant_id: row.tenant_id || 'default',
+        scopes: parseScopesJson(row.scopes_json),
+      };
     }
     return { valid: false };
   }
 
   const rows = db
-    .prepare('SELECT key_id, key_hash, role, tenant_id FROM api_keys WHERE active = 1')
-    .all() as Array<{ key_id: string; key_hash: string; role: RbacRole; tenant_id: string }>;
+    .prepare('SELECT key_id, key_hash, role, tenant_id, expires_at, scopes_json FROM api_keys WHERE active = 1')
+    .all() as Array<any>;
   for (const row of rows) {
     if (verifySaltedSecret(rawKey, row.key_hash)) {
-      return { valid: true, role: row.role, key_id: row.key_id, tenant_id: row.tenant_id || 'default' };
+      if (isExpired(row.expires_at)) {
+        return { valid: false, expired: true };
+      }
+      db.prepare('UPDATE api_keys SET last_used_at = ? WHERE key_id = ?').run(new Date().toISOString(), row.key_id);
+      return {
+        valid: true,
+        role: row.role,
+        key_id: row.key_id,
+        tenant_id: row.tenant_id || 'default',
+        scopes: parseScopesJson(row.scopes_json),
+      };
     }
   }
   return { valid: false };
@@ -363,6 +458,7 @@ export interface AuthContext {
   org_id?: string;
   user_id?: string;
   auth_method?: 'api_key' | 'jwt' | 'local_dev';
+  scopes?: string[];
   jti?: string;
 }
 
@@ -398,7 +494,7 @@ export function extractRawToken(req: Request): string | undefined {
   return undefined;
 }
 
-export function rbacGuard(minRole?: RbacRole) {
+export function rbacGuard(minRole?: RbacRole, requiredScope?: string) {
   return (req: Request, res: Response, next: NextFunction) => {
     const settings = getSettings();
     const authRequired = isAuthRequired();
@@ -420,12 +516,15 @@ export function rbacGuard(minRole?: RbacRole) {
           org_id: claims.org_id,
           tenant_id: claims.tenant_id,
           auth_method: 'jwt',
+          scopes: ['*'],
           jti: claims.jti,
         };
       } else {
         const verified = verifyApiKeyCredential(rawToken);
         if (!verified.valid || !verified.role) {
-          return res.status(401).json({ detail: 'Invalid or revoked API key' });
+          return res.status(401).json({
+            detail: verified.expired ? 'API key has expired' : 'Invalid or revoked API key',
+          });
         }
         req.auth = {
           authenticated: true,
@@ -433,6 +532,7 @@ export function rbacGuard(minRole?: RbacRole) {
           actor_id: verified.key_id || 'api-user',
           tenant_id: verified.tenant_id || 'default',
           auth_method: 'api_key',
+          scopes: verified.scopes || ['*'],
         };
       }
     } else if (authRequired) {
@@ -452,12 +552,19 @@ export function rbacGuard(minRole?: RbacRole) {
         actor_id: 'local-dev-session',
         tenant_id: devTenant,
         auth_method: 'local_dev',
+        scopes: ['*'],
       };
     }
 
     if (minRole && ROLE_WEIGHT[req.auth.role] < ROLE_WEIGHT[minRole]) {
       return res.status(403).json({
         detail: `Insufficient role permission: requires '${minRole}', current role is '${req.auth.role}'`,
+      });
+    }
+
+    if (requiredScope && req.auth.auth_method === 'api_key' && !hasApiKeyScope(req.auth.scopes, requiredScope)) {
+      return res.status(403).json({
+        detail: `API key lacks required scope '${requiredScope}'`,
       });
     }
 

@@ -240,6 +240,19 @@ export class WorkerPool {
     return clean;
   }
 
+  getWorkerTenantId(workerId: string): string {
+    const row = getDb()
+      .prepare('SELECT data_json FROM workers WHERE worker_id = ?')
+      .get(workerId) as { data_json: string } | undefined;
+    if (!row) return 'default';
+    try {
+      const parsed = JSON.parse(row.data_json);
+      return typeof parsed.tenant_id === 'string' && parsed.tenant_id ? parsed.tenant_id : 'default';
+    } catch {
+      return 'default';
+    }
+  }
+
   register(params: {
     name: string;
     region?: string;
@@ -248,12 +261,14 @@ export class WorkerPool {
     has_gpu?: boolean;
     gpu_memory_gb?: number;
     execution_mode?: string;
+    tenant_id?: string;
   }): WorkerRecord & { worker_token?: string } {
     const wid = secureId('worker');
     const rawToken = `wkr_${crypto.randomBytes(20).toString('hex')}`;
     const tokenHash = hashSecretWithSalt(rawToken);
+    const tenantId = params.tenant_id || 'default';
 
-    const worker: WorkerRecord & { execution_mode: string; token_hash: string } = {
+    const worker: WorkerRecord & { execution_mode: string; token_hash: string; tenant_id: string } = {
       worker_id: wid,
       name: params.name,
       region: params.region || 'remote',
@@ -268,6 +283,7 @@ export class WorkerPool {
       last_heartbeat: new Date().toISOString(),
       execution_mode: params.execution_mode || 'remote_http_lease',
       token_hash: tokenHash,
+      tenant_id: tenantId,
     };
     this.saveWorker(worker);
     const reg = getNodeRegistry();
@@ -283,7 +299,7 @@ export class WorkerPool {
     });
     reg.connect('compute-pool-001', wid, 'schedules_worker');
     reg.connect(wid, 'final-outcome-001', 'returns_compute_result');
-    getAuditLog().record('worker-pool', 'WORKER_REGISTERED', wid, `Registered worker '${worker.name}' (${worker.region})`);
+    getAuditLog().record('worker-pool', 'WORKER_REGISTERED', wid, `Registered worker '${worker.name}' (${worker.region})`, 'public', tenantId);
     const clean = { ...worker } as any;
     delete clean.token_hash;
     clean.worker_token = rawToken;

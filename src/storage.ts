@@ -496,6 +496,88 @@ function runMigrations(db: DatabaseSync): void {
         ensureColumn(db, 'nli_verifications', 'scholarly_json', 'TEXT');
       },
     },
+    {
+      version: 10,
+      name: 'v1_1_rag_auth_critique_hardening',
+      run: (d) => {
+        ensureColumn(d, 'api_keys', 'expires_at', 'TEXT');
+        ensureColumn(d, 'api_keys', 'scopes_json', "TEXT NOT NULL DEFAULT '[\"*\"]'");
+        ensureColumn(d, 'api_keys', 'last_used_at', 'TEXT');
+
+        ensureColumn(d, 'knowledge_records', 'tenant_id', "TEXT NOT NULL DEFAULT 'default'");
+
+        d.exec(`
+          CREATE TABLE IF NOT EXISTS oidc_auth_states (
+            state TEXT PRIMARY KEY,
+            provider_id TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            code_verifier TEXT,
+            redirect_uri TEXT,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_oidc_states_exp ON oidc_auth_states(expires_at);
+
+          CREATE TABLE IF NOT EXISTS oidc_used_nonces (
+            nonce_key TEXT PRIMARY KEY,
+            expires_at TEXT NOT NULL,
+            used_at TEXT NOT NULL
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_knowledge_tenant ON knowledge_records(tenant_id, domain);
+
+          CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+            record_id UNINDEXED,
+            tenant_id UNINDEXED,
+            domain UNINDEXED,
+            title,
+            content,
+            claims_text,
+            tokenize='porter unicode61'
+          );
+
+          CREATE TABLE IF NOT EXISTS critique_sessions (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
+            title TEXT NOT NULL,
+            status TEXT NOT NULL,
+            current_round INTEGER NOT NULL DEFAULT 0,
+            final_consensus_score REAL NOT NULL DEFAULT 0.0,
+            data_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_critique_tenant ON critique_sessions(tenant_id, updated_at DESC);
+        `);
+
+        const existingKnowledge = d
+          .prepare('SELECT record_id, data_json FROM knowledge_records')
+          .all() as Array<{ record_id: string; data_json: string }>;
+        const updTenant = d.prepare('UPDATE knowledge_records SET tenant_id = ? WHERE record_id = ?');
+        const delFts = d.prepare('DELETE FROM knowledge_fts WHERE record_id = ?');
+        const insFts = d.prepare(
+          'INSERT INTO knowledge_fts (record_id, tenant_id, domain, title, content, claims_text) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        for (const row of existingKnowledge) {
+          try {
+            const parsed = JSON.parse(row.data_json);
+            const tid = String(parsed?.metadata?.tenant_id || 'default');
+            const domain = String(parsed?.domain || 'general');
+            const title = String(parsed?.title || '');
+            const content = String(parsed?.content || '');
+            const claimsText = Array.isArray(parsed?.claims)
+              ? parsed.claims.map((c: any) => String(c?.statement || '')).join(' ')
+              : '';
+            updTenant.run(tid, row.record_id);
+            delFts.run(row.record_id);
+            insFts.run(row.record_id, tid, domain, title, content, claimsText);
+          } catch {
+            // ignore malformed records during backfill
+          }
+        }
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -555,45 +637,94 @@ export function getStorageStatus() {
       plugin_executions: count('plugin_executions'),
       node_signing_keys: count('node_signing_keys'),
       retention_policies: count('retention_policies'),
+      critique_sessions: count('critique_sessions'),
       organizations: count('organizations'),
       users: count('users'),
     },
   };
 }
 
-export function exportDatabaseBackupSnapshot(): Record<string, any> {
+export function exportDatabaseBackupSnapshot(options?: {
+  tenant_id?: string;
+  scope?: 'tenant' | 'all';
+}): Record<string, any> {
   const db = getDb();
-  const dumpJsonTable = (table: string, col: string = 'data_json') => {
-    const rows = db.prepare(`SELECT ${col} as payload FROM ${table}`).all() as Array<{ payload: string }>;
+  const scope = options?.scope || (options?.tenant_id ? 'tenant' : 'all');
+  const tenantId = options?.tenant_id || 'default';
+  const tenantScoped = scope === 'tenant';
+
+  const dumpJsonTable = (table: string, col: string = 'data_json', hasTenant: boolean = true) => {
+    const rows =
+      tenantScoped && hasTenant
+        ? (db.prepare(`SELECT ${col} as payload FROM ${table} WHERE tenant_id = ?`).all(tenantId) as Array<{
+            payload: string;
+          }>)
+        : (db.prepare(`SELECT ${col} as payload FROM ${table}`).all() as Array<{ payload: string }>);
     return rows.map((r) => JSON.parse(r.payload));
   };
 
+  const queryRows = (sqlAll: string, sqlTenant: string, params: any[] = []) => {
+    return tenantScoped ? db.prepare(sqlTenant).all(tenantId, ...params) : db.prepare(sqlAll).all(...params);
+  };
+
+  const auditCount = tenantScoped
+    ? (db.prepare('SELECT COUNT(*) as c FROM audit_events WHERE tenant_id = ?').get(tenantId) as { c: number }).c
+    : (db.prepare('SELECT COUNT(*) as c FROM audit_events').get() as { c: number }).c;
+
+  const memoryEntries = tenantScoped
+    ? (db.prepare('SELECT data_json as payload FROM memory_entries WHERE owner_id = ?').all(tenantId) as Array<{
+        payload: string;
+      }>).map((r) => JSON.parse(r.payload))
+    : dumpJsonTable('memory_entries', 'data_json', false);
+
   return {
     exported_at: new Date().toISOString(),
-    schema_version: 7,
+    schema_version: 10,
     storage_engine: 'sqlite-wal',
-    tasks: dumpJsonTable('tasks', 'report_json'),
-    nodes: dumpJsonTable('nodes'),
-    connections: dumpJsonTable('connections'),
-    knowledge_records: dumpJsonTable('knowledge_records'),
-    evidence_records: dumpJsonTable('evidence_records'),
-    nli_verifications: db.prepare('SELECT * FROM nli_verifications ORDER BY created_at DESC LIMIT 500').all(),
-    nli_multi_verifications: db.prepare('SELECT * FROM nli_multi_verifications ORDER BY created_at DESC LIMIT 500').all(),
-    artifacts: db.prepare('SELECT * FROM artifacts ORDER BY created_at DESC LIMIT 500').all(),
-    reproducibility_records: dumpJsonTable('reproducibility_records'),
-    workflows: dumpJsonTable('workflows'),
-    memory_entries: dumpJsonTable('memory_entries'),
-    models: dumpJsonTable('models'),
-    model_telemetry: db.prepare('SELECT * FROM model_telemetry ORDER BY created_at DESC LIMIT 500').all(),
-    marketplace_listings: dumpJsonTable('marketplace_listings'),
-    worker_executions: dumpJsonTable('worker_executions'),
-    worker_dlq: dumpJsonTable('worker_dlq', 'payload_json'),
-    node_signing_keys: db
-      .prepare(
-        'SELECT key_id, node_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, version, expires_at, rotated_from_key_id, created_at, revoked_at FROM node_signing_keys ORDER BY created_at DESC'
-      )
-      .all(),
-    retention_policies: db.prepare('SELECT * FROM retention_policies ORDER BY updated_at DESC').all(),
-    audit_events_count: (db.prepare('SELECT COUNT(*) as c FROM audit_events').get() as { c: number }).c,
+    scope: tenantScoped ? 'tenant' : 'all',
+    tenant_id: tenantScoped ? tenantId : null,
+    tasks: dumpJsonTable('tasks', 'report_json', true),
+    nodes: dumpJsonTable('nodes', 'data_json', true),
+    connections: dumpJsonTable('connections', 'data_json', true),
+    knowledge_records: dumpJsonTable('knowledge_records', 'data_json', true),
+    evidence_records: tenantScoped ? [] : dumpJsonTable('evidence_records', 'data_json', false),
+    nli_verifications: queryRows(
+      'SELECT * FROM nli_verifications ORDER BY created_at DESC LIMIT 500',
+      'SELECT * FROM nli_verifications WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 500'
+    ),
+    nli_multi_verifications: queryRows(
+      'SELECT * FROM nli_multi_verifications ORDER BY created_at DESC LIMIT 500',
+      'SELECT * FROM nli_multi_verifications WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 500'
+    ),
+    artifacts: queryRows(
+      'SELECT * FROM artifacts ORDER BY created_at DESC LIMIT 500',
+      'SELECT * FROM artifacts WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 500'
+    ),
+    reproducibility_records: tenantScoped
+      ? (db
+          .prepare(
+            'SELECT r.data_json as payload FROM reproducibility_records r INNER JOIN tasks t ON r.task_id = t.task_id WHERE t.tenant_id = ?'
+          )
+          .all(tenantId) as Array<{ payload: string }>).map((r) => JSON.parse(r.payload))
+      : dumpJsonTable('reproducibility_records', 'data_json', false),
+    workflows: dumpJsonTable('workflows', 'data_json', true),
+    memory_entries: memoryEntries,
+    models: tenantScoped ? [] : dumpJsonTable('models', 'data_json', false),
+    model_telemetry: tenantScoped
+      ? []
+      : db.prepare('SELECT * FROM model_telemetry ORDER BY created_at DESC LIMIT 500').all(),
+    marketplace_listings: dumpJsonTable('marketplace_listings', 'data_json', true),
+    critique_sessions: dumpJsonTable('critique_sessions', 'data_json', true),
+    worker_executions: tenantScoped ? [] : dumpJsonTable('worker_executions', 'data_json', false),
+    worker_dlq: dumpJsonTable('worker_dlq', 'payload_json', true),
+    node_signing_keys: queryRows(
+      'SELECT key_id, node_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, version, expires_at, rotated_from_key_id, created_at, revoked_at FROM node_signing_keys ORDER BY created_at DESC',
+      'SELECT key_id, node_id, tenant_id, algorithm, public_key_pem, fingerprint_sha256, status, version, expires_at, rotated_from_key_id, created_at, revoked_at FROM node_signing_keys WHERE tenant_id = ? ORDER BY created_at DESC'
+    ),
+    retention_policies: queryRows(
+      'SELECT * FROM retention_policies ORDER BY updated_at DESC',
+      'SELECT * FROM retention_policies WHERE tenant_id = ? ORDER BY updated_at DESC'
+    ),
+    audit_events_count: auditCount,
   };
 }

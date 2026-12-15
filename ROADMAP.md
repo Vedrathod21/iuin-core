@@ -27,3 +27,8 @@
 | v1.0-B | `docker-compose.cluster.yml` MinIO S3 integration, `npm run verify:cluster` ops validation, & live CI cluster integration suite (`Postgres`, `Redis`, `Neo4j`, `MinIO`) | Implemented |
 | v1.0-C | Remote container WASM runner (`SANDBOX_RUNNER_URL`), Ed25519 Marketplace publisher signatures & SemVer checks, & Python UICP 0.2 / LangGraph worker bridge | Implemented |
 | v1.0-D | Live scholarly/DOI grounding connectors (`Crossref` & `arXiv` Atom feeds) integrated into NLI verification + Playwright E2E suite across all 15 Control Center UI views | Implemented |
+| v1.1-A | Security & Structural Hardening: strict CORS, API key TTL/scopes, 5-attempt/15m login lockout, DB-backed OIDC anti-replay, S3 path-traversal containment, hardened sandbox AST/regex scanner, & tenant isolation | Implemented |
+| v1.1-B | Dual-mode keyset cursor pagination (`X-Total-Count`, `X-Has-More`, `X-Next-Cursor`) across 9 endpoints + Hybrid SQLite FTS5 / PostgreSQL `tsvector` + Vector Cosine RRF RAG (`/v1/knowledge/hybrid`) | Implemented |
+| v1.2 | Autonomous Multi-Agent Cross-Critique Loops (`/v1/agents/critique` Proposer → Security, NLI & Adversarial Skeptic Critics → Refiner + human escalation gate & orchestrator integration) | Implemented |
+| v1.3 | Isolated Sandbox Sidecar microservice (`sandbox-runner/`), circuit-breaker + `X-Sandbox-Token` auth, Helm `NetworkPolicy` + sidecar manifests, startup dependency retries, strict `/ready`, & graceful `SIGTERM` shutdown | Implemented |
+

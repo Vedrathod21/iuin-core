@@ -31,6 +31,7 @@ import {
   listNodeEd25519Keys,
 } from '../uicpKeys.js';
 import { NodeType, NodeStatus } from '../types.js';
+import { applyPaginationResponse, parsePaginationQuery } from '../pagination.js';
 import { tenantIdOf } from './helpers.js';
 
 export function registerNodeAndUicpRoutes(app: Express): void {
@@ -49,17 +50,24 @@ export function registerNodeAndUicpRoutes(app: Express): void {
   });
 
   app.post('/v1/nodes', rbacGuard('operator'), (req: Request, res: Response) => {
-    const body = req.body || {};
-    if (!body.name) return res.status(400).json({ detail: 'Node name is required' });
-    const nodeType = body.node_type || NodeType.AI_MODEL;
-    if (!Object.values(NodeType).includes(nodeType)) {
-      return res.status(400).json({ detail: `Invalid node_type. Allowed: ${Object.values(NodeType).join(', ')}` });
+    const schema = z.object({
+      name: z.string().min(1).max(160),
+      node_type: z.nativeEnum(NodeType).optional(),
+      version: z.string().max(40).optional(),
+      description: z.string().max(2000).optional(),
+      capabilities: z.array(z.string().max(120)).max(50).optional(),
+      endpoints: z.record(z.string(), z.string()).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
     }
+    const body = parsed.data;
     res.json(
       getNodeRegistry().register(
         {
           name: body.name,
-          node_type: nodeType,
+          node_type: body.node_type || NodeType.AI_MODEL,
           version: body.version || '1.0.0',
           description: body.description || '',
           capabilities: body.capabilities || [],
@@ -168,8 +176,10 @@ export function registerNodeAndUicpRoutes(app: Express): void {
   });
 
   app.get('/v1/audit', rbacGuard('readonly'), async (req: Request, res: Response) => {
-    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
-    res.json(await getAuditLog().listAsync(limit, tenantIdOf(req)));
+    const pq = parsePaginationQuery(req, 50, 200);
+    const fetchLimit = pq.isExplicitPagination ? 500 : pq.limit;
+    const items = await getAuditLog().listAsync(fetchLimit, tenantIdOf(req));
+    res.json(applyPaginationResponse(res, req, items, 50, (e) => e.timestamp, (e) => e.event_id));
   });
 
   app.get('/v1/audit/verify', rbacGuard('readonly'), (req: Request, res: Response) => {
@@ -181,15 +191,22 @@ export function registerNodeAndUicpRoutes(app: Express): void {
   });
 
   app.post('/v1/connections', rbacGuard('operator'), (req: Request, res: Response) => {
-    const body = req.body || {};
-    if (!body.source_node_id || !body.target_node_id) {
-      return res.status(400).json({ detail: 'source_node_id and target_node_id are required' });
+    const schema = z.object({
+      source_node_id: z.string().min(1).max(120),
+      target_node_id: z.string().min(1).max(120),
+      relation_type: z.string().min(1).max(80).optional(),
+      permissions: z.array(z.string().max(80)).max(20).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
     }
+    const body = parsed.data;
     const conn = getNodeRegistry().connect(
       body.source_node_id,
       body.target_node_id,
       body.relation_type || 'collaborates_with',
-      Array.isArray(body.permissions) ? body.permissions : ['execute', 'submit_result', 'read_evidence']
+      body.permissions || ['execute', 'submit_result', 'read_evidence']
     );
     if (!conn) return res.status(404).json({ detail: 'Source or target node not found' });
     res.json(conn);

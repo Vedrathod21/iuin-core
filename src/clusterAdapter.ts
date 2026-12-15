@@ -11,6 +11,7 @@ import { getS3Status } from './s3.js';
 import { getNeo4jSync } from './neo4j.js';
 import { getEmbeddingProviderStatus } from './embeddings.js';
 import { getOtelStatus } from './otel.js';
+import { getSandboxRunnerStatus } from './sandbox.js';
 
 export interface BackendProbeResult {
   backend: 'postgresql_pgvector' | 'redis_queue' | 'neo4j_graph';
@@ -121,6 +122,7 @@ export async function getClusterStatusSnapshot() {
     s3_artifacts: getS3Status(),
     embedding_provider: getEmbeddingProviderStatus(),
     otel_exporter: getOtelStatus(),
+    sandbox_sidecar: getSandboxRunnerStatus(),
     region: process.env.MULTI_REGION_ID?.trim() || 'us-central1',
     deployment_stage: pgDriverActive || postgres.status === 'reachable' ? 'multi-backend-cluster' : 'single-node-sqlite-wal',
     multi_region_failover: {
@@ -156,6 +158,8 @@ export function getPostgresMigrationSql(): string | null {
     '005_evolution_e1_e2_e3.sql',
     '006_evolution_e4_e5.sql',
     '007_v1_hardening.sql',
+    '008_v1_scholarly_grounding.sql',
+    '009_v1_1_rag_hardening.sql',
   ]) {
     const p = path.join(migDir, extra);
     if (fs.existsSync(p)) {
