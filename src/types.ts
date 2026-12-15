@@ -115,6 +115,9 @@ export interface ModelResult {
   limitations: string[];
   raw_text?: string | null;
   latency_ms?: number | null;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  estimated_cost_usd?: number;
   error?: string | null;
 }
 
@@ -430,6 +433,9 @@ export interface TaskRequest {
   ingest_knowledge?: boolean;
   use_domains?: boolean;
   use_distributed?: boolean;
+  selection_strategy?: 'balanced' | 'quality' | 'latency' | 'cost';
+  async?: boolean;
+  preset_task_id?: string;
 }
 
 export interface TaskResponse {
@@ -581,5 +587,8 @@ export interface AuditEvent {
   detail: string;
   classification: string;
   timestamp: string;
+  prev_hash?: string;
+  event_hash?: string;
 }
+
 

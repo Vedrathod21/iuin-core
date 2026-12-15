@@ -16,7 +16,7 @@ const REDIS_CHANNEL = 'iuin:events';
 
 class IUINEventBus extends EventEmitter {
   private recent: IUINStreamEvent[] = [];
-  private readonly maxRecent = 100;
+  private readonly maxRecent = 250;
   private readonly instanceId = secureId('inst');
   private pubClient: Redis | null = null;
   private subClient: Redis | null = null;

@@ -48,6 +48,7 @@ export class PostgresStorageAdapter {
           '002_runtime_cluster_tables.sql',
           '003_auth_tenants_dlq_sandbox.sql',
           '004_neural_rag_s3_neo4j.sql',
+          '005_evolution_e1_e2_e3.sql',
         ]) {
           const full = path.join(migDir, file);
           if (fs.existsSync(full)) {
@@ -279,8 +280,8 @@ export class PostgresStorageAdapter {
   async insertAuditEvent(evt: AuditEvent, tenantId: string = 'default'): Promise<void> {
     if (!this.isActive() || !this.pool) return;
     await this.pool.query(
-      `INSERT INTO audit_events (event_id, tenant_id, actor_id, action, resource_type, resource_id, event_data, data_json, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::timestamptz)
+      `INSERT INTO audit_events (event_id, tenant_id, actor_id, action, resource_type, resource_id, event_data, data_json, prev_hash, event_hash, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11::timestamptz)
        ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING`,
       [
         evt.event_id,
@@ -291,6 +292,8 @@ export class PostgresStorageAdapter {
         evt.target_id,
         JSON.stringify({ detail: evt.detail, classification: evt.classification }),
         JSON.stringify(evt),
+        evt.prev_hash || null,
+        evt.event_hash || null,
         evt.timestamp,
       ]
     );
@@ -626,6 +629,43 @@ export class PostgresStorageAdapter {
         art.local_path || null,
         JSON.stringify(art.metadata || {}),
         art.created_at,
+      ]
+    );
+  }
+
+  async insertModelTelemetry(rec: {
+    telemetry_id: string;
+    model_id: string;
+    node_id: string;
+    task_id?: string | null;
+    provider: string;
+    latency_ms: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    estimated_cost_usd: number;
+    success: boolean;
+    error?: string | null;
+    created_at: string;
+  }): Promise<void> {
+    if (!this.isActive() || !this.pool) return;
+    await this.pool.query(
+      `INSERT INTO model_telemetry
+        (telemetry_id, model_id, node_id, task_id, provider, latency_ms, prompt_tokens, completion_tokens, estimated_cost_usd, success, error, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz)
+       ON CONFLICT (telemetry_id) DO NOTHING`,
+      [
+        rec.telemetry_id,
+        rec.model_id,
+        rec.node_id,
+        rec.task_id || null,
+        rec.provider,
+        rec.latency_ms,
+        rec.prompt_tokens,
+        rec.completion_tokens,
+        rec.estimated_cost_usd,
+        rec.success,
+        rec.error || null,
+        rec.created_at,
       ]
     );
   }

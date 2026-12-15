@@ -1,6 +1,7 @@
 import { SubtaskInfo, NodeType } from './types.js';
 import { secureId, detectPromptInjection, sanitizeUntrustedText } from './security.js';
 import { getAuditLog, getNodeRegistry } from './registry.js';
+import { getToolRegistry } from './tools.js';
 
 export interface AgentResult {
   agent_id: string;
@@ -391,6 +392,170 @@ export class AgentRouter {
   async delegate(fromAgentId: string, toAgentId: string, task: Record<string, any>): Promise<AgentResult> {
     getAuditLog().record(fromAgentId, 'AGENT_DELEGATED', toAgentId, `Delegated subtask '${task.title || 'subtask'}'`);
     return this.runAgent(toAgentId, task);
+  }
+
+  async executeWithTools(
+    agentId: string,
+    task: Record<string, any>,
+    toolCalls: Array<{ tool_id: string; input?: Record<string, any> }> = [],
+    opts?: { tenantId?: string }
+  ): Promise<{
+    agent_id: string;
+    agent_result: AgentResult;
+    tool_results: Array<{ tool_id: string; status: string; latency_ms: number; output: Record<string, any> }>;
+    human_gate_required: boolean;
+  }> {
+    const agent = this.agents.get(agentId);
+    if (!agent) {
+      const err = new Error(`Agent not found: ${agentId}`);
+      (err as any).statusCode = 404;
+      throw err;
+    }
+    if (agent.status === 'suspended') {
+      const err = new Error(`Agent '${agentId}' is suspended`);
+      (err as any).statusCode = 403;
+      throw err;
+    }
+
+    const tenantId = opts?.tenantId || 'default';
+    const toolReg = getToolRegistry();
+    const toolResults: Array<{ tool_id: string; status: string; latency_ms: number; output: Record<string, any> }> = [];
+
+    for (const call of toolCalls.slice(0, 10)) {
+      if (!agent.allowed_tools.includes(call.tool_id)) {
+        getAuditLog().record(
+          agent.agent_id,
+          'AGENT_TOOL_DENIED',
+          call.tool_id,
+          `Blocked unauthorized tool '${call.tool_id}' for agent '${agent.agent_id}' (allowed: [${agent.allowed_tools.join(', ')}])`,
+          'public',
+          tenantId
+        );
+        const err = new Error(
+          `Tool permission denied: agent '${agent.agent_id}' cannot execute '${call.tool_id}' (allowed: [${agent.allowed_tools.join(', ')}])`
+        );
+        (err as any).statusCode = 403;
+        throw err;
+      }
+
+      const execRes = await toolReg.execute(call.tool_id, call.input || {}, agent.agent_id);
+      toolResults.push(execRes);
+    }
+
+    const agentResult = await agent.execute({
+      ...task,
+      tool_results: toolResults,
+    });
+    getAuditLog().record(
+      agent.agent_id,
+      'AGENT_TOOL_LOOP_COMPLETED',
+      String(task.title || 'task'),
+      `Completed with ${toolResults.length} authorized tool execution(s)`,
+      'public',
+      tenantId
+    );
+
+    return {
+      agent_id: agent.agent_id,
+      agent_result: agentResult,
+      tool_results: toolResults,
+      human_gate_required: agent.requires_human_gate,
+    };
+  }
+
+  async delegateChain(
+    steps: Array<{
+      agent_id: string;
+      task?: Record<string, any>;
+      tool_calls?: Array<{ tool_id: string; input?: Record<string, any> }>;
+    }>,
+    opts?: {
+      initial_task?: Record<string, any>;
+      approve_human_gates?: boolean;
+      tenantId?: string;
+    }
+  ): Promise<{
+    workflow_id: string;
+    status: 'completed' | 'awaiting_human_approval';
+    halted_at_agent_id?: string | null;
+    steps: Array<{
+      step_index: number;
+      agent_id: string;
+      agent_result: AgentResult;
+      tool_results: Array<{ tool_id: string; status: string; latency_ms: number; output: Record<string, any> }>;
+    }>;
+    final_output: Record<string, any> | null;
+  }> {
+    const workflowId = secureId('agchain');
+    const tenantId = opts?.tenantId || 'default';
+    const completedSteps: Array<{
+      step_index: number;
+      agent_id: string;
+      agent_result: AgentResult;
+      tool_results: Array<{ tool_id: string; status: string; latency_ms: number; output: Record<string, any> }>;
+    }> = [];
+    let priorOutput: Record<string, any> | null = null;
+
+    for (let i = 0; i < Math.min(steps.length, 10); i++) {
+      const st = steps[i];
+      const agent = this.agents.get(st.agent_id);
+      if (!agent) {
+        const err = new Error(`Agent not found: ${st.agent_id}`);
+        (err as any).statusCode = 404;
+        throw err;
+      }
+
+      if (agent.requires_human_gate && opts?.approve_human_gates !== true) {
+        getAuditLog().record(
+          agent.agent_id,
+          'AGENT_CHAIN_HUMAN_GATE',
+          workflowId,
+          `Paused multi-agent chain at gated agent '${agent.agent_id}' pending human approval`,
+          'public',
+          tenantId
+        );
+        return {
+          workflow_id: workflowId,
+          status: 'awaiting_human_approval',
+          halted_at_agent_id: agent.agent_id,
+          steps: completedSteps,
+          final_output: priorOutput,
+        };
+      }
+
+      const stepTask = {
+        ...(opts?.initial_task || {}),
+        ...(st.task || {}),
+        ...(priorOutput ? { prior_step_output: priorOutput } : {}),
+      };
+      const res = await this.executeWithTools(st.agent_id, stepTask, st.tool_calls || [], { tenantId });
+      completedSteps.push({
+        step_index: i + 1,
+        agent_id: st.agent_id,
+        agent_result: res.agent_result,
+        tool_results: res.tool_results,
+      });
+      priorOutput = res.agent_result.output;
+
+      if (i + 1 < steps.length) {
+        getAuditLog().record(
+          st.agent_id,
+          'AGENT_DELEGATED',
+          steps[i + 1].agent_id,
+          `Chained workflow ${workflowId} step ${i + 1} -> ${i + 2}`,
+          'public',
+          tenantId
+        );
+      }
+    }
+
+    return {
+      workflow_id: workflowId,
+      status: 'completed',
+      halted_at_agent_id: null,
+      steps: completedSteps,
+      final_output: priorOutput,
+    };
   }
 
   async runPlanning(task: { title?: string; question?: string; constraints?: string[] }): Promise<AgentResult> {

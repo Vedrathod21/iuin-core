@@ -18,3 +18,6 @@
 | Phase 20 | Control Center UI (10 integrated views including live SSE Developer & Cluster console) | Implemented |
 | Phase 21 | RBAC API Keys (`scrypt`), UICP HMAC-SHA256 signing, SSRF & prompt-injection guards | Implemented |
 | Phase 22 | Observability metrics (`/v1/metrics`), SSE `/v1/events/stream`, `x-trace-id`, JSON backup export | Implemented |
+| Stage E1 | Authoritative PostgreSQL async reads, `202` async task mode + `?task_id=` SSE stream, SHA-256 audit chain (`/v1/audit/verify`) | Implemented |
+| Stage E2 | Persistent `model_telemetry` (p50/p95 latency, tokens, USD cost) & `selection_strategy` + fallback routing | Implemented |
+| Stage E3 | Agent `execute-with-tools` RBAC enforcement, human-gated `delegateChain`, & `node:vm` / `STRICT_WASM_SANDBOX` hardening | Implemented |

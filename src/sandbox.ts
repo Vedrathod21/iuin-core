@@ -28,6 +28,10 @@ const DISALLOWED_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'dynamic_function_ctor', regex: /\bnew\s+Function\b|\bFunction\s*\(/i },
   { label: 'prototype_escape', regex: /\.\s*constructor\s*\(|\[\s*['"`]constructor['"`]\s*\]|__proto__/i },
   { label: 'network_fetch', regex: /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b/i },
+  { label: 'reflect_proxy_access', regex: /\b(?:Reflect|Proxy)\b/ },
+  { label: 'wasm_in_js_disallowed', regex: /\bWebAssembly\b/ },
+  { label: 'shared_memory_disallowed', regex: /\b(?:SharedArrayBuffer|Atomics|WeakRef|FinalizationRegistry)\b/ },
+  { label: 'timer_access', regex: /\b(?:setTimeout|setInterval|setImmediate|queueMicrotask)\b/ },
 ];
 
 export function validatePluginSource(code: string): StaticScanResult {
@@ -163,6 +167,7 @@ const { parentPort, workerData } = require('worker_threads');
 
 const ISOLATED_JS_WORKER_CODE = `
 const { parentPort, workerData } = require('worker_threads');
+const vm = require('node:vm');
 (async () => {
   const logs = [];
   const safeConsole = Object.freeze({
@@ -171,33 +176,20 @@ const { parentPort, workerData } = require('worker_threads');
     error: (...a) => logs.push('[error] ' + a.map(String).join(' ')),
   });
   try {
-    const wrapped = "'use strict';\\nreturn (async function(input, console) {\\n" + workerData.code + "\\n});";
-    const factory = new Function(
-      'process',
-      'globalThis',
-      'global',
-      'require',
-      'fetch',
-      'XMLHttpRequest',
-      'WebSocket',
-      'setTimeout',
-      'setInterval',
-      wrapped
-    );
-    const pluginFn = factory(
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined
-    );
     const frozenInput = Object.freeze(JSON.parse(JSON.stringify(workerData.input || {})));
-    const output = await pluginFn(frozenInput, safeConsole);
-    parentPort.postMessage({ ok: true, output: output === undefined ? null : output, logs });
+    const sandboxGlobals = Object.create(null);
+    sandboxGlobals.input = frozenInput;
+    sandboxGlobals.console = safeConsole;
+    const context = vm.createContext(sandboxGlobals, {
+      name: 'iuin-isolated-plugin',
+      codeGeneration: { strings: false, wasm: false },
+    });
+    const timeoutMs = Math.max(50, Math.min(5000, Number(workerData.timeoutMs) || 1000));
+    const wrapped = "'use strict';\\n(async function(input, console) {\\n" + workerData.code + "\\n})(input, console);";
+    const script = new vm.Script(wrapped, { filename: 'marketplace-plugin.vm.js' });
+    const output = await script.runInContext(context, { timeout: timeoutMs });
+    const cloned = output === undefined ? null : JSON.parse(JSON.stringify(output));
+    parentPort.postMessage({ ok: true, output: cloned, logs });
   } catch (err) {
     parentPort.postMessage({ ok: false, error: err && err.message ? err.message : String(err), logs });
   }
@@ -396,6 +388,7 @@ export class PluginSandbox {
     listing_id?: string;
     tenant_id?: string;
     actor_id?: string;
+    strict_wasm_only?: boolean;
   }): Promise<SandboxExecutionResult> {
     const execId = secureId('sbx');
     const listingId = params.listing_id || 'direct-js';
@@ -403,6 +396,30 @@ export class PluginSandbox {
     const actorId = params.actor_id || 'sandbox-caller';
     const timeoutMs = Math.max(50, Math.min(5000, params.timeout_ms ?? 1000));
     const maxMemoryMb = Math.max(16, Math.min(64, params.max_memory_mb ?? 32));
+
+    const strictWasm = params.strict_wasm_only ?? process.env.STRICT_WASM_SANDBOX === 'true';
+    if (strictWasm) {
+      const err = 'STRICT_WASM_SANDBOX policy enabled: only WebAssembly (wasm) plugins are permitted';
+      recordPluginExecution({
+        exec_id: execId,
+        listing_id: listingId,
+        tenant_id: tenantId,
+        actor_id: actorId,
+        sandbox_mode: 'isolated_js',
+        status: 'blocked',
+        duration_ms: 0,
+        error: err,
+      });
+      return {
+        exec_id: execId,
+        sandbox_mode: 'isolated_js',
+        status: 'blocked',
+        output: null,
+        logs: [],
+        duration_ms: 0,
+        error: err,
+      };
+    }
 
     const scan = validatePluginSource(params.code);
     if (!scan.clean) {
@@ -433,6 +450,7 @@ export class PluginSandbox {
       {
         code: params.code,
         input: params.input || {},
+        timeoutMs,
       },
       timeoutMs,
       maxMemoryMb

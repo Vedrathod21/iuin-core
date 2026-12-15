@@ -104,6 +104,11 @@ function parseModelResponse(nodeId: string, modelName: string, text: string, lat
   };
 }
 
+function estimateTokenCount(text: string): number {
+  const chars = (text || '').trim().length;
+  return chars > 0 ? Math.max(1, Math.ceil(chars / 4)) : 0;
+}
+
 export async function executeModel(
   nodeId: string,
   modelName: string,
@@ -117,6 +122,7 @@ export async function executeModel(
     executionMode?: 'gemini' | 'mock' | 'external';
     professions?: string[];
     availableResources?: string;
+    taskId?: string;
   }
 ): Promise<ModelResult> {
   const settings = getSettings();
@@ -127,6 +133,7 @@ export async function executeModel(
   const safeTitle = sanitizeUntrustedText(title, 300);
   const safeQuestion = sanitizeUntrustedText(question, 4000);
   const safeContext = context ? sanitizeUntrustedText(context, 4000) : undefined;
+  const promptTokens = estimateTokenCount(`${safeTitle}\n${safeQuestion}\n${safeContext || ''}\n${constraints.join('\n')}`);
 
   if (mode === 'gemini') {
     const res = await executeModelWithGemini({
@@ -139,7 +146,18 @@ export async function executeModel(
       professions: options?.professions,
       availableResources: options?.availableResources,
     });
-    hub.recordOutcome(nodeId, res.status === 'completed', res.latency_ms ?? 100);
+    const completionTokens = estimateTokenCount(
+      [...(res.findings || []), ...(res.risks || []), ...(res.recommendations || []), res.raw_text || ''].join('\n')
+    );
+    const tel = hub.recordOutcome(nodeId, res.status === 'completed', res.latency_ms ?? 100, {
+      taskId: options?.taskId,
+      promptTokens,
+      completionTokens,
+      error: res.error || null,
+    });
+    res.prompt_tokens = promptTokens;
+    res.completion_tokens = completionTokens;
+    res.estimated_cost_usd = tel?.estimated_cost_usd ?? 0;
     return res;
   }
 
@@ -147,7 +165,14 @@ export async function executeModel(
     await new Promise((resolve) => setTimeout(resolve, 25));
     const data = MOCK_RESPONSES[nodeId] || MOCK_RESPONSES['model-a'];
     const latency = Date.now() - startTime;
-    hub.recordOutcome(nodeId, true, latency);
+    const completionTokens = estimateTokenCount(
+      [...data.findings, ...data.risks, ...data.recommendations, ...data.limitations].join('\n')
+    );
+    const tel = hub.recordOutcome(nodeId, true, latency, {
+      taskId: options?.taskId,
+      promptTokens,
+      completionTokens,
+    });
     return {
       node_id: nodeId,
       model_name: `${modelName} (Deterministic Prototype)`,
@@ -158,6 +183,9 @@ export async function executeModel(
       limitations: [...data.limitations],
       raw_text: `[PROTOTYPE] Analysis of: ${safeTitle}`,
       latency_ms: latency,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      estimated_cost_usd: tel?.estimated_cost_usd ?? 0,
     };
   }
 
@@ -175,7 +203,12 @@ export async function executeModel(
       error: `Blocked external endpoint URL: ${urlCheck.reason}`,
       latency_ms: Date.now() - startTime,
     };
-    hub.recordOutcome(nodeId, false, errRes.latency_ms ?? 0);
+    hub.recordOutcome(nodeId, false, errRes.latency_ms ?? 0, {
+      taskId: options?.taskId,
+      promptTokens,
+      completionTokens: 0,
+      error: errRes.error,
+    });
     return errRes;
   }
 
@@ -221,11 +254,27 @@ export async function executeModel(
     const json = (await res.json()) as any;
     const text = json.choices?.[0]?.message?.content || '';
     const latency = Date.now() - startTime;
-    hub.recordOutcome(nodeId, true, latency);
-    return parseModelResponse(nodeId, modelName, text, latency);
+    const realPromptTokens = Number(json.usage?.prompt_tokens || promptTokens);
+    const realCompletionTokens = Number(json.usage?.completion_tokens || estimateTokenCount(text));
+    const tel = hub.recordOutcome(nodeId, true, latency, {
+      taskId: options?.taskId,
+      promptTokens: realPromptTokens,
+      completionTokens: realCompletionTokens,
+    });
+    const parsed = parseModelResponse(nodeId, modelName, text, latency);
+    parsed.prompt_tokens = realPromptTokens;
+    parsed.completion_tokens = realCompletionTokens;
+    parsed.estimated_cost_usd = tel?.estimated_cost_usd ?? 0;
+    return parsed;
   } catch (err: any) {
     const latency = Date.now() - startTime;
-    hub.recordOutcome(nodeId, false, latency);
+    const errMsg = err.message || String(err);
+    hub.recordOutcome(nodeId, false, latency, {
+      taskId: options?.taskId,
+      promptTokens,
+      completionTokens: 0,
+      error: errMsg,
+    });
     return {
       node_id: nodeId,
       model_name: modelName,
@@ -234,7 +283,7 @@ export async function executeModel(
       risks: [],
       recommendations: [],
       limitations: [],
-      error: err.message || String(err),
+      error: errMsg,
       latency_ms: latency,
     };
   }

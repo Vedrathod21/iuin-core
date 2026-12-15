@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 — Stages E1, E2 & E3 Evolution
+- **Stage E1 (Persistence, Async Tasks & Tamper-Evident Audit)**: Made PostgreSQL authoritative for async repository reads when active (`src/repositories.ts`), added asynchronous `POST /v1/tasks` (`async: true` -> `202 Accepted`) with live `task.progress` SSE streaming (`?task_id=` filter on `/v1/events/stream`), and implemented SHA-256 hash-chained `audit_events` with integrity verification (`GET /v1/audit/verify`).
+- **Stage E2 (Model Telemetry & Strategy Routing)**: Added persistent `model_telemetry` ledger (`database/migrations/005_evolution_e1_e2_e3.sql`), token/cost estimation (`src/adapters.ts`, `src/modelHub.ts`), `GET /v1/models/telemetry` + `GET /v1/models/:model_id/telemetry` (p50/p95 latency, tokens, USD spend), and `selection_strategy` (`balanced`, `quality`, `latency`, `cost`) + fallback routing on collaborative tasks.
+- **Stage E3 (Agent Tool Loops & Hardened VM Sandbox)**: Added permission-enforced `executeWithTools` (`POST /v1/agents/:agent_id/execute-with-tools`) and human-gated multi-agent `delegateChain` (`POST /v1/agents/workflow`), plus `node:vm` null-prototype context isolation (`codeGeneration: { strings: false, wasm: false }`) and `STRICT_WASM_SANDBOX` enforcement in `src/sandbox.ts`.
+
 ## 1.0.0 — Phases 8–22 Autonomous Evolution & UAMIE v1.0
 - **Phase 8**: Added SQLite WAL persistence (`src/storage.ts`), schema migrations, Helmet security headers, rate limiting, Zod payload validation, Node 22 multi-stage `Dockerfile` + `docker-compose.yml`, and Vitest/Supertest suite.
 - **Phase 9**: Added Universal AI Model Hub (`src/modelHub.ts`) with health tracking, latency/cost/quality selection, and `/v1/models/:id/benchmark`.

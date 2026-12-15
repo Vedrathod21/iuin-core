@@ -1,9 +1,25 @@
 import { getDb } from './storage.js';
+import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { secureId, validateSafeHttpUrl, validateSafeHttpUrlWithDns, safeFetchExternal } from './security.js';
 import { getAuditLog, getNodeRegistry } from './registry.js';
 import { NodeType, NodeStatus } from './types.js';
+
+export interface ModelTelemetryEntry {
+  telemetry_id: string;
+  model_id: string;
+  node_id: string;
+  task_id: string | null;
+  provider: string;
+  latency_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_usd: number;
+  success: boolean;
+  error: string | null;
+  created_at: string;
+}
 
 export type ModelProviderType = 'gemini' | 'openai_compatible' | 'ollama' | 'mock';
 export type SelectionStrategy = 'balanced' | 'quality' | 'latency' | 'cost';
@@ -203,21 +219,142 @@ export class UniversalModelHub {
     return entry;
   }
 
-  recordOutcome(nodeOrModelId: string, success: boolean, latencyMs: number) {
+  recordOutcome(
+    nodeOrModelId: string,
+    success: boolean,
+    latencyMs: number,
+    meta?: {
+      taskId?: string | null;
+      promptTokens?: number;
+      completionTokens?: number;
+      error?: string | null;
+    }
+  ): ModelTelemetryEntry | null {
     const models = this.list();
     const target = models.find((m) => m.model_id === nodeOrModelId || m.node_id === nodeOrModelId);
-    if (!target) return;
+    if (!target) return null;
 
+    const cleanLatency = Math.max(0, Math.round(latencyMs));
     if (success) {
       target.success_count += 1;
-      target.avg_latency_ms = Math.round(target.avg_latency_ms * 0.7 + latencyMs * 0.3);
+      target.avg_latency_ms = Math.round(target.avg_latency_ms * 0.7 + cleanLatency * 0.3);
       target.health_status = 'healthy';
     } else {
       target.failure_count += 1;
       target.health_status = target.failure_count >= 3 ? 'offline' : 'degraded';
     }
-    target.last_checked_at = new Date().toISOString();
+    const now = new Date().toISOString();
+    target.last_checked_at = now;
     this.save(target);
+
+    const promptTokens = Math.max(0, Math.round(meta?.promptTokens ?? 0));
+    const completionTokens = Math.max(0, Math.round(meta?.completionTokens ?? 0));
+    const totalTokens = promptTokens + completionTokens;
+    const costUsd = Math.round(((totalTokens / 1000) * target.cost_per_1k_tokens) * 1000000) / 1000000;
+
+    const rec: ModelTelemetryEntry = {
+      telemetry_id: secureId('tel'),
+      model_id: target.model_id,
+      node_id: target.node_id,
+      task_id: meta?.taskId || null,
+      provider: target.provider,
+      latency_ms: cleanLatency,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      estimated_cost_usd: costUsd,
+      success,
+      error: meta?.error || null,
+      created_at: now,
+    };
+
+    getDb()
+      .prepare(
+        `INSERT INTO model_telemetry
+          (telemetry_id, model_id, node_id, task_id, provider, latency_ms, prompt_tokens, completion_tokens, estimated_cost_usd, success, error, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        rec.telemetry_id,
+        rec.model_id,
+        rec.node_id,
+        rec.task_id,
+        rec.provider,
+        rec.latency_ms,
+        rec.prompt_tokens,
+        rec.completion_tokens,
+        rec.estimated_cost_usd,
+        rec.success ? 1 : 0,
+        rec.error,
+        rec.created_at
+      );
+
+    if (isPostgresActive()) {
+      getPostgresAdapter().insertModelTelemetry(rec).catch(() => {});
+    }
+
+    return rec;
+  }
+
+  getTelemetry(modelOrNodeId?: string, limit: number = 100): {
+    summary: {
+      total_runs: number;
+      success_rate: number;
+      p50_latency_ms: number;
+      p95_latency_ms: number;
+      total_prompt_tokens: number;
+      total_completion_tokens: number;
+      total_estimated_cost_usd: number;
+    };
+    entries: ModelTelemetryEntry[];
+  } {
+    const safeLimit = Math.max(1, Math.min(500, limit));
+    const db = getDb();
+    const rows = modelOrNodeId
+      ? (db
+          .prepare(
+            'SELECT * FROM model_telemetry WHERE model_id = ? OR node_id = ? ORDER BY created_at DESC LIMIT ?'
+          )
+          .all(modelOrNodeId, modelOrNodeId, safeLimit) as any[])
+      : (db
+          .prepare('SELECT * FROM model_telemetry ORDER BY created_at DESC LIMIT ?')
+          .all(safeLimit) as any[]);
+
+    const entries: ModelTelemetryEntry[] = rows.map((r) => ({
+      telemetry_id: r.telemetry_id,
+      model_id: r.model_id,
+      node_id: r.node_id,
+      task_id: r.task_id || null,
+      provider: r.provider,
+      latency_ms: Number(r.latency_ms || 0),
+      prompt_tokens: Number(r.prompt_tokens || 0),
+      completion_tokens: Number(r.completion_tokens || 0),
+      estimated_cost_usd: Number(r.estimated_cost_usd || 0),
+      success: Boolean(r.success),
+      error: r.error || null,
+      created_at: r.created_at,
+    }));
+
+    const total = entries.length;
+    const sortedLat = [...entries].map((e) => e.latency_ms).sort((a, b) => a - b);
+    const p50 = total > 0 ? sortedLat[Math.floor((total - 1) * 0.5)] : 0;
+    const p95 = total > 0 ? sortedLat[Math.floor((total - 1) * 0.95)] : 0;
+    const okCount = entries.filter((e) => e.success).length;
+    const totalPrompt = entries.reduce((s, e) => s + e.prompt_tokens, 0);
+    const totalCompletion = entries.reduce((s, e) => s + e.completion_tokens, 0);
+    const totalCost = Math.round(entries.reduce((s, e) => s + e.estimated_cost_usd, 0) * 1000000) / 1000000;
+
+    return {
+      summary: {
+        total_runs: total,
+        success_rate: total > 0 ? Math.round((okCount / total) * 1000) / 1000 : 1,
+        p50_latency_ms: p50,
+        p95_latency_ms: p95,
+        total_prompt_tokens: totalPrompt,
+        total_completion_tokens: totalCompletion,
+        total_estimated_cost_usd: totalCost,
+      },
+      entries,
+    };
   }
 
   selectModels(options: {

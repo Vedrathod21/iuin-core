@@ -78,7 +78,7 @@ export class DualNodeRepository implements INodeRepository {
     if (isPostgresActive()) {
       try {
         const pgNodes = await getPostgresAdapter().listNodes(filters?.tenant_id);
-        if (pgNodes.length > 0) return applyNodeFilters(pgNodes, filters);
+        return applyNodeFilters(pgNodes, filters);
       } catch {
         // fallback to SQLite
       }
@@ -99,7 +99,7 @@ export class DualNodeRepository implements INodeRepository {
     if (isPostgresActive()) {
       try {
         const pgNode = await getPostgresAdapter().getNode(nodeId, tenantId);
-        if (pgNode) return pgNode;
+        return pgNode ?? undefined;
       } catch {
         // fallback to SQLite
       }
@@ -141,14 +141,16 @@ export class DualNodeRepository implements INodeRepository {
 
   async listConnectionsAsync(nodeId?: string, tenantId?: string): Promise<NodeConnection[]> {
     let all: NodeConnection[] = [];
+    let pgAuthoritative = false;
     if (isPostgresActive()) {
       try {
         all = await getPostgresAdapter().listConnections(tenantId);
+        pgAuthoritative = true;
       } catch {
         all = [];
       }
     }
-    if (all.length === 0) {
+    if (!pgAuthoritative) {
       const db = getDb();
       const rows = tenantId
         ? (db
@@ -187,8 +189,7 @@ export class DualTaskRepository implements ITaskRepository {
     const safeLimit = Math.max(1, Math.min(200, limit));
     if (isPostgresActive()) {
       try {
-        const pgTasks = await getPostgresAdapter().listTasks(tenantId, safeLimit);
-        if (pgTasks.length > 0) return pgTasks;
+        return await getPostgresAdapter().listTasks(tenantId, safeLimit);
       } catch {
         // fallback to SQLite
       }
@@ -208,7 +209,7 @@ export class DualTaskRepository implements ITaskRepository {
     if (isPostgresActive()) {
       try {
         const pgTask = await getPostgresAdapter().getTask(taskId, tenantId);
-        if (pgTask) return pgTask;
+        return pgTask ?? undefined;
       } catch {
         // fallback to SQLite
       }
@@ -266,8 +267,7 @@ export class DualWorkflowRepository implements IWorkflowRepository {
   async listAsync(tenantId?: string): Promise<WorkflowRecord[]> {
     if (isPostgresActive()) {
       try {
-        const pgWfs = await getPostgresAdapter().listWorkflows<WorkflowRecord>(tenantId);
-        if (pgWfs.length > 0) return pgWfs;
+        return await getPostgresAdapter().listWorkflows<WorkflowRecord>(tenantId);
       } catch {
         // fallback
       }
@@ -285,7 +285,7 @@ export class DualWorkflowRepository implements IWorkflowRepository {
     if (isPostgresActive()) {
       try {
         const pgWf = await getPostgresAdapter().getWorkflow<WorkflowRecord>(workflowId, tenantId);
-        if (pgWf) return pgWf;
+        return pgWf ?? undefined;
       } catch {
         // fallback
       }
@@ -325,8 +325,7 @@ export class DualAuditRepository implements IAuditRepository {
     const safeLimit = Math.max(1, Math.min(500, limit));
     if (isPostgresActive()) {
       try {
-        const pgEvents = await getPostgresAdapter().listAuditEvents(tenantId, safeLimit);
-        if (pgEvents.length > 0) return pgEvents;
+        return await getPostgresAdapter().listAuditEvents(tenantId, safeLimit);
       } catch {
         // fallback
       }

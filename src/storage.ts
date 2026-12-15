@@ -376,6 +376,34 @@ function runMigrations(db: DatabaseSync): void {
         `);
       },
     },
+    {
+      version: 6,
+      name: 'evolution_e1_e2_audit_chain_and_model_telemetry',
+      run: (d) => {
+        ensureColumn(d, 'audit_events', 'prev_hash', 'TEXT');
+        ensureColumn(d, 'audit_events', 'event_hash', 'TEXT');
+        d.exec(`
+          CREATE INDEX IF NOT EXISTS idx_audit_event_hash ON audit_events(event_hash);
+
+          CREATE TABLE IF NOT EXISTS model_telemetry (
+            telemetry_id TEXT PRIMARY KEY,
+            model_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            task_id TEXT,
+            provider TEXT NOT NULL,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+            success INTEGER NOT NULL DEFAULT 1,
+            error TEXT,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_model_telemetry_model ON model_telemetry(model_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_model_telemetry_task ON model_telemetry(task_id);
+        `);
+      },
+    },
   ];
 
   const insertMig = db.prepare(
@@ -426,6 +454,7 @@ export function getStorageStatus() {
       workflows: count('workflows'),
       memory_entries: count('memory_entries'),
       models: count('models'),
+      model_telemetry: count('model_telemetry'),
       marketplace_listings: count('marketplace_listings'),
       worker_executions: count('worker_executions'),
       worker_dlq: count('worker_dlq'),
@@ -445,7 +474,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
 
   return {
     exported_at: new Date().toISOString(),
-    schema_version: 5,
+    schema_version: 6,
     storage_engine: 'sqlite-wal',
     tasks: dumpJsonTable('tasks', 'report_json'),
     nodes: dumpJsonTable('nodes'),
@@ -458,6 +487,7 @@ export function exportDatabaseBackupSnapshot(): Record<string, any> {
     workflows: dumpJsonTable('workflows'),
     memory_entries: dumpJsonTable('memory_entries'),
     models: dumpJsonTable('models'),
+    model_telemetry: db.prepare('SELECT * FROM model_telemetry ORDER BY created_at DESC LIMIT 500').all(),
     marketplace_listings: dumpJsonTable('marketplace_listings'),
     worker_executions: dumpJsonTable('worker_executions'),
     worker_dlq: dumpJsonTable('worker_dlq', 'payload_json'),

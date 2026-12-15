@@ -36,6 +36,7 @@ import { getToolRegistry } from './tools.js';
 import { getMemoryManager, MemoryScope } from './memory.js';
 import {
   runCollaborativeTask,
+  submitCollaborativeTaskAsync,
   listTasksAsync,
   getTask,
   getTaskAsync,
@@ -107,12 +108,17 @@ function buildOpenApiSpec(version: string) {
         post: { summary: 'Register AI model provider', responses: { '200': { description: 'Registered model' } } },
       },
       '/v1/models/select': { post: { summary: 'Select optimal models by quality/latency/cost strategy', responses: { '200': { description: 'Selected models' } } } },
+      '/v1/models/telemetry': { get: { summary: 'Inspect persistent model latency, token & USD cost telemetry', responses: { '200': { description: 'Telemetry summary & entries' } } } },
+      '/v1/models/{model_id}/telemetry': { get: { summary: 'Inspect model-specific latency & cost telemetry', responses: { '200': { description: 'Model telemetry' } } } },
       '/v1/models/{model_id}/benchmark': { post: { summary: 'Benchmark & probe model health', responses: { '200': { description: 'Benchmark result' } } } },
+      '/v1/audit/verify': { get: { summary: 'Verify cryptographic SHA-256 audit log chain integrity', responses: { '200': { description: 'Audit verification result' } } } },
       '/v1/agents': {
         get: { summary: 'List 10+ specialized agents', responses: { '200': { description: 'Agents' } } },
         post: { summary: 'Register custom specialized agent', responses: { '200': { description: 'Agent' } } },
       },
       '/v1/agents/{agent_id}/run': { post: { summary: 'Execute a specific agent with task payload', responses: { '200': { description: 'Agent output' } } } },
+      '/v1/agents/{agent_id}/execute-with-tools': { post: { summary: 'Run agent with allowed_tools policy enforcement', responses: { '200': { description: 'Agent & tool outputs' } } } },
+      '/v1/agents/workflow': { post: { summary: 'Execute multi-agent delegation chain with human-gate checks', responses: { '200': { description: 'Chain execution result' } } } },
       '/v1/workflows': {
         get: { summary: 'List autonomous DAG workflows', responses: { '200': { description: 'Workflows' } } },
         post: { summary: 'Create and start autonomous DAG workflow', responses: { '200': { description: 'Workflow' } } },
@@ -456,14 +462,22 @@ export function createApp() {
     res.flushHeaders?.();
 
     const bus = getEventBus();
+    const taskIdFilter =
+      typeof req.query.task_id === 'string' && req.query.task_id.trim()
+        ? req.query.task_id.trim()
+        : null;
     const hello = {
       type: 'connected',
       timestamp: new Date().toISOString(),
       recent_count: bus.getRecent(30).length,
+      filtered_task_id: taskIdFilter,
     };
     res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`);
 
     const onEvent = (evt: IUINStreamEvent) => {
+      if (taskIdFilter && evt.target_id !== taskIdFilter) {
+        return;
+      }
       if (!res.writableEnded) {
         res.write(`id: ${evt.event_id}\nevent: iuin_event\ndata: ${JSON.stringify(evt)}\n\n`);
       }
@@ -752,6 +766,8 @@ export function createApp() {
       .object({
         parallel: z.boolean().optional(),
         human_review: z.boolean().optional(),
+        async: z.boolean().optional(),
+        selection_strategy: z.enum(['balanced', 'quality', 'latency', 'cost']).optional(),
       })
       .optional(),
     context: z.string().max(5000).optional(),
@@ -762,6 +778,8 @@ export function createApp() {
     additional_requirements: z.string().max(3000).optional(),
     available_resources: z.string().max(3000).optional(),
     execution_mode: z.enum(['gemini', 'mock', 'external']).optional(),
+    selection_strategy: z.enum(['balanced', 'quality', 'latency', 'cost']).optional(),
+    async: z.boolean().optional(),
     enable_uamie: z.boolean().optional(),
     output_format: z.string().max(80).optional(),
     use_agents: z.boolean().optional(),
@@ -921,25 +939,51 @@ export function createApp() {
         : undefined);
     try {
       const idempotencyKey = (req.headers['idempotency-key'] as string | undefined) || body.idempotency_key || null;
+      const runAsync = body.async === true || body.execution_policy?.async === true;
+      const selectionStrategy = body.selection_strategy || body.execution_policy?.selection_strategy;
+      const taskRequest = {
+        title: body.title,
+        question: resolvedQuestion,
+        context: resolvedContext,
+        constraints: body.constraints || [],
+        professions: body.professions || [],
+        target_domains: body.target_domains || [],
+        target_departments: body.target_departments || [],
+        additional_requirements: body.additional_requirements,
+        available_resources: body.available_resources,
+        execution_mode: body.execution_mode,
+        selection_strategy: selectionStrategy,
+        async: runAsync,
+        enable_uamie: body.enable_uamie !== false,
+        output_format: body.output_format || 'structured_research_report',
+        use_agents: body.use_agents !== false,
+        ingest_knowledge: body.ingest_knowledge !== false,
+        use_domains: body.use_domains !== false,
+        use_distributed: body.use_distributed !== false,
+      };
+
+      if (runAsync) {
+        const accepted = await submitCollaborativeTaskAsync(taskRequest, idempotencyKey, tenantIdOf(req));
+        const isDoneReplay = accepted.deduplicated && accepted.report && accepted.report.status !== 'running';
+        return res.status(isDoneReplay ? 200 : 202).json({
+          task_id: accepted.task_id,
+          status: accepted.status,
+          deduplicated: accepted.deduplicated,
+          created_at: accepted.created_at,
+          links: {
+            self: `/api/v1/tasks/${accepted.task_id}`,
+            results: `/api/v1/tasks/${accepted.task_id}/results`,
+            events: `/api/v1/events/stream?task_id=${accepted.task_id}`,
+          },
+          message: isDoneReplay
+            ? 'Returned deduplicated task report for Idempotency-Key.'
+            : 'Collaborative task accepted for asynchronous execution. Stream live progress via links.events.',
+          ...(accepted.report ? { report: accepted.report } : {}),
+        });
+      }
+
       const { report, deduplicated } = await runCollaborativeTask(
-        {
-          title: body.title,
-          question: resolvedQuestion,
-          context: resolvedContext,
-          constraints: body.constraints || [],
-          professions: body.professions || [],
-          target_domains: body.target_domains || [],
-          target_departments: body.target_departments || [],
-          additional_requirements: body.additional_requirements,
-          available_resources: body.available_resources,
-          execution_mode: body.execution_mode,
-          enable_uamie: body.enable_uamie !== false,
-          output_format: body.output_format || 'structured_research_report',
-          use_agents: body.use_agents !== false,
-          ingest_knowledge: body.ingest_knowledge !== false,
-          use_domains: body.use_domains !== false,
-          use_distributed: body.use_distributed !== false,
-        },
+        taskRequest,
         idempotencyKey,
         tenantIdOf(req)
       );
@@ -1004,6 +1048,16 @@ export function createApp() {
       count: body.count,
     });
     res.json({ strategy: body.strategy || 'balanced', models: selected });
+  });
+
+  app.get('/v1/models/telemetry', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || '100'), 10) || 100));
+    res.json(getModelHub().getTelemetry(undefined, limit));
+  });
+
+  app.get('/v1/models/:model_id/telemetry', rbacGuard('readonly'), (req: Request, res: Response) => {
+    const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || '100'), 10) || 100));
+    res.json(getModelHub().getTelemetry(req.params.model_id, limit));
   });
 
   app.post('/v1/models/:model_id/benchmark', rbacGuard('operator'), async (req: Request, res: Response) => {
@@ -1155,6 +1209,10 @@ export function createApp() {
     res.json(await getAuditLog().listAsync(limit, tenantIdOf(req)));
   });
 
+  app.get('/v1/audit/verify', rbacGuard('readonly'), (req: Request, res: Response) => {
+    res.json(getAuditLog().verifyChain(tenantIdOf(req)));
+  });
+
   app.get('/v1/connections', rbacGuard('readonly'), (req: Request, res: Response) => {
     res.json(getNodeRegistry().listConnections(req.query.node_id as string | undefined));
   });
@@ -1298,6 +1356,75 @@ export function createApp() {
       res.json(await getAgentRouter().delegate(from_agent_id, to_agent_id, task || {}));
     } catch (err: any) {
       res.status(404).json({ detail: err.message });
+    }
+  });
+
+  app.post('/v1/agents/workflow', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      steps: z
+        .array(
+          z.object({
+            agent_id: z.string().min(1).max(120),
+            task: z.record(z.string(), z.any()).optional(),
+            tool_calls: z
+              .array(
+                z.object({
+                  tool_id: z.string().min(1).max(80),
+                  input: z.record(z.string(), z.any()).optional(),
+                })
+              )
+              .max(10)
+              .optional(),
+          })
+        )
+        .min(1)
+        .max(10),
+      initial_task: z.record(z.string(), z.any()).optional(),
+      approve_human_gates: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    try {
+      const result = await getAgentRouter().delegateChain(parsed.data.steps, {
+        initial_task: parsed.data.initial_task,
+        approve_human_gates: parsed.data.approve_human_gates,
+        tenantId: tenantIdOf(req),
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(err?.statusCode || 400).json({ detail: err?.message || String(err) });
+    }
+  });
+
+  app.post('/v1/agents/:agent_id/execute-with-tools', rbacGuard('operator'), async (req: Request, res: Response) => {
+    const schema = z.object({
+      task: z.record(z.string(), z.any()).optional(),
+      tool_calls: z
+        .array(
+          z.object({
+            tool_id: z.string().min(1).max(80),
+            input: z.record(z.string(), z.any()).optional(),
+          })
+        )
+        .max(10)
+        .optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ detail: parsed.error.issues.map((i) => i.message).join('; ') });
+    }
+    try {
+      const result = await getAgentRouter().executeWithTools(
+        req.params.agent_id,
+        parsed.data.task || req.body || {},
+        parsed.data.tool_calls || [],
+        { tenantId: tenantIdOf(req) }
+      );
+      res.json(result);
+    } catch (err: any) {
+      res.status(err?.statusCode || 400).json({ detail: err?.message || String(err) });
     }
   });
 

@@ -25,6 +25,7 @@ import { syncAllPlatformNodesAndConnections } from './nodeMesh.js';
 import { getMemoryManager } from './memory.js';
 import { getToolRegistry } from './tools.js';
 import { getEventBus } from './events.js';
+import { getModelHub } from './modelHub.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { runUamiePipeline } from './uamie.js';
@@ -164,15 +165,17 @@ export async function runCollaborativeTask(
   idempotencyKey?: string | null,
   tenantId: string = 'default'
 ): Promise<{ report: CombinedReport; deduplicated: boolean }> {
-  if (idempotencyKey) {
+  if (idempotencyKey && !request.preset_task_id) {
     const existing = await taskRepository.getByIdempotencyKeyAsync(idempotencyKey, tenantId);
     if (existing) {
       return { report: existing, deduplicated: true };
     }
   }
 
-  const taskId = secureId('task');
+  const taskId = request.preset_task_id || secureId('task');
   const createdAt = new Date().toISOString();
+  const eventBus = getEventBus();
+  eventBus.publish('task.progress', 'tool-uicp-001', taskId, `Task '${request.title}' started ingress validation`);
   const settings = getSettings();
   const nodeReg = getNodeRegistry();
   syncAllPlatformNodesAndConnections();
@@ -251,6 +254,7 @@ export async function runCollaborativeTask(
       ? `Sanitized suspicious prompt markers (${injectionScan.matches.join(', ')})`
       : `Cleared ingress boundaries (${securityRes.output?.action || 'ALLOW_WITH_LEAST_PRIVILEGE'})`
   );
+  eventBus.publish('task.progress', 'agent-security-001', taskId, 'Security screening cleared; planning subtasks');
 
   // ----- Phase 3 + 10: Planning + Specialized Agents + Memory RAG -----
   let agentPlan: AgentPlanSummary | null = null;
@@ -392,15 +396,46 @@ export async function runCollaborativeTask(
   }
 
   // ----- Phase 1 + Phase 6 + UAMIE in Parallel -----
-  const adapters = buildAdapters();
+  const hub = getModelHub();
+  const baseAdapters = buildAdapters();
+  const adapters = request.selection_strategy
+    ? hub.selectModels({ strategy: request.selection_strategy, count: 3 }).map((entry, idx) => {
+        const defaultAdapter = baseAdapters.find((b) => b.nodeId === entry.node_id) || baseAdapters[idx % baseAdapters.length];
+        return {
+          nodeId: entry.node_id,
+          modelName: entry.model_name,
+          baseUrl: entry.base_url || defaultAdapter.baseUrl,
+          apiKey: defaultAdapter.apiKey,
+          fallbackModelId: entry.fallback_model_id || null,
+        };
+      })
+    : baseAdapters.map((a) => {
+        const hubEntry = hub.list().find((m) => m.node_id === a.nodeId);
+        return { ...a, fallbackModelId: hubEntry?.fallback_model_id || null };
+      });
+
+  if (request.selection_strategy) {
+    logDecision(
+      'compute-pool-001',
+      'model_strategy_selection',
+      `Selected ${adapters.length} models using '${request.selection_strategy}' strategy: ${adapters.map((a) => a.nodeId).join(', ')}`
+    );
+  }
+  eventBus.publish(
+    'task.progress',
+    'compute-pool-001',
+    taskId,
+    `Executing ${adapters.length} independent models in parallel (${executionMode} mode)`
+  );
+
   let distributedExecution: Record<string, any> | null = null;
   let results: ModelResult[] = [];
   let uamieAnalysis: UAMIEAnalysis | null = null;
 
   const runModels = async (mode: 'gemini' | 'mock' | 'external'): Promise<ModelResult[]> => {
     return Promise.all(
-      adapters.map((a) =>
-        executeModel(
+      adapters.map(async (a) => {
+        const primary = await executeModel(
           a.nodeId,
           a.modelName,
           a.baseUrl,
@@ -413,9 +448,47 @@ export async function runCollaborativeTask(
             executionMode: mode,
             professions,
             availableResources: request.available_resources,
+            taskId,
           }
-        )
-      )
+        );
+        if (primary.status === 'failed' && a.fallbackModelId && mode !== 'mock') {
+          const fb = hub.get(a.fallbackModelId);
+          if (fb && fb.node_id !== a.nodeId) {
+            const fbAdapter = baseAdapters.find((b) => b.nodeId === fb.node_id);
+            const fbMode: 'gemini' | 'mock' | 'external' =
+              fb.provider === 'gemini' && isGeminiConfigured()
+                ? 'gemini'
+                : fb.provider === 'mock'
+                  ? 'mock'
+                  : mode;
+            const fbRes = await executeModel(
+              fb.node_id,
+              fb.model_name,
+              fb.base_url || fbAdapter?.baseUrl || '',
+              fbAdapter?.apiKey || '',
+              cleanTitle,
+              cleanQuestion,
+              cleanContext,
+              constraints,
+              {
+                executionMode: fbMode,
+                professions,
+                availableResources: request.available_resources,
+                taskId,
+              }
+            );
+            if (fbRes.status === 'completed') {
+              logDecision(
+                'compute-pool-001',
+                'model_fallback_routed',
+                `Primary ${a.nodeId} failed; recovered via fallback model ${fb.node_id}`
+              );
+              return fbRes;
+            }
+          }
+        }
+        return primary;
+      })
     );
   };
 
@@ -576,6 +649,12 @@ export async function runCollaborativeTask(
     `Computed semantic agreement score ${comparison.agreement_score}; ${comparison.common_findings.length} shared themes`
   );
   connectionsTraversed.add('research-node-001 -> verification-001');
+  eventBus.publish(
+    'task.progress',
+    'research-node-001',
+    taskId,
+    `Cross-model comparison complete (agreement=${comparison.agreement_score}); verifying claims`
+  );
 
   const verificationNotes = generateVerificationNotes(results);
   const executiveSummary = buildExecutiveSummary(cleanTitle, results, comparison);
@@ -903,8 +982,86 @@ export async function runCollaborativeTask(
   };
 
   await taskRepository.saveAsync(report, tenantId, idempotencyKey);
+  eventBus.publish(
+    'task.completed',
+    'final-outcome-001',
+    taskId,
+    `Collaborative task '${cleanTitle}' finished with status=${status} (${results.length} models)`
+  );
 
   return { report, deduplicated: false };
+}
+
+export async function submitCollaborativeTaskAsync(
+  request: TaskRequest,
+  idempotencyKey?: string | null,
+  tenantId: string = 'default'
+): Promise<{
+  task_id: string;
+  status: TaskStatus;
+  deduplicated: boolean;
+  created_at: string;
+  report?: CombinedReport;
+}> {
+  if (idempotencyKey) {
+    const existing = await taskRepository.getByIdempotencyKeyAsync(idempotencyKey, tenantId);
+    if (existing) {
+      return {
+        task_id: existing.task_id,
+        status: existing.status,
+        deduplicated: true,
+        created_at: existing.created_at,
+        report: existing,
+      };
+    }
+  }
+
+  const taskId = secureId('task');
+  const createdAt = new Date().toISOString();
+  const cleanTitle = sanitizeUntrustedText(request.title, 300);
+  const cleanQuestion = sanitizeUntrustedText(request.question, 6000);
+
+  const placeholder: CombinedReport = {
+    task_id: taskId,
+    title: cleanTitle,
+    question: cleanQuestion,
+    professions: request.professions || [],
+    target_domains: request.target_domains || [],
+    execution_mode: request.execution_mode || 'pending',
+    status: TaskStatus.RUNNING,
+    created_at: createdAt,
+    completed_at: '',
+    model_results: [],
+    comparison: null,
+    verification_notes: [],
+    executive_summary: 'Task accepted and running asynchronously across IUIN nodes.',
+    final_outcome: null,
+    limitations: [],
+    brand: 'Cloud Dynasty · IUIN',
+    domain_results: [],
+    marketplace_hints: [],
+    human_review_status: 'PENDING_EXECUTION',
+  };
+
+  await taskRepository.saveAsync(placeholder, tenantId, idempotencyKey);
+  getEventBus().publish('task.accepted', 'node-user-001', taskId, `Accepted async collaborative task '${cleanTitle}'`);
+
+  setImmediate(() => {
+    runCollaborativeTask({ ...request, preset_task_id: taskId }, idempotencyKey, tenantId).catch(async (err: any) => {
+      placeholder.status = TaskStatus.FAILED;
+      placeholder.completed_at = new Date().toISOString();
+      placeholder.executive_summary = `Async execution failed: ${err?.message || String(err)}`;
+      await taskRepository.saveAsync(placeholder, tenantId, idempotencyKey);
+      getEventBus().publish('task.failed', 'final-outcome-001', taskId, placeholder.executive_summary);
+    });
+  });
+
+  return {
+    task_id: taskId,
+    status: TaskStatus.RUNNING,
+    deduplicated: false,
+    created_at: createdAt,
+  };
 }
 
 export function finalizeTaskOutcomeFromVerification(

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import {
   NodeRecord,
   NodeStatus,
@@ -315,6 +316,21 @@ export const DEPARTMENT_ID_BY_NAME: Record<string, string> = Object.fromEntries(
   FIVE_DEPARTMENTS.map((d) => [d.name, d.department_id])
 );
 
+function computeAuditHash(prevHash: string, evt: AuditEvent, tenantId: string): string {
+  const canonical = [
+    prevHash,
+    evt.event_id,
+    evt.actor_node_id,
+    evt.action,
+    evt.target_id,
+    evt.detail,
+    evt.classification,
+    evt.timestamp,
+    tenantId,
+  ].join('|');
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
 export class AuditLog {
   record(
     actorNodeId: string,
@@ -324,6 +340,12 @@ export class AuditLog {
     classification: string = 'public',
     tenantId: string = 'default'
   ): AuditEvent {
+    const db = getDb();
+    const lastRow = db
+      .prepare('SELECT event_hash FROM audit_events WHERE event_hash IS NOT NULL ORDER BY id DESC LIMIT 1')
+      .get() as { event_hash?: string } | undefined;
+    const prevHash = lastRow?.event_hash || 'GENESIS';
+
     const evt: AuditEvent = {
       event_id: secureId('audit'),
       actor_node_id: actorNodeId,
@@ -332,16 +354,93 @@ export class AuditLog {
       detail,
       classification,
       timestamp: new Date().toISOString(),
+      prev_hash: prevHash,
     };
-    const db = getDb();
+    evt.event_hash = computeAuditHash(prevHash, evt, tenantId);
+
     db.prepare(
-      'INSERT INTO audit_events (event_id, data_json, timestamp, tenant_id) VALUES (?, ?, ?, ?)'
-    ).run(evt.event_id, JSON.stringify(evt), evt.timestamp, tenantId);
+      'INSERT INTO audit_events (event_id, data_json, timestamp, tenant_id, prev_hash, event_hash) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(evt.event_id, JSON.stringify(evt), evt.timestamp, tenantId, evt.prev_hash, evt.event_hash);
     if (isPostgresActive()) {
       getPostgresAdapter().insertAuditEvent(evt, tenantId).catch(() => {});
     }
     getEventBus().publish(`audit.${action.toLowerCase()}`, actorNodeId, targetId, detail);
     return evt;
+  }
+
+  verifyChain(tenantId?: string): {
+    valid: boolean;
+    checked_count: number;
+    head_hash: string | null;
+    broken_at_event_id?: string | null;
+    reason?: string;
+  } {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        'SELECT id, event_id, data_json, tenant_id, prev_hash, event_hash FROM audit_events ORDER BY id ASC'
+      )
+      .all() as Array<{
+      id: number;
+      event_id: string;
+      data_json: string;
+      tenant_id: string;
+      prev_hash: string | null;
+      event_hash: string | null;
+    }>;
+
+    let expectedPrev = 'GENESIS';
+    let checked = 0;
+    let headHash: string | null = null;
+
+    for (const r of rows) {
+      if (!r.event_hash) continue;
+      let parsed: AuditEvent;
+      try {
+        parsed = JSON.parse(r.data_json) as AuditEvent;
+      } catch {
+        return {
+          valid: false,
+          checked_count: checked,
+          head_hash: headHash,
+          broken_at_event_id: r.event_id,
+          reason: 'Malformed JSON payload in audit row',
+        };
+      }
+
+      if ((r.prev_hash || 'GENESIS') !== expectedPrev) {
+        return {
+          valid: false,
+          checked_count: checked,
+          head_hash: headHash,
+          broken_at_event_id: r.event_id,
+          reason: `Chain discontinuity: expected prev_hash=${expectedPrev}, got ${r.prev_hash}`,
+        };
+      }
+
+      const recomputed = computeAuditHash(r.prev_hash || 'GENESIS', parsed, r.tenant_id || 'default');
+      if (recomputed !== r.event_hash) {
+        return {
+          valid: false,
+          checked_count: checked,
+          head_hash: headHash,
+          broken_at_event_id: r.event_id,
+          reason: 'Payload digest mismatch: audit event tampered',
+        };
+      }
+
+      expectedPrev = r.event_hash;
+      if (!tenantId || r.tenant_id === tenantId || r.tenant_id === 'default') {
+        checked += 1;
+        headHash = r.event_hash;
+      }
+    }
+
+    return {
+      valid: true,
+      checked_count: checked,
+      head_hash: headHash,
+    };
   }
 
   list(limit: number = 100, tenantId?: string): AuditEvent[] {
