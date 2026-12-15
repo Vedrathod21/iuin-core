@@ -50,7 +50,57 @@ function makeEnvelope(
   };
 }
 
-export async function runCollaborativeTask(request: TaskRequest): Promise<CombinedReport> {
+const taskHistory = new Map<string, CombinedReport>();
+const idempotencyCache = new Map<string, CombinedReport>();
+
+export function listTasks(): Array<{
+  task_id: string;
+  title: string;
+  status: TaskStatus;
+  created_at: string;
+  completed_at: string;
+  agreement_score: number;
+  human_review_status: string;
+  models_count: number;
+  domains_count: number;
+}> {
+  return Array.from(taskHistory.values())
+    .reverse()
+    .map((r) => ({
+      task_id: r.task_id,
+      title: r.title,
+      status: r.status,
+      created_at: r.created_at,
+      completed_at: r.completed_at,
+      agreement_score: r.comparison?.agreement_score ?? 0,
+      human_review_status: r.human_review_status || 'UNVERIFIED',
+      models_count: r.model_results.length,
+      domains_count: r.domain_results.length,
+    }));
+}
+
+export function getTask(taskId: string): CombinedReport | undefined {
+  return taskHistory.get(taskId);
+}
+
+export function cancelTask(taskId: string): CombinedReport | null {
+  const report = taskHistory.get(taskId);
+  if (!report) return null;
+  report.status = TaskStatus.CANCELLED;
+  report.completed_at = new Date().toISOString();
+  getAuditLog().record('node-user-001', 'TASK_CANCELLED', taskId, `Task '${report.title}' cancelled`);
+  return report;
+}
+
+export async function runCollaborativeTask(
+  request: TaskRequest,
+  idempotencyKey?: string | null
+): Promise<{ report: CombinedReport; deduplicated: boolean }> {
+  if (idempotencyKey && idempotencyCache.has(idempotencyKey)) {
+    const existing = idempotencyCache.get(idempotencyKey)!;
+    return { report: existing, deduplicated: true };
+  }
+
   const taskId = generateShortId('task');
   const createdAt = new Date().toISOString();
   const settings = getSettings();
@@ -371,7 +421,7 @@ export async function runCollaborativeTask(request: TaskRequest): Promise<Combin
   }
   marketplaceHints.push(`Marketplace listings published: ${mkt.list().length}`);
 
-  return {
+  const report: CombinedReport = {
     task_id: taskId,
     title: request.title,
     status,
@@ -394,4 +444,11 @@ export async function runCollaborativeTask(request: TaskRequest): Promise<Combin
     reproducibility,
     human_review_status: 'PENDING_HUMAN_EXPERT_REVIEW',
   };
+
+  taskHistory.set(taskId, report);
+  if (idempotencyKey) {
+    idempotencyCache.set(idempotencyKey, report);
+  }
+
+  return { report, deduplicated: false };
 }

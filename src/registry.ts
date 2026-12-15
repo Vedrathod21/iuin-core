@@ -513,6 +513,31 @@ export class NodeRegistry {
     return node;
   }
 
+  updateStatus(nodeId: string, status: NodeStatus, actorId: string = 'system'): NodeRecord | null {
+    const node = this.nodes.get(nodeId);
+    if (!node) return null;
+    const prev = node.status;
+    node.status = status;
+    node.updated_at = new Date().toISOString();
+    getAuditLog().record(actorId, 'NODE_STATUS_UPDATED', nodeId, `Status changed from ${prev} to ${status}`);
+    return node;
+  }
+
+  remove(nodeId: string, actorId: string = 'system'): boolean {
+    const node = this.nodes.get(nodeId);
+    if (!node) return false;
+    node.status = NodeStatus.DELETED;
+    node.updated_at = new Date().toISOString();
+    for (const [cid, conn] of this.connections.entries()) {
+      if (conn.source_node_id === nodeId || conn.target_node_id === nodeId) {
+        this.connections.delete(cid);
+      }
+    }
+    this.nodes.delete(nodeId);
+    getAuditLog().record(actorId, 'NODE_REMOVED', nodeId, `Removed node '${node.name}'`);
+    return true;
+  }
+
   findByCapability(capability: string, onlyActive: boolean = true): NodeRecord[] {
     const nodes = this.list({ capability });
     if (onlyActive) {

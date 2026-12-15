@@ -4,6 +4,7 @@ export enum TaskStatus {
   COMPLETED = "completed",
   FAILED = "failed",
   PARTIAL = "partial",
+  CANCELLED = "cancelled",
 }
 
 export enum NodeStatus {
@@ -16,6 +17,7 @@ export enum NodeStatus {
   SUSPENDED = "suspended",
   OFFLINE = "offline",
   REVOKED = "revoked",
+  DELETED = "deleted",
 }
 
 export enum NodeType {

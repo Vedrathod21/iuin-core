@@ -16,9 +16,9 @@ import { getKnowledgeStore } from './src/knowledge.js';
 import { getDomainRouter } from './src/domains.js';
 import { getWorkerPool } from './src/distributed.js';
 import { getMarketplace } from './src/marketplace.js';
-import { runCollaborativeTask } from './src/orchestrator.js';
+import { runCollaborativeTask, listTasks, getTask, cancelTask } from './src/orchestrator.js';
 import { renderDashboardHtml } from './src/ui.js';
-import { NodeType, ListingType, VerificationStatus } from './src/types.js';
+import { NodeType, NodeStatus, ListingType, VerificationStatus } from './src/types.js';
 
 const settings = getSettings();
 const app = express();
@@ -133,10 +133,20 @@ app.get('/docs', (req: Request, res: Response) => {
         paths: {
           '/health': { get: { summary: 'System Health', responses: { '200': { description: 'Healthy' } } } },
           '/ready': { get: { summary: 'Readiness check', responses: { '200': { description: 'Ready' } } } },
-          '/v1/tasks': { post: { summary: 'Execute collaborative task', responses: { '200': { description: 'Task response' } } } },
+          '/v1/tasks': {
+            get: { summary: 'List collaborative task history', responses: { '200': { description: 'Task list' } } },
+            post: { summary: 'Execute collaborative task (supports Idempotency-Key)', responses: { '200': { description: 'Task response' } } }
+          },
+          '/v1/tasks/{task_id}': { get: { summary: 'Get collaborative task report', responses: { '200': { description: 'Task report' } } } },
+          '/v1/tasks/{task_id}/cancel': { post: { summary: 'Cancel task', responses: { '200': { description: 'Cancelled task' } } } },
           '/v1/nodes': {
             get: { summary: 'List registered nodes', responses: { '200': { description: 'Node list' } } },
             post: { summary: 'Register node', responses: { '200': { description: 'Registered node' } } }
+          },
+          '/v1/nodes/{node_id}': {
+            get: { summary: 'Get node details', responses: { '200': { description: 'Node record' } } },
+            patch: { summary: 'Update node lifecycle status', responses: { '200': { description: 'Updated node' } } },
+            delete: { summary: 'Remove node', responses: { '200': { description: 'Removal confirmation' } } }
           },
           '/v1/nodes/{node_id}/heartbeat': { post: { summary: 'Send node heartbeat', responses: { '200': { description: 'Heartbeat response' } } } },
           '/v1/network': { get: { summary: 'Full 9-node-type network graph snapshot', responses: { '200': { description: 'Network snapshot' } } } },
@@ -180,27 +190,54 @@ app.get('/docs', (req: Request, res: Response) => {
 
 // ---------- Phase 1: Models / Tasks ----------
 
+app.get('/v1/tasks', optionalApiKey, (_req: Request, res: Response) => {
+  res.json(listTasks());
+});
+
+app.get('/v1/tasks/:task_id', optionalApiKey, (req: Request, res: Response) => {
+  const report = getTask(req.params.task_id);
+  if (!report) {
+    return res.status(404).json({ detail: 'Task not found' });
+  }
+  res.json({ task_id: report.task_id, status: report.status, report });
+});
+
+app.post('/v1/tasks/:task_id/cancel', optionalApiKey, (req: Request, res: Response) => {
+  const updated = cancelTask(req.params.task_id);
+  if (!updated) {
+    return res.status(404).json({ detail: 'Task not found' });
+  }
+  res.json({ task_id: updated.task_id, status: updated.status, report: updated });
+});
+
 app.post('/v1/tasks', optionalApiKey, async (req: Request, res: Response) => {
   try {
     const body = req.body || {};
     if (!body.title || !body.question) {
       return res.status(400).json({ detail: 'title and question are required' });
     }
-    const report = await runCollaborativeTask({
-      title: body.title,
-      question: body.question,
-      context: body.context,
-      constraints: Array.isArray(body.constraints) ? body.constraints : [],
-      output_format: body.output_format || 'structured_research_report',
-      use_agents: body.use_agents !== false,
-      ingest_knowledge: body.ingest_knowledge !== false,
-      use_domains: body.use_domains !== false,
-      use_distributed: body.use_distributed !== false,
-    });
+    const idempotencyKey = (req.headers['idempotency-key'] as string | undefined) || body.idempotency_key || null;
+    const { report, deduplicated } = await runCollaborativeTask(
+      {
+        title: body.title,
+        question: body.question,
+        context: body.context,
+        constraints: Array.isArray(body.constraints) ? body.constraints : [],
+        output_format: body.output_format || 'structured_research_report',
+        use_agents: body.use_agents !== false,
+        ingest_knowledge: body.ingest_knowledge !== false,
+        use_domains: body.use_domains !== false,
+        use_distributed: body.use_distributed !== false,
+      },
+      idempotencyKey
+    );
     res.json({
       task_id: report.task_id,
       status: report.status,
-      message: 'Collaborative task completed (Phases 1–8.1). Review verification notes carefully.',
+      deduplicated,
+      message: deduplicated
+        ? 'Returned deduplicated task report for Idempotency-Key.'
+        : 'Collaborative task completed (Phases 1–8.1). Review verification notes carefully.',
       report,
     });
   } catch (err: any) {
@@ -253,6 +290,29 @@ app.get('/v1/nodes/:node_id', optionalApiKey, (req: Request, res: Response) => {
     return res.status(404).json({ detail: 'Node not found' });
   }
   res.json(node);
+});
+
+app.patch('/v1/nodes/:node_id', optionalApiKey, (req: Request, res: Response) => {
+  const body = req.body || {};
+  const nextStatus = String(body.status || '').toLowerCase() as NodeStatus;
+  if (!Object.values(NodeStatus).includes(nextStatus)) {
+    return res.status(400).json({
+      detail: `Invalid status. Allowed: ${Object.values(NodeStatus).join(', ')}`,
+    });
+  }
+  const updated = getNodeRegistry().updateStatus(req.params.node_id, nextStatus, body.actor_id || 'human-expert-001');
+  if (!updated) {
+    return res.status(404).json({ detail: 'Node not found' });
+  }
+  res.json(updated);
+});
+
+app.delete('/v1/nodes/:node_id', optionalApiKey, (req: Request, res: Response) => {
+  const removed = getNodeRegistry().remove(req.params.node_id, 'human-expert-001');
+  if (!removed) {
+    return res.status(404).json({ detail: 'Node not found' });
+  }
+  res.json({ deleted: true, node_id: req.params.node_id });
 });
 
 app.post('/v1/nodes/:node_id/heartbeat', optionalApiKey, (req: Request, res: Response) => {
@@ -338,7 +398,7 @@ app.get('/v1/capabilities', optionalApiKey, (req: Request, res: Response) => {
 app.post('/v1/uicp/validate', optionalApiKey, (req: Request, res: Response) => {
   const body = req.body || {};
   const message = body.message || body;
-  const result = validateEnvelope(message);
+  const result = validateEnvelope(message, { checkReplay: body.check_replay === true });
   res.json(result);
 });
 
@@ -445,6 +505,12 @@ app.post('/v1/knowledge/:record_id/verify', optionalApiKey, (req: Request, res: 
   );
   if (!updated) {
     return res.status(404).json({ detail: 'Knowledge record not found' });
+  }
+  if (updated.task_id) {
+    const taskRep = getTask(updated.task_id);
+    if (taskRep) {
+      taskRep.human_review_status = status;
+    }
   }
   getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
   res.json(updated);

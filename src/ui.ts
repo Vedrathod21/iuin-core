@@ -190,6 +190,16 @@ export function renderDashboardHtml(): string {
                 </button>
               </div>
             </form>
+
+            <div class="mt-6 pt-5 border-t border-slate-800/80 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-300">Recent Tasks</span>
+                <button onclick="refreshTaskHistory()" class="text-xs text-amber-400 hover:underline">Refresh</button>
+              </div>
+              <div id="taskHistoryList" class="space-y-1.5 max-h-48 overflow-y-auto text-xs text-slate-400">
+                <div class="text-slate-500">No tasks executed yet.</div>
+              </div>
+            </div>
           </div>
 
           <!-- Orchestrator Report Output -->
@@ -473,9 +483,15 @@ export function renderDashboardHtml(): string {
     "title": "Independent safety evaluation"
   }
 }</textarea>
-            <button onclick="validateUicpMessage()" class="px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">
-              Validate Envelope
-            </button>
+            <div class="flex items-center justify-between gap-3">
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input type="checkbox" id="uicpCheckReplay" class="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                <span>Enforce Replay Protection (Reject Duplicate message_id)</span>
+              </label>
+              <button onclick="validateUicpMessage()" class="px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold">
+                Validate Envelope
+              </button>
+            </div>
             <div id="uicpValidationResult" class="hidden p-3 rounded-md text-xs font-mono-tabular"></div>
           </div>
 
@@ -677,7 +693,38 @@ export function renderDashboardHtml(): string {
         if (el) {
           el.textContent = (data.mock_mode ? 'Mock Mode Active' : 'Live Model Endpoints') + ' · System ' + data.status;
         }
+        refreshTaskHistory();
       } catch (_) {}
+    }
+
+    async function refreshTaskHistory() {
+      try {
+        const res = await fetch('/v1/tasks');
+        if (!res.ok) return;
+        const items = await res.json();
+        const box = document.getElementById('taskHistoryList');
+        if (!box) return;
+        if (!items.length) {
+          box.innerHTML = '<div class="text-slate-500">No tasks executed yet.</div>';
+          return;
+        }
+        let html = '';
+        items.slice(0, 8).forEach(t => {
+          html += '<button onclick="loadTaskById(\\'' + esc(t.task_id) + '\\')" class="w-full text-left p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 hover:border-slate-600 transition-colors flex items-center justify-between gap-2">';
+          html += '<div class="min-w-0"><div class="text-slate-200 font-medium truncate">' + esc(t.title) + '</div>';
+          html += '<div class="text-slate-500 font-mono-tabular">' + esc(t.task_id) + ' · ' + esc(t.human_review_status) + '</div></div>';
+          html += '<span class="font-mono-tabular text-amber-400 shrink-0">' + esc(t.status) + '</span>';
+          html += '</button>';
+        });
+        box.innerHTML = html;
+      } catch (_) {}
+    }
+
+    async function loadTaskById(taskId) {
+      const res = await fetch('/v1/tasks/' + encodeURIComponent(taskId));
+      if (!res.ok) return;
+      const data = await res.json();
+      renderTaskReport(data);
     }
 
     // ---------- VIEW 1: COLLABORATIVE RESEARCH ----------
@@ -706,6 +753,7 @@ export function renderDashboardHtml(): string {
         });
         const data = await res.json();
         renderTaskReport(data);
+        refreshTaskHistory();
       } catch (err) {
         document.getElementById('reportContainer').innerHTML =
           '<div class="p-4 border border-red-900/60 bg-red-950/30 rounded text-xs text-red-300">Request failed: ' + esc(err.message) + '</div>';
@@ -935,6 +983,16 @@ export function renderDashboardHtml(): string {
       if (res.ok) refreshNetwork();
     }
 
+    async function toggleNodeLifecycle(nodeId, currentStatus) {
+      const nextStatus = currentStatus === 'active' ? 'suspended' : 'active';
+      const res = await fetch('/v1/nodes/' + encodeURIComponent(nodeId), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus, actor_id: 'human-expert-001' })
+      });
+      if (res.ok) refreshNetwork();
+    }
+
     function renderNetworkViews() {
       const filter = document.getElementById('nodeTypeFilter').value;
       const allNodes = networkCache.nodes || [];
@@ -976,12 +1034,17 @@ export function renderDashboardHtml(): string {
       // Render node table
       let tblHtml = '';
       filteredNodes.forEach(n => {
+        const statusColor = n.status === 'active' ? 'text-emerald-400' : (n.status === 'suspended' ? 'text-amber-400' : 'text-red-400');
+        const toggleLabel = n.status === 'active' ? 'Suspend' : 'Activate';
         tblHtml += '<tr class="hover:bg-slate-800/30">';
         tblHtml += '<td class="py-3 px-4"><div class="font-medium text-slate-100">' + esc(n.name) + '</div><div class="font-mono-tabular text-slate-500">' + esc(n.node_id) + '</div></td>';
         tblHtml += '<td class="py-3 px-4 font-mono-tabular text-slate-300">' + esc(n.node_type) + '</td>';
         tblHtml += '<td class="py-3 px-4 text-slate-400">' + esc((n.capabilities || []).join(' · ')) + '</td>';
-        tblHtml += '<td class="py-3 px-4 font-mono-tabular text-emerald-400">' + esc(n.status) + '</td>';
-        tblHtml += '<td class="py-3 px-4 text-right"><button onclick="pingNodeHeartbeat(\\'' + esc(n.node_id) + '\\')" class="text-amber-400 hover:underline whitespace-nowrap">Ping Heartbeat</button></td>';
+        tblHtml += '<td class="py-3 px-4 font-mono-tabular ' + statusColor + '">' + esc(n.status) + '</td>';
+        tblHtml += '<td class="py-3 px-4 text-right space-x-3 whitespace-nowrap">';
+        tblHtml += '<button onclick="pingNodeHeartbeat(\\'' + esc(n.node_id) + '\\')" class="text-amber-400 hover:underline">Ping</button>';
+        tblHtml += '<button onclick="toggleNodeLifecycle(\\'' + esc(n.node_id) + '\\', \\'' + esc(n.status) + '\\')" class="text-slate-300 hover:text-slate-100 hover:underline">' + toggleLabel + '</button>';
+        tblHtml += '</td>';
         tblHtml += '</tr>';
       });
       document.getElementById('nodeTableBody').innerHTML = tblHtml;
@@ -1252,18 +1315,19 @@ export function renderDashboardHtml(): string {
       resBox.classList.remove('hidden');
       try {
         const body = JSON.parse(document.getElementById('uicpInput').value);
+        const checkReplay = document.getElementById('uicpCheckReplay')?.checked === true;
         const res = await fetch('/v1/uicp/validate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: body })
+          body: JSON.stringify({ message: body, check_replay: checkReplay })
         });
         const data = await res.json();
         if (data.valid) {
           resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-emerald-950/50 border border-emerald-800 text-emerald-300';
-          resBox.textContent = 'Valid UICP/0.1 envelope';
+          resBox.textContent = 'Valid UICP/0.1 envelope' + (checkReplay ? ' (replay check passed)' : '');
         } else {
           resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300 whitespace-pre-wrap';
-          resBox.textContent = 'Validation failed:\\n' + data.errors.join('\\n');
+          resBox.textContent = (data.error_code ? '[' + data.error_code + '] ' : '') + 'Validation failed:\\n' + data.errors.join('\\n');
         }
       } catch (err) {
         resBox.className = 'p-3 rounded-md text-xs font-mono-tabular bg-red-950/50 border border-red-800 text-red-300';
