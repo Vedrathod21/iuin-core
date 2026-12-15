@@ -154,6 +154,7 @@ Transform the user's task and professions into a coordinated multi-department vi
 3. Technical Engineering Department
 4. Testing, Safety & Quality Department
 5. Production & Project Management Department
+And map coordinating responsibilities across the 10 Central Intelligence Office roles (Global Intelligence Director, Chief Strategy Officer, Chief Research Officer, Chief Design Architect, Chief Technology Officer, Chief Engineering Officer, Chief Quality and Verification Officer, Chief Security and Risk Officer, Chief Innovation Officer, Chief Operations Officer).
 
 Rules:
 - Never fabricate real lab measurements, citations, or certified professional approvals. Clearly distinguish simulated/hypothetical analysis from verified facts.
@@ -611,5 +612,25 @@ Rules:
       ...q,
       status: normalizeGateStatus(q.status),
     })),
+    feature_intelligence: raw.feature_intelligence || {
+      existing_features: ['Gemini 4 Hydrogen Multi-Model Synthesis', 'UAMIE v1.0 Cross-Department Organization'],
+      missing_features: (raw.missing_professions || []).map((m: any) => `${m.role} (${m.priority})`),
+      weak_or_redundant_features: ['External experimental measurements require human lab or field verification.'],
+      advanced_opportunities: ['Explore Scenario C/D optimizations after safety audit gate sign-off.'],
+    },
+    response_summary: raw.response_summary || {
+      departments_activated: Array.from(
+        new Set((raw.professional_team || []).map((p: any) => String(p.department || 'Research & Innovation Department')))
+      ),
+      key_developments: [
+        `${(raw.professional_team || []).length} specialized roles coordinated across ${(raw.wbs_tasks || []).length} WBS packages`,
+        `${(raw.innovation_lab || []).length} innovation proposals and ${(raw.simulation_lab || []).length} stress scenarios analyzed`,
+      ],
+      visualization_summary: [
+        'Multi-ring UICP node topology with live task trace',
+        'Scenario A–D multi-metric scorecard and Knowledge Graph triples',
+      ],
+      next_development_opportunity: 'Complete Human Expert Verification sign-off on high-impact audit findings and claims.',
+    },
   };
 }

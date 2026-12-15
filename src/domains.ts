@@ -1,5 +1,5 @@
 import { DomainResult, NodeType, NodeStatus } from './types.js';
-import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME } from './registry.js';
+import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME, UNIVERSAL_DOMAIN_NODE_TEMPLATE } from './registry.js';
 import { getDb } from './storage.js';
 import { secureId } from './security.js';
 
@@ -13,6 +13,7 @@ export interface DomainNode {
   capabilities: string[];
   keywords: string[];
   related_domains?: string[];
+  template_modules?: string[];
   requires_human_oversight?: boolean;
   execute(task: Record<string, any>): Promise<DomainResult>;
 }
@@ -33,16 +34,29 @@ export class InteriorDesignDomain implements DomainNode {
   team_tier: 'specialized_team' = 'specialized_team';
   department = 'Concept & Creative Design Department';
   specializations = [
+    'interior_architecture',
+    'interior_design',
     'space_planning',
-    'furniture_layout',
+    '3d_visualization',
+    'furniture_design',
     'lighting_design',
-    'material_selection',
-    'color_consultation',
-    '3d_visualization_spec',
+    'color_and_material_consultation',
+    'kitchen_and_bathroom_design',
+    'residential_interior_design',
+    'commercial_interior_design',
+    'hospitality_interior_design',
+    'acoustic_design',
+    'hvac_coordination',
+    'smart_home_integration',
+    'cad_and_autocad',
+    'revit_and_bim',
+    'sketchup_and_3ds_max',
+    'interior_project_management',
   ];
   capabilities = ['interior_design', 'space_planning', 'lighting_design'];
-  keywords = ['interior', 'furniture', 'lighting', 'space plan', 'material', 'acoustic', 'room'];
+  keywords = ['interior', 'furniture', 'lighting', 'space plan', 'material', 'acoustic', 'room', 'bim', 'revit'];
   related_domains = ['cafe_design', 'electrical_engineering', 'civil_engineering'];
+  template_modules = UNIVERSAL_DOMAIN_NODE_TEMPLATE;
   requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
@@ -108,16 +122,31 @@ export class CafeDesignDomain implements DomainNode {
   team_tier: 'specialized_team' = 'specialized_team';
   department = 'Concept & Creative Design Department';
   specializations = [
-    'cafe_concept',
+    'cafe_concept_design',
+    'hospitality_architecture',
+    'cafe_interior_design',
+    'commercial_space_planning',
+    'cafe_furniture_design',
+    'lighting_design',
+    'branding_and_identity',
+    'graphic_design',
+    'menu_design',
     'kitchen_layout',
-    'customer_flow',
-    'branding_space',
-    'equipment_planning',
-    'hospitality_experience',
+    'commercial_kitchen_equipment',
+    'food_service_consulting',
+    'hvac_and_ventilation',
+    'plumbing_and_electrical_design',
+    'acoustic_design',
+    '3d_visualization',
+    'customer_experience_design',
+    'cafe_operations',
+    'cost_and_procurement',
+    'cafe_project_management',
   ];
   capabilities = ['cafe_design', 'kitchen_layout', 'hospitality_planning'];
-  keywords = ['cafe', 'coffee', 'kitchen', 'hospitality', 'menu', 'barista', 'espresso'];
+  keywords = ['cafe', 'coffee', 'kitchen', 'hospitality', 'menu', 'barista', 'espresso', 'procurement'];
   related_domains = ['interior_design', 'mechanical_engineering', 'business_economics'];
+  template_modules = UNIVERSAL_DOMAIN_NODE_TEMPLATE;
   requires_human_oversight = false;
 
   async execute(_task: Record<string, any>): Promise<DomainResult> {
@@ -163,16 +192,30 @@ export class LogicDesignDomain implements DomainNode {
   team_tier: 'specialized_team' = 'specialized_team';
   department = 'Technical Engineering Department';
   specializations = [
+    'logic_design_engineering',
+    'digital_electronics',
+    'digital_systems_architecture',
+    'boolean_algebra',
     'combinational_logic',
     'sequential_logic',
-    'rtl_concepts',
-    'verification_basics',
-    'fpga_oriented_thinking',
-    'digital_architecture',
+    'vlsi_design',
+    'rtl_design',
+    'fpga_design',
+    'asic_design',
+    'microarchitecture',
+    'computer_architecture',
+    'verification_and_validation',
+    'formal_verification',
+    'hardware_simulation',
+    'embedded_systems',
+    'pcb_design',
+    'hardware_testing',
+    'electronics_research',
   ];
   capabilities = ['logic_design', 'digital_systems', 'rtl_analysis'];
-  keywords = ['logic', 'rtl', 'fpga', 'verilog', 'vhdl', 'digital', 'combinational', 'sequential', 'asic'];
+  keywords = ['logic', 'rtl', 'fpga', 'verilog', 'vhdl', 'digital', 'combinational', 'sequential', 'asic', 'vlsi'];
   related_domains = ['electronics_engineering', 'software_engineering', 'physics_mathematics'];
+  template_modules = UNIVERSAL_DOMAIN_NODE_TEMPLATE;
   requires_human_oversight = false;
 
   async execute(task: Record<string, any>): Promise<DomainResult> {
@@ -229,6 +272,7 @@ class UniversalNetworkDomain implements DomainNode {
   keywords: string[];
   requires_human_oversight: boolean;
   related_domains: string[];
+  template_modules: string[] = UNIVERSAL_DOMAIN_NODE_TEMPLATE;
 
   constructor(cfg: {
     id: string;

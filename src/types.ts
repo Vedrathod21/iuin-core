@@ -353,6 +353,18 @@ export interface UAMIEAnalysis {
   meta_review: MetaReviewSummary;
   decision_evidence_matrix: DecisionEvidenceItem[];
   quality_control_gate: DeliverableGateItem[];
+  feature_intelligence?: {
+    existing_features: string[];
+    missing_features: string[];
+    weak_or_redundant_features: string[];
+    advanced_opportunities: string[];
+  };
+  response_summary?: {
+    departments_activated: string[];
+    key_developments: string[];
+    visualization_summary: string[];
+    next_development_opportunity: string;
+  };
 }
 
 export interface FinalOutcomeStage {

@@ -154,6 +154,29 @@ export async function generateReportDocx(report: CombinedReport): Promise<Buffer
   }
   children.push(bodyPara(report.executive_summary));
 
+  if (report.final_outcome) {
+    children.push(heading2(`Final Desired Outcome (${report.final_outcome.status})`));
+    children.push(bodyPara(report.final_outcome.synthesized_solution));
+    if (report.final_outcome.connected_pipeline_stages?.length) {
+      children.push(
+        makeDocxTable(
+          ['Pipeline Stage', 'Participating Nodes', 'Status'],
+          report.final_outcome.connected_pipeline_stages.map((st) => [
+            st.stage,
+            st.nodes.join(', '),
+            st.status,
+          ])
+        )
+      );
+    }
+    if (report.final_outcome.action_checklist?.length) {
+      children.push(bodyPara('Actionable Execution Checklist:'));
+      for (const item of report.final_outcome.action_checklist) {
+        children.push(bulletPara(item));
+      }
+    }
+  }
+
   // 2. Multi-Model Independent Comparison
   children.push(heading1('2. Three-Model Independent Findings & Comparison'));
   if (report.model_results.length > 0) {
@@ -394,6 +417,28 @@ export async function generateReportDocx(report: CombinedReport): Promise<Buffer
         );
       }
     }
+
+    if (u.feature_intelligence) {
+      children.push(heading2('6.8 Feature Intelligence Assessment'));
+      for (const ef of u.feature_intelligence.existing_features) {
+        children.push(bulletPara(`Existing: ${ef}`));
+      }
+      for (const mf of u.feature_intelligence.missing_features) {
+        children.push(bulletPara(`Missing / Gap: ${mf}`));
+      }
+      for (const adv of u.feature_intelligence.advanced_opportunities) {
+        children.push(bulletPara(`Advanced Opportunity: ${adv}`));
+      }
+    }
+
+    if (u.response_summary) {
+      children.push(heading2('6.9 Integrated Response Summary'));
+      children.push(bodyPara(`Departments Activated: ${u.response_summary.departments_activated.join(', ')}`));
+      for (const kd of u.response_summary.key_developments) {
+        children.push(bulletPara(`Development: ${kd}`));
+      }
+      children.push(bodyPara(`Next Opportunity: ${u.response_summary.next_development_opportunity}`));
+    }
   }
 
   // 7. Reproducibility & Limitations
@@ -457,6 +502,22 @@ export async function generateReportPdf(report: CombinedReport): Promise<Buffer>
     if (report.question) addBody(`Objective: ${report.question}`);
     if (report.available_resources) addBody(`Resources: ${report.available_resources}`);
     addBody(report.executive_summary);
+
+    if (report.final_outcome) {
+      doc.moveDown(0.3);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(10)
+        .fillColor('#065F46')
+        .text(`Final Desired Outcome [${report.final_outcome.status}]:`);
+      addBody(report.final_outcome.synthesized_solution);
+      for (const st of report.final_outcome.connected_pipeline_stages || []) {
+        addBullet(`${st.stage} (${st.status}): ${st.nodes.join(', ')}`);
+      }
+      for (const item of report.final_outcome.action_checklist || []) {
+        addBullet(`Action: ${item}`);
+      }
+    }
 
     addSectionTitle('2. Three-Model Independent Analysis');
     for (const m of report.model_results) {
@@ -538,6 +599,18 @@ export async function generateReportPdf(report: CombinedReport): Promise<Buffer>
         for (const imp of u.meta_review.justified_improvements) {
           addBullet(`Improvement: ${imp}`);
         }
+      }
+      if (u.feature_intelligence) {
+        doc.moveDown(0.2);
+        doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A').text('Feature Intelligence:');
+        for (const adv of u.feature_intelligence.advanced_opportunities) {
+          addBullet(`Opportunity: ${adv}`);
+        }
+      }
+      if (u.response_summary) {
+        doc.moveDown(0.2);
+        doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A').text('Next Development Opportunity:');
+        addBody(u.response_summary.next_development_opportunity);
       }
     }
 

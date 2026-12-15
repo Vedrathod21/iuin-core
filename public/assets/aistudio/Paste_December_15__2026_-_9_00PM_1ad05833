@@ -1,0 +1,1886 @@
+INFINITY UNIVERSAL INTELLIGENCE NETWORK (IUIN)
+
+MASTER ENGINEERING SPECIFICATION
+
+VERSION 1.0 — INITIAL ENGINEERING BASELINE
+
+Date: 15 December 2026
+Project: Infinity Universal Intelligence Network
+Abbreviation: IUIN
+Document Classification: Open-Source Technical Architecture
+Ownership: Community-driven open-source
+Deployment: Cloud-first, distributed and cloud-neutral
+Architecture Strategy: Modular, interoperable, multi-model and evidence-driven
+
+---
+
+DOCUMENT 01 — SYSTEM ARCHITECTURE SPECIFICATION (SAS)
+
+1.1 Purpose
+
+The System Architecture Specification defines the complete technical structure of IUIN.
+
+IUIN will provide a common infrastructure through which independent AI models, specialized AI agents, human experts, research systems, software tools, engineering systems and distributed computing resources can collaborate.
+
+The architecture must support:
+
+- Multiple independent AI models.
+- Intelligent task decomposition.
+- Parallel and sequential execution.
+- Specialized agent coordination.
+- Cross-domain collaboration.
+- Distributed computing.
+- Knowledge sharing.
+- Evidence-based verification.
+- Human expert participation.
+- Reproducible execution.
+- Secure external node connectivity.
+- Future global expansion.
+
+1.2 Architecture Principles
+
+1. Open-source first.
+2. Cloud-first deployment.
+3. Modular microservice-compatible design.
+4. Model independence.
+5. Vendor neutrality.
+6. Standardized communication.
+7. Capability-based routing.
+8. Evidence-based decisions.
+9. Human accountability.
+10. Privacy by design.
+11. Fault tolerance.
+12. Reproducibility.
+13. Backward compatibility where practical.
+14. Independent domain node operation.
+
+1.3 High-Level Architecture
+
+flowchart TB
+    U["Users and Organizations"]
+    UI["IUIN Applications"]
+    API["API Gateway"]
+    IAM["Identity and Access"]
+    OR["Universal Orchestrator"]
+
+    U --> UI
+    UI --> API
+    API --> IAM
+    IAM --> OR
+
+    OR --> TD["Task Decomposition"]
+    OR --> RT["Intelligent Routing"]
+
+    RT --> AI["AI Model Nodes"]
+    RT --> AG["Specialized Agent Nodes"]
+    RT --> DN["Domain Intelligence Nodes"]
+    RT --> RN["Research Nodes"]
+    RT --> CN["Compute Nodes"]
+    RT --> HN["Human Expert Nodes"]
+
+    AI --> COL["Result Collection"]
+    AG --> COL
+    DN --> COL
+    RN --> COL
+    CN --> COL
+    HN --> COL
+
+    COL --> CMP["Cross-Model Comparison"]
+    CMP --> VER["Evidence Verification"]
+    VER --> HR["Human Review"]
+    HR --> OUT["Final Output"]
+
+    OUT --> KB["Knowledge Infrastructure"]
+    OUT --> AUD["Audit and Reproducibility"]
+
+1.4 Core System Components
+
+A. User Interface Service
+
+Responsibilities:
+
+- User registration.
+- Project creation.
+- Task submission.
+- Collaboration monitoring.
+- Model selection.
+- Agent selection.
+- Domain selection.
+- Result visualization.
+- Human review.
+- Knowledge access.
+- Project history.
+
+B. API Gateway
+
+Responsibilities:
+
+- Incoming request handling.
+- Authentication enforcement.
+- Authorization.
+- Request validation.
+- Rate limiting.
+- API versioning.
+- Request routing.
+- Error normalization.
+
+C. Universal Orchestration Engine
+
+This is the central coordination subsystem.
+
+Responsibilities:
+
+- Task interpretation.
+- Task decomposition.
+- Dependency management.
+- Capability matching.
+- Node selection.
+- Execution scheduling.
+- Parallel processing.
+- Retry management.
+- Result collection.
+- Workflow coordination.
+
+D. Model Registry
+
+Stores:
+
+- Model ID.
+- Model name.
+- Model provider.
+- Model version.
+- Hosting location.
+- Supported interfaces.
+- Available capabilities.
+- Resource requirements.
+- Context limits.
+- Operational status.
+- Model license.
+- Deployment restrictions.
+
+E. Agent Registry
+
+Stores:
+
+- Agent identity.
+- Agent description.
+- Domain.
+- Capabilities.
+- Version.
+- Dependencies.
+- Permissions.
+- Execution environment.
+- Security status.
+- Performance records.
+
+F. Node Registry
+
+Maintains the network's registered nodes.
+
+Responsibilities:
+
+- Node registration.
+- Identity validation.
+- Capability discovery.
+- Node health.
+- Node availability.
+- Node suspension.
+- Node removal.
+- Node version compatibility.
+
+G. Verification Engine
+
+Responsibilities:
+
+- Claim extraction.
+- Evidence collection.
+- Source validation.
+- Contradiction detection.
+- Citation checking.
+- Confidence assessment.
+- Verification record creation.
+
+H. Knowledge Engine
+
+Responsibilities:
+
+- Document ingestion.
+- Data extraction.
+- Semantic indexing.
+- Knowledge graph construction.
+- Source provenance.
+- Version management.
+- Retrieval.
+- Access control.
+
+1.5 Service Architecture
+
+The initial system should be implemented as a modular backend, with clearly defined service boundaries.
+
+Recommended logical services:
+
+Service| Responsibility
+Identity Service| Users and authentication
+Organization Service| Groups and memberships
+Node Registry| Node management
+Model Registry| AI model management
+Agent Registry| Agent management
+Task Service| Task lifecycle
+Orchestrator| Workflow coordination
+Execution Service| Work execution
+Messaging Service| Node communication
+Verification Service| Evidence validation
+Knowledge Service| Knowledge management
+Audit Service| Activity history
+Reporting Service| Final outputs
+Marketplace Service| Agent publishing
+
+These services need not initially run as separate microservices. A modular monolith is acceptable for the first implementation.
+
+1.6 Task Execution Architecture
+
+flowchart TD
+    A["Receive Task"] --> B["Validate Request"]
+    B --> C["Analyze Requirements"]
+    C --> D["Decompose Task"]
+    D --> E["Create Subtasks"]
+    E --> F["Analyze Dependencies"]
+    F --> G["Discover Capabilities"]
+    G --> H["Select Nodes"]
+    H --> I["Authorize Execution"]
+    I --> J["Execute Tasks"]
+    J --> K["Collect Results"]
+    K --> L["Compare Results"]
+    L --> M["Verify Evidence"]
+    M --> N{"Review Required?"}
+    N -->|Yes| O["Human Review"]
+    N -->|No| P["Generate Report"]
+    O --> P
+    P --> Q["Store Audit and Results"]
+
+1.7 Task Dependency Management
+
+IUIN must support:
+
+- Independent parallel subtasks.
+- Sequential subtasks.
+- Conditional execution.
+- Human approval checkpoints.
+- Task cancellation.
+- Task retry.
+- Partial completion.
+- Failure recovery.
+- Deadline management.
+
+Example:
+
+A user requests a complete cafe design.
+
+IUIN decomposes it into:
+
+1. Cafe concept research.
+2. Space planning.
+3. Interior design.
+4. Kitchen layout.
+5. Electrical requirements.
+6. HVAC requirements.
+7. Furniture design.
+8. Cost estimation.
+9. Regulatory review.
+10. Final documentation.
+
+Interior design, furniture research and branding can operate in parallel.
+
+HVAC and electrical coordination can use the architectural and equipment information as dependencies.
+
+The final result is assembled only after the required dependencies and review conditions are satisfied.
+
+1.8 Fault Tolerance
+
+The system must support:
+
+- Node disconnection.
+- Model timeout.
+- Worker failure.
+- Queue interruption.
+- Duplicate message detection.
+- Retry policies.
+- Partial results.
+- Execution recovery.
+- Dead-letter queues.
+
+Use idempotency keys for operations that may be retried.
+
+Never assume that a timed-out operation did not execute. Check execution status before retrying operations with side effects.
+
+1.9 Deployment Architecture
+
+Initial deployment:
+
+- One cloud environment.
+- One application deployment.
+- PostgreSQL.
+- Redis.
+- Object storage.
+- Three model adapters.
+- Basic monitoring.
+
+Future deployment:
+
+- Independent model-serving clusters.
+- Distributed domain nodes.
+- GPU worker pools.
+- Multi-region services.
+- Community-operated nodes.
+- Federated knowledge systems.
+
+1.10 Architecture Acceptance Criteria
+
+The architecture will be accepted when:
+
+1. All primary components have documented responsibilities.
+2. Service boundaries are defined.
+3. Task lifecycle is documented.
+4. Node communication is standardized.
+5. Model integration is provider-independent.
+6. Security boundaries are documented.
+7. Failure handling is specified.
+8. Data provenance is supported.
+9. Deployment is reproducible.
+10. Architecture decisions are documented.
+
+---
+
+DOCUMENT 02 — UNIVERSAL NODE SPECIFICATION (UNS)
+
+2.1 Purpose
+
+UNS defines how every independent system connects to IUIN.
+
+The objective is to make nodes interoperable regardless of their underlying software, hardware, organization or deployment environment.
+
+2.2 Universal Node Categories
+
+Node Type| Description
+AI Model Node| Independent AI models
+AI Agent Node| Specialized agents
+Human Node| Human experts
+Research Node| Research systems
+Tool Node| External software and APIs
+Compute Node| CPU/GPU resources
+Domain Node| Specialized intelligence teams
+Knowledge Node| Knowledge repositories
+Verification Node| Validation services
+
+2.3 Node Identity Specification
+
+Every node must have a unique identity.
+
+Proposed identity structure:
+
+{
+  "node_id": "iuin-node-000001",
+  "node_type": "ai_model",
+  "name": "Research Model Node",
+  "version": "1.0.0",
+  "owner_id": "organization-001",
+  "description": "Independent research intelligence node",
+  "status": "pending",
+  "protocol_versions": ["0.1"],
+  "capabilities": [
+    "research",
+    "analysis",
+    "summarization"
+  ],
+  "endpoints": {
+    "health": "/health",
+    "tasks": "/v1/tasks"
+  },
+  "security": {
+    "authentication_required": true,
+    "encrypted_transport_required": true
+  }
+}
+
+This is a proposed registration schema. Production implementations must validate it against the published protocol schema.
+
+2.4 Node Registration Workflow
+
+flowchart TD
+    A["Node Owner Creates Registration"] --> B["Submit Node Metadata"]
+    B --> C["Validate Schema"]
+    C --> D["Authenticate Owner"]
+    D --> E["Verify Endpoint"]
+    E --> F["Evaluate Capabilities"]
+    F --> G["Security Assessment"]
+    G --> H{"Approved?"}
+    H -->|No| I["Reject or Request Changes"]
+    H -->|Yes| J["Issue Node Identity"]
+    J --> K["Activate Node"]
+    K --> L["Publish Capabilities"]
+
+2.5 Node Lifecycle States
+
+Proposed states:
+
+- CREATED
+- PENDING
+- VERIFIED
+- ACTIVE
+- BUSY
+- DEGRADED
+- SUSPENDED
+- OFFLINE
+- REVOKED
+- DELETED
+
+State changes must be recorded.
+
+A node should not be considered available merely because it was registered. It must pass health and authorization checks.
+
+2.6 Capability Declaration
+
+Capabilities describe what a node can perform.
+
+Example:
+
+{
+  "capability_id": "capability-research-001",
+  "name": "scientific_research",
+  "description": "Scientific literature analysis",
+  "input_formats": [
+    "text",
+    "json",
+    "pdf_reference"
+  ],
+  "output_formats": [
+    "json",
+    "markdown"
+  ],
+  "supported_operations": [
+    "literature_review",
+    "source_analysis",
+    "evidence_extraction"
+  ],
+  "resource_requirements": {
+    "cpu": "2 cores",
+    "memory": "4 GB"
+  }
+}
+
+Capabilities should use a controlled vocabulary and versioned schemas.
+
+2.7 Node Health Monitoring
+
+Every node should expose:
+
+- Health status.
+- Version.
+- Last heartbeat.
+- Availability.
+- Current workload.
+- Resource utilization where authorized.
+- Error status.
+- Supported protocol version.
+
+Suggested health endpoint:
+
+"GET /health"
+
+Example response:
+
+{
+  "node_id": "iuin-node-000001",
+  "status": "healthy",
+  "version": "1.0.0",
+  "protocol_version": "0.1",
+  "timestamp": "2026-12-15T10:00:00Z"
+}
+
+2.8 Node Security Requirements
+
+- Strong node authentication.
+- Short-lived access credentials where possible.
+- Credential rotation.
+- TLS-protected communication.
+- Explicit permissions.
+- Network restrictions.
+- Resource quotas.
+- Execution isolation.
+- Signed software releases.
+- Audit records.
+- Revocation support.
+
+Untrusted agent code must execute inside a sandbox.
+
+2.9 Node Discovery
+
+The Node Registry must support searches by:
+
+- Node type.
+- Capability.
+- Domain.
+- Protocol version.
+- Availability.
+- Resource requirements.
+- Permission requirements.
+- Geographic or organizational constraints where relevant.
+
+Node discovery must not expose private node metadata to unauthorized users.
+
+2.10 Node SDK
+
+IUIN should eventually publish SDKs for:
+
+- Python.
+- TypeScript.
+- Go.
+- Java.
+
+The first SDK should be Python because the initial AI orchestration and research ecosystem will be Python-oriented.
+
+Proposed SDK methods:
+
+from iuin_sdk import IUINNode
+
+node = IUINNode(
+    name="Research Node",
+    capabilities=["research", "analysis"]
+)
+
+node.register()
+node.heartbeat()
+
+@node.task_handler("research")
+def handle_research(task):
+    return {
+        "status": "completed",
+        "result": "Research findings"
+    }
+
+node.run()
+
+This is illustrative SDK pseudocode. The actual package interface must be implemented and tested before publication.
+
+2.11 Node Acceptance Criteria
+
+A compliant node must:
+
+1. Have a unique identity.
+2. Declare its capabilities.
+3. Support authentication.
+4. Validate task inputs.
+5. Return structured results.
+6. Report execution errors.
+7. Support health monitoring.
+8. Respect permissions.
+9. Record execution identifiers.
+10. Follow a supported protocol version.
+
+---
+
+DOCUMENT 03 — UNIVERSAL INTELLIGENCE COMMUNICATION PROTOCOL (UICP)
+
+3.1 Purpose
+
+UICP is the proposed common interoperability protocol for IUIN.
+
+It will standardize communication between:
+
+- AI models.
+- AI agents.
+- Human participants.
+- Research systems.
+- Domain nodes.
+- External tools.
+- Distributed computing resources.
+
+UICP is an IUIN project protocol proposal. It is not an existing industry standard or an officially ratified protocol.
+
+3.2 Protocol Design Principles
+
+1. Language-independent.
+2. Platform-independent.
+3. Model-independent.
+4. Versioned.
+5. Secure.
+6. Extensible.
+7. Observable.
+8. Reproducible.
+9. Backward-compatible where practical.
+10. Easy for developers to implement.
+
+3.3 Proposed Protocol Modules
+
+Module| Function
+UICP-ID| Identity
+UICP-CAP| Capability declaration
+UICP-TASK| Task submission
+UICP-MSG| Messaging
+UICP-ROUTE| Routing
+UICP-EVID| Evidence exchange
+UICP-SEC| Security
+UICP-RES| Result exchange
+UICP-VER| Verification
+UICP-AUD| Audit and reproducibility
+
+3.4 Communication Transport
+
+Recommended initial transport:
+
+- HTTPS.
+- REST APIs.
+- JSON payloads.
+
+Additional transports:
+
+- WebSocket for live updates.
+- Message broker for asynchronous communication.
+- gRPC for high-performance service-to-service communication where useful.
+
+The protocol data model should remain independent of its transport.
+
+3.5 Standard Message Envelope
+
+{
+  "protocol": "UICP",
+  "protocol_version": "0.1",
+  "message_id": "msg-000001",
+  "message_type": "TASK_REQUEST",
+  "timestamp": "2026-12-15T10:00:00Z",
+  "correlation_id": "corr-000001",
+  "source_node_id": "node-user-001",
+  "target_node_id": "node-research-001",
+  "payload": {},
+  "security_context": {
+    "classification": "public",
+    "permissions": ["execute", "submit_result"]
+  }
+}
+
+3.6 Message Types
+
+Initial message vocabulary:
+
+- NODE_REGISTER
+- NODE_UPDATE
+- NODE_HEARTBEAT
+- CAPABILITY_ADVERTISEMENT
+- TASK_REQUEST
+- TASK_ACCEPTED
+- TASK_REJECTED
+- TASK_STARTED
+- TASK_PROGRESS
+- TASK_COMPLETED
+- TASK_FAILED
+- TASK_CANCELLED
+- RESULT_SUBMITTED
+- EVIDENCE_SUBMITTED
+- VERIFICATION_REQUEST
+- VERIFICATION_RESULT
+- HUMAN_REVIEW_REQUEST
+- HUMAN_REVIEW_RESULT
+- NODE_DISCONNECTED
+
+3.7 Task Request Structure
+
+{
+  "task_id": "task-000001",
+  "title": "Research task",
+  "description": "Analyze a distributed AI architecture",
+  "input": {
+    "subject": "Multi-model intelligence"
+  },
+  "constraints": [
+    "Use independent analysis",
+    "Identify risks",
+    "Provide evidence"
+  ],
+  "expected_output": {
+    "format": "structured_report",
+    "required_sections": [
+      "findings",
+      "evidence",
+      "limitations",
+      "recommendations"
+    ]
+  },
+  "execution": {
+    "priority": "normal",
+    "timeout_seconds": 300,
+    "max_attempts": 2
+  }
+}
+
+3.8 Task Result Structure
+
+{
+  "result_id": "result-000001",
+  "task_id": "task-000001",
+  "execution_id": "execution-000001",
+  "node_id": "node-research-001",
+  "status": "completed",
+  "result": {
+    "findings": [],
+    "limitations": [],
+    "recommendations": []
+  },
+  "evidence_ids": [],
+  "model_version": "model-version",
+  "started_at": "2026-12-15T10:00:00Z",
+  "completed_at": "2026-12-15T10:02:00Z"
+}
+
+3.9 Communication Workflow
+
+sequenceDiagram
+    participant U as User
+    participant O as Orchestrator
+    participant A as Model A
+    participant B as Model B
+    participant C as Model C
+    participant V as Verification
+
+    U->>O: Submit task
+    O->>A: Independent task
+    O->>B: Independent task
+    O->>C: Independent task
+    A-->>O: Result A
+    B-->>O: Result B
+    C-->>O: Result C
+    O->>V: Claims and evidence
+    V-->>O: Verification results
+    O-->>U: Combined report
+
+3.10 Error Structure
+
+{
+  "error": {
+    "code": "NODE_TIMEOUT",
+    "message": "Node did not respond within the configured timeout",
+    "retryable": true,
+    "correlation_id": "corr-000001",
+    "details": {}
+  }
+}
+
+Proposed error codes:
+
+- INVALID_MESSAGE
+- UNSUPPORTED_VERSION
+- UNAUTHORIZED
+- FORBIDDEN
+- NODE_NOT_FOUND
+- CAPABILITY_NOT_FOUND
+- NODE_TIMEOUT
+- TASK_REJECTED
+- EXECUTION_FAILED
+- RESOURCE_EXHAUSTED
+- DUPLICATE_MESSAGE
+- VERIFICATION_FAILED
+- INTERNAL_ERROR
+
+3.11 Protocol Security
+
+UICP must implement:
+
+- TLS.
+- Authenticated node identity.
+- Signed messages where required.
+- Authorization checks.
+- Replay protection.
+- Timestamp validation.
+- Idempotency.
+- Input schema validation.
+- Rate limits.
+- Credential rotation.
+- Audit logging.
+
+3.12 Protocol Versioning
+
+Initial version:
+
+"UICP 0.1 — Experimental"
+
+Proposed future stages:
+
+- 0.2 — Extended node and task schemas.
+- 0.5 — Interoperability testing.
+- 0.9 — Release candidate.
+- 1.0 — Stable specification.
+
+Version changes must document:
+
+- New fields.
+- Deprecated fields.
+- Compatibility rules.
+- Migration requirements.
+- Security changes.
+
+3.13 Protocol Acceptance Criteria
+
+A protocol implementation passes initial compliance when:
+
+1. It validates message schemas.
+2. It handles supported message types.
+3. It rejects unsupported versions.
+4. It authenticates senders.
+5. It validates permissions.
+6. It prevents duplicate execution.
+7. It returns standardized errors.
+8. It supports correlation IDs.
+9. It records timestamps.
+10. It preserves task provenance.
+
+---
+
+DOCUMENT 04 — DATABASE AND API SPECIFICATION
+
+4.1 Database Architecture
+
+IUIN will use a relational core with optional specialized data systems.
+
+Primary database:
+
+PostgreSQL
+
+Additional systems:
+
+- pgvector for semantic retrieval.
+- Neo4j for knowledge relationships when required.
+- Redis for temporary state and queues.
+- S3-compatible object storage for files.
+
+The initial deployment should avoid unnecessary database complexity. PostgreSQL can store most early-stage information.
+
+4.2 Database Entities
+
+Users
+
+CREATE TABLE users (
+    id UUID PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    display_name TEXT,
+    status TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Organizations
+
+CREATE TABLE organizations (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Nodes
+
+CREATE TABLE nodes (
+    id UUID PRIMARY KEY,
+    organization_id UUID REFERENCES organizations(id),
+    node_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT,
+    status TEXT NOT NULL,
+    protocol_version TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Capabilities
+
+CREATE TABLE capabilities (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    description TEXT,
+    schema JSONB NOT NULL DEFAULT '{}',
+    UNIQUE(name, version)
+);
+
+Node Capabilities
+
+CREATE TABLE node_capabilities (
+    node_id UUID REFERENCES nodes(id),
+    capability_id UUID REFERENCES capabilities(id),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY(node_id, capability_id)
+);
+
+Tasks
+
+CREATE TABLE tasks (
+    id UUID PRIMARY KEY,
+    user_id UUID REFERENCES users(id),
+    title TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'normal',
+    input JSONB NOT NULL DEFAULT '{}',
+    output JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ
+);
+
+Subtasks
+
+CREATE TABLE subtasks (
+    id UUID PRIMARY KEY,
+    task_id UUID REFERENCES tasks(id),
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    dependencies JSONB NOT NULL DEFAULT '[]',
+    input JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Executions
+
+CREATE TABLE executions (
+    id UUID PRIMARY KEY,
+    subtask_id UUID REFERENCES subtasks(id),
+    node_id UUID REFERENCES nodes(id),
+    status TEXT NOT NULL,
+    attempt_number INTEGER NOT NULL DEFAULT 1,
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    error JSONB
+);
+
+Results
+
+CREATE TABLE results (
+    id UUID PRIMARY KEY,
+    execution_id UUID REFERENCES executions(id),
+    result_data JSONB NOT NULL,
+    verification_status TEXT NOT NULL DEFAULT 'unverified',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Evidence
+
+CREATE TABLE evidence (
+    id UUID PRIMARY KEY,
+    result_id UUID REFERENCES results(id),
+    source_uri TEXT,
+    source_title TEXT,
+    publisher TEXT,
+    retrieved_at TIMESTAMPTZ,
+    evidence_data JSONB NOT NULL DEFAULT '{}'
+);
+
+Audit Events
+
+CREATE TABLE audit_events (
+    id UUID PRIMARY KEY,
+    actor_id UUID,
+    action TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    resource_id UUID,
+    event_data JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Production schema requirements:
+
+- Foreign key policies.
+- Indexes.
+- Data retention policies.
+- Migration scripts.
+- Tenant isolation.
+- Access controls.
+- Backup and recovery.
+- Audit integrity.
+- Partitioning where justified.
+
+4.3 Database Relationship Diagram
+
+erDiagram
+    USERS ||--o{ TASKS : creates
+    ORGANIZATIONS ||--o{ NODES : owns
+    NODES }o--o{ CAPABILITIES : declares
+    TASKS ||--o{ SUBTASKS : contains
+    SUBTASKS ||--o{ EXECUTIONS : creates
+    NODES ||--o{ EXECUTIONS : performs
+    EXECUTIONS ||--o{ RESULTS : produces
+    RESULTS ||--o{ EVIDENCE : references
+    USERS ||--o{ AUDIT_EVENTS : generates
+
+4.4 REST API Architecture
+
+Base URL:
+
+"/api/v1"
+
+Authentication APIs
+
+Method| Endpoint| Purpose
+POST| /auth/register| Register user
+POST| /auth/login| Authenticate
+POST| /auth/refresh| Refresh session
+POST| /auth/logout| End session
+
+Node APIs
+
+Method| Endpoint| Purpose
+POST| /nodes| Register node
+GET| /nodes| List authorized nodes
+GET| /nodes/{id}| Get node
+PATCH| /nodes/{id}| Update node
+DELETE| /nodes/{id}| Request removal
+POST| /nodes/{id}/heartbeat| Update health
+
+Capability APIs
+
+Method| Endpoint| Purpose
+GET| /capabilities| List capabilities
+POST| /capabilities| Register capability
+GET| /nodes/{id}/capabilities| List node capabilities
+
+Task APIs
+
+Method| Endpoint| Purpose
+POST| /tasks| Create task
+GET| /tasks| List authorized tasks
+GET| /tasks/{id}| Get task
+POST| /tasks/{id}/cancel| Cancel task
+GET| /tasks/{id}/results| Get results
+
+Verification APIs
+
+Method| Endpoint| Purpose
+POST| /verification/requests| Request verification
+GET| /verification/{id}| Get verification
+POST| /verification/{id}/review| Submit review
+
+Knowledge APIs
+
+Method| Endpoint| Purpose
+POST| /knowledge/documents| Ingest document
+GET| /knowledge/search| Search knowledge
+GET| /knowledge/{id}| Get record
+POST| /knowledge/{id}/review| Review record
+
+4.5 Task API Example
+
+Request:
+
+POST /api/v1/tasks
+Content-Type: application/json
+Authorization: Bearer ACCESS_TOKEN
+Idempotency-Key: unique-request-key
+
+Body:
+
+{
+  "title": "Research distributed intelligence",
+  "description": "Analyze multi-agent architecture",
+  "input": {
+    "domain": "artificial_intelligence"
+  },
+  "constraints": [
+    "Compare independent approaches",
+    "Identify technical limitations"
+  ],
+  "execution_policy": {
+    "parallel": true,
+    "human_review": true
+  }
+}
+
+Response:
+
+{
+  "task_id": "task-000001",
+  "status": "accepted",
+  "created_at": "2026-12-15T10:00:00Z",
+  "links": {
+    "self": "/api/v1/tasks/task-000001",
+    "results": "/api/v1/tasks/task-000001/results"
+  }
+}
+
+4.6 API Standards
+
+All APIs should follow:
+
+- REST conventions.
+- JSON request and response structures.
+- OpenAPI documentation.
+- Standard HTTP status codes.
+- Consistent error responses.
+- Authentication requirements.
+- Authorization policies.
+- Pagination.
+- Filtering.
+- Idempotency for retryable operations.
+- Request correlation IDs.
+- API versioning.
+
+4.7 Standard API Errors
+
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid task request",
+    "details": [
+      {
+        "field": "title",
+        "reason": "Required field"
+      }
+    ],
+    "request_id": "request-000001"
+  }
+}
+
+4.8 API Acceptance Criteria
+
+- All endpoints have OpenAPI definitions.
+- Authentication is enforced.
+- Permissions are tested.
+- Input schemas are validated.
+- Error responses are standardized.
+- Pagination works.
+- Idempotency is tested.
+- Database transactions are safe.
+- API compatibility is documented.
+- Integration tests pass.
+
+---
+
+DOCUMENT 05 — SECURITY, VERIFICATION AND GOVERNANCE SPECIFICATION
+
+5.1 Security Philosophy
+
+Security must be designed into IUIN from the beginning.
+
+IUIN is a network of potentially independent systems. Not every connected node should be trusted.
+
+The system must assume that:
+
+- Nodes may become unavailable.
+- AI models may generate incorrect outputs.
+- External tools may be compromised.
+- Agent code may be malicious.
+- User input may be untrusted.
+- Research sources may contain misinformation.
+- Credentials may be exposed.
+- Data may have different privacy requirements.
+
+5.2 Security Architecture
+
+Security layers:
+
+1. Identity Security.
+2. Authentication.
+3. Authorization.
+4. Network Security.
+5. Data Security.
+6. Execution Security.
+7. Model and Agent Security.
+8. Supply Chain Security.
+9. Audit and Monitoring.
+10. Incident Response.
+
+5.3 Identity and Authentication
+
+Recommended standards:
+
+- OpenID Connect.
+- OAuth 2.0.
+- Short-lived access tokens.
+- Secure refresh token rotation.
+- Multi-factor authentication where appropriate.
+- Service-to-service credentials.
+- Workload identity for cloud deployments.
+
+Node identities must be distinct from user identities.
+
+5.4 Authorization Architecture
+
+Use:
+
+RBAC — Role-Based Access Control.
+
+ABAC — Attribute-Based Access Control.
+
+Example roles:
+
+- Platform Administrator.
+- Organization Administrator.
+- Researcher.
+- Developer.
+- Node Operator.
+- Human Reviewer.
+- Agent Developer.
+- Read-Only Contributor.
+
+Authorization must consider:
+
+- User role.
+- Organization membership.
+- Resource ownership.
+- Task classification.
+- Node permissions.
+- Data sensitivity.
+- Requested operation.
+
+5.5 Data Protection
+
+Required measures:
+
+- TLS in transit.
+- Encryption at rest.
+- Secret management.
+- Credential rotation.
+- Secure backups.
+- Data access logging.
+- Data retention policies.
+- Data deletion workflows.
+- Tenant isolation.
+- Sensitive information classification.
+
+Private organizational data must not automatically enter the public knowledge repository.
+
+5.6 AI Agent Security
+
+All third-party agent code must be treated as untrusted.
+
+Requirements:
+
+- Container or stronger sandbox isolation.
+- CPU limits.
+- Memory limits.
+- Execution timeouts.
+- Filesystem restrictions.
+- Network egress controls.
+- Dependency scanning.
+- Code signing where applicable.
+- Permission review.
+- Output validation.
+
+Agents must not receive unrestricted access to host machines or platform credentials.
+
+5.7 Threat Model
+
+Threat| Mitigation
+Unauthorized node| Authentication and authorization
+Malicious agent| Sandboxed execution
+Data leakage| Isolation and access controls
+Prompt injection| Treat external content as untrusted
+Credential theft| Secret management and rotation
+Replay attacks| Nonces and idempotency
+Denial of service| Rate limits and resource quotas
+False research claims| Evidence verification
+Compromised dependencies| Supply chain scanning
+Insider misuse| Least privilege and audit logs
+Model manipulation| Independent validation
+
+5.8 Evidence Verification Architecture
+
+IUIN must distinguish between:
+
+- Model-generated claims.
+- Source-supported claims.
+- Independently verified claims.
+- Human-reviewed claims.
+- Unresolved claims.
+
+Verification workflow:
+
+flowchart TD
+    A["AI Model Results"] --> B["Claim Extraction"]
+    B --> C["Evidence Collection"]
+    C --> D["Source Validation"]
+    D --> E["Cross-Source Comparison"]
+    E --> F["Contradiction Detection"]
+    F --> G["Verification Assessment"]
+    G --> H{"Human Review Needed?"}
+    H -->|Yes| I["Expert Review"]
+    H -->|No| J["Record Status"]
+    I --> J
+    J --> K["Verified Report with Limitations"]
+
+5.9 Evidence Record
+
+{
+  "evidence_id": "evidence-000001",
+  "claim_id": "claim-000001",
+  "source": {
+    "uri": "https://example.org/research",
+    "title": "Research Source",
+    "publisher": "Example Publisher"
+  },
+  "retrieved_at": "2026-12-15T10:00:00Z",
+  "source_type": "research_publication",
+  "verification": {
+    "status": "pending",
+    "method": "independent_source_comparison"
+  }
+}
+
+The example URL is illustrative, not a real source.
+
+5.10 Verification Statuses
+
+Proposed statuses:
+
+- UNVERIFIED
+- PENDING
+- SUPPORTED
+- PARTIALLY_SUPPORTED
+- CONTRADICTED
+- INSUFFICIENT_EVIDENCE
+- HUMAN_REVIEWED
+
+A supported claim is not necessarily universally true. The report must explain the scope and limitations of verification.
+
+5.11 Human Expert Review
+
+Human reviewers should be able to:
+
+- Inspect claims.
+- Inspect source material.
+- Compare model outputs.
+- Identify incorrect statements.
+- Submit corrections.
+- Approve or reject conclusions.
+- Record reasoning.
+- Request additional research.
+
+High-impact or safety-critical results must not be automatically presented as professionally approved simply because AI models agree.
+
+5.12 Reproducibility
+
+Every execution should preserve:
+
+- Task input.
+- Task version.
+- Node identity.
+- Model identifier.
+- Model version.
+- Prompt or instruction version.
+- Tool versions.
+- Execution parameters.
+- Source references.
+- Result hashes.
+- Timestamps.
+- Verification records.
+- Human review records.
+
+Sensitive content should be stored according to its access classification rather than copied into public audit records.
+
+5.13 Open-Source Governance
+
+Proposed governance structure:
+
+Governance Council
+
+Responsibilities:
+
+- Long-term direction.
+- Community policies.
+- Major architecture decisions.
+- Governance transparency.
+
+Technical Steering Committee
+
+Responsibilities:
+
+- Technical specifications.
+- Protocol changes.
+- Architecture review.
+- Release approvals.
+
+Security Committee
+
+Responsibilities:
+
+- Vulnerability handling.
+- Security policies.
+- Incident coordination.
+- Security releases.
+
+Community Contributors
+
+Responsibilities:
+
+- Development.
+- Testing.
+- Documentation.
+- Research.
+- Feature proposals.
+- Peer review.
+
+5.14 Open-Source Contribution Rules
+
+Every contribution should include:
+
+- Clear purpose.
+- Technical documentation.
+- Tests.
+- License compatibility.
+- Security considerations.
+- Review history.
+- Version information.
+
+Recommended project files:
+
+- CONTRIBUTING.md
+- CODE_OF_CONDUCT.md
+- SECURITY.md
+- GOVERNANCE.md
+- LICENSE
+- README.md
+- CHANGELOG.md
+
+5.15 Security Acceptance Criteria
+
+Before production deployment:
+
+1. Threat model completed.
+2. Authentication tested.
+3. Authorization tested.
+4. Network security reviewed.
+5. Secrets protected.
+6. Data encryption configured.
+7. Agent isolation tested.
+8. Dependency vulnerabilities reviewed.
+9. Audit logging enabled.
+10. Backup and recovery tested.
+11. Incident response documented.
+12. Privacy policies reviewed.
+
+---
+
+INTEGRATED IMPLEMENTATION PLAN
+
+6.1 Recommended Technology Stack
+
+Layer| Technology
+Frontend| Next.js
+Backend| Python + FastAPI
+Orchestration| Custom orchestrator / LangGraph
+Database| PostgreSQL
+Vector Search| pgvector
+Cache| Redis
+Messaging| NATS or RabbitMQ
+AI Serving| vLLM / Ollama
+Storage| S3-compatible storage
+Containers| Docker
+Deployment| Cloud platform
+Future Scaling| Kubernetes
+Monitoring| OpenTelemetry
+Metrics| Prometheus
+Dashboards| Grafana
+CI/CD| GitHub Actions
+Authentication| OIDC-compatible provider
+
+These technologies are recommended starting points. Each dependency must be evaluated for license compatibility, operational complexity and security.
+
+6.2 Repository Structure
+
+infinity-universal-intelligence-network/
+│
+├── apps/
+│   ├── web/
+│   ├── api/
+│   └── admin/
+│
+├── core/
+│   ├── orchestration/
+│   ├── task_engine/
+│   ├── model_registry/
+│   ├── agent_registry/
+│   └── node_registry/
+│
+├── intelligence/
+│   ├── model_adapters/
+│   ├── comparison/
+│   ├── verification/
+│   └── reporting/
+│
+├── nodes/
+│   ├── ai_model/
+│   ├── ai_agent/
+│   ├── human/
+│   ├── research/
+│   ├── compute/
+│   └── domain/
+│
+├── protocols/
+│   ├── uicp/
+│   ├── schemas/
+│   └── compatibility/
+│
+├── knowledge/
+│   ├── ingestion/
+│   ├── retrieval/
+│   └── graph/
+│
+├── security/
+│   ├── authentication/
+│   ├── authorization/
+│   ├── sandbox/
+│   └── audit/
+│
+├── infrastructure/
+│   ├── docker/
+│   ├── cloud/
+│   └── monitoring/
+│
+├── sdk/
+│   ├── python/
+│   └── typescript/
+│
+├── database/
+│   ├── migrations/
+│   └── schemas/
+│
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── security/
+│   └── performance/
+│
+├── documentation/
+│   ├── architecture/
+│   ├── protocols/
+│   ├── api/
+│   ├── security/
+│   └── development/
+│
+├── research/
+├── community/
+├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── SECURITY.md
+├── GOVERNANCE.md
+├── LICENSE
+└── README.md
+
+---
+
+INTEGRATED DEVELOPMENT ROADMAP
+
+PHASE 0 — ENGINEERING FOUNDATION
+
+Deliverables:
+
+- System Architecture Specification.
+- Universal Node Specification.
+- UICP Draft.
+- Database Specification.
+- Security Specification.
+- Repository structure.
+- Architecture decision records.
+- Initial API contracts.
+
+Exit criteria:
+
+All interfaces, core data entities, security boundaries and initial workflows reviewed.
+
+PHASE 1 — THREE-MODEL PROTOTYPE
+
+Deliverables:
+
+- FastAPI backend.
+- Three model adapters.
+- Model registry.
+- Task submission.
+- Parallel execution.
+- Result collection.
+- Basic comparison.
+- Structured combined report.
+
+Exit criteria:
+
+One research task is independently processed by three actual model endpoints and produces a traceable combined report.
+
+PHASE 2 — UNIVERSAL NODE FOUNDATION
+
+Deliverables:
+
+- Node registry.
+- Node identity.
+- Capability declaration.
+- Node health checks.
+- Node SDK.
+- UICP messaging.
+- Authentication.
+- Node permissions.
+
+Exit criteria:
+
+At least three independent node implementations can register and exchange tasks using the same protocol.
+
+PHASE 3 — AGENT AND ORCHESTRATION ECOSYSTEM
+
+Deliverables:
+
+- Agent registry.
+- Task decomposition.
+- Capability routing.
+- Workflow dependencies.
+- Parallel and sequential execution.
+- Retry handling.
+- Execution monitoring.
+
+Exit criteria:
+
+A complex task can be divided into subtasks and executed by multiple specialized agents.
+
+PHASE 4 — KNOWLEDGE AND VERIFICATION
+
+Deliverables:
+
+- Knowledge ingestion.
+- Source tracking.
+- Claim extraction.
+- Evidence records.
+- Conflict detection.
+- Human review.
+- Audit trail.
+
+Exit criteria:
+
+A research report can trace its important claims to evidence and clearly identify unresolved findings.
+
+PHASE 5 — DOMAIN INTELLIGENCE INTEGRATION
+
+Deliverables:
+
+- Interior Design Node.
+- Cafe Design Node.
+- Logic Design Node.
+- Domain SDK.
+- Cross-domain task routing.
+- Domain-specific knowledge.
+
+Exit criteria:
+
+Multiple domain nodes successfully collaborate on a shared engineering or design task.
+
+PHASE 6 — DISTRIBUTED COMPUTING
+
+Deliverables:
+
+- Remote node deployment.
+- Compute worker pools.
+- GPU scheduling.
+- Secure remote communication.
+- Resource accounting.
+- Distributed execution recovery.
+
+Exit criteria:
+
+Independent infrastructure operators can contribute authorized resources to IUIN.
+
+PHASE 7 — OPEN GLOBAL ECOSYSTEM
+
+Deliverables:
+
+- Public developer SDKs.
+- Agent marketplace.
+- Node marketplace.
+- Community governance.
+- Public documentation.
+- Contribution system.
+- Multi-region deployment options.
+
+Exit criteria:
+
+External developers can create, publish, register and operate interoperable IUIN nodes.
+
+---
+
+MASTER TESTING AND QUALITY ASSURANCE PLAN
+
+7.1 Unit Testing
+
+Test individual components:
+
+- Task validation.
+- Node registration.
+- Capability matching.
+- Model adapters.
+- Result formatting.
+- Evidence records.
+- Authorization.
+- Error handling.
+
+7.2 Integration Testing
+
+Test:
+
+- API and database.
+- Orchestrator and model adapters.
+- Orchestrator and nodes.
+- Messaging and workers.
+- Verification and knowledge services.
+- Authentication and authorization.
+
+7.3 End-to-End Testing
+
+Test complete scenarios:
+
+1. User submits research task.
+2. Orchestrator creates subtasks.
+3. Three models independently execute.
+4. Results are collected.
+5. Conflicts are identified.
+6. Evidence is attached.
+7. Human reviewer evaluates findings.
+8. Final report is produced.
+9. Audit records are stored.
+
+7.4 Security Testing
+
+- Authentication bypass.
+- Unauthorized node access.
+- Privilege escalation.
+- Injection attacks.
+- Prompt injection.
+- Malicious agent execution.
+- Data leakage.
+- Secret exposure.
+- Replay attacks.
+- Denial of service.
+
+7.5 Performance Testing
+
+Measure:
+
+- Request throughput.
+- Task completion time.
+- Model latency.
+- Queue delay.
+- Database performance.
+- Node availability.
+- Resource consumption.
+- Cost per completed task.
+
+7.6 Reproducibility Testing
+
+Execute the same task using:
+
+- Same model versions.
+- Same instructions.
+- Same source data.
+- Same execution parameters.
+
+Compare the outputs and record expected sources of nondeterminism.
+
+7.7 Initial Prototype Acceptance Tests
+
+Test| Expected outcome
+Three model connections| All configured models respond
+Model timeout| Failure is recorded
+Task submission| Unique task ID generated
+Parallel execution| Independent execution records created
+Result collection| All received outputs retained
+Model comparison| Differences are recorded
+Evidence tracking| Source references are retained
+Report generation| Structured report produced
+Audit logging| Execution trace available
+Invalid request| Standard error returned
+
+---
+
+MASTER DOCUMENTATION REQUIREMENTS
+
+The following documentation must be maintained throughout development.
+
+Document| File
+Project overview| README.md
+Architecture| SYSTEM_ARCHITECTURE.md
+Node specification| UNIVERSAL_NODE_SPEC.md
+Communication protocol| UICP_SPEC.md
+Database design| DATABASE_SPEC.md
+API documentation| API_SPEC.md
+Security architecture| SECURITY_SPEC.md
+Verification framework| VERIFICATION_SPEC.md
+Development guide| DEVELOPMENT.md
+Deployment guide| DEPLOYMENT.md
+Testing guide| TESTING.md
+Contribution guide| CONTRIBUTING.md
+Governance| GOVERNANCE.md
+Change history| CHANGELOG.md
+
+Architecture decisions should additionally be recorded as ADRs (Architecture Decision Records).
+
+Each ADR should contain:
+
+- Decision ID.
+- Problem.
+- Context.
+- Options considered.
+- Selected approach.
+- Consequences.
+- Date.
+- Review status.
+
+---
+
+MASTER ENGINEERING COMPLETION MATRIX
+
+Engineering area| Specification status
+System architecture| Initial baseline prepared
+Organization architecture| Initial baseline prepared
+Universal nodes| Initial baseline prepared
+UICP protocol| Experimental draft
+Database design| Initial schema prepared
+API architecture| Initial contract prepared
+Security| Initial baseline prepared
+Evidence verification| Initial workflow prepared
+Cloud architecture| Proposed
+SDK| Design stage
+Agent marketplace| Design stage
+Production implementation| Not yet completed
+Production deployment| Not yet completed
+Independent security audit| Not yet completed
+
+---
+
+FINAL IUIN ENGINEERING OBJECTIVE
+
+INFINITY UNIVERSAL INTELLIGENCE NETWORK will become an open-source collaborative intelligence infrastructure connecting independent AI models, humans, researchers, specialized agents, domain experts, software tools and distributed computing resources.
+
+The system will enable these independent participants to:
+
+1. Discover one another through standardized node interfaces.
+2. Share authorized capabilities.
+3. Collaborate on complex problems.
+4. Divide large tasks into manageable subtasks.
+5. Execute work independently or collaboratively.
+6. Compare different solutions.
+7. Validate claims through evidence.
+8. Include human expert judgment.
+9. Preserve reproducible records.
+10. Contribute verified knowledge to a shared ecosystem.
+
+THE ULTIMATE VISION
+
+ONE UNIVERSAL NETWORK.
+
+MULTIPLE INDEPENDENT INTELLIGENCE SYSTEMS.
+
+UNLIMITED COLLABORATION.
+
+TRANSPARENT KNOWLEDGE.
+
+VERIFIABLE RESULTS.
+
+COLLECTIVE INTELLIGENCE FOR HUMANITY.
+
+INFINITY UNIVERSAL INTELLIGENCE NETWORK (IUIN)
+
+A COLLABORATIVE INTELLIGENCE INFRASTRUCTURE FOR HUMANITY.
+
+---
+
+END OF MASTER ENGINEERING SPECIFICATION — VERSION 1.0
+
+DOCUMENT PACKAGE: SAS + UNS + UICP + DATABASE/API + SECURITY/VERIFICATION/GOVERNANCE.

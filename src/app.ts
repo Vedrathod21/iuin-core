@@ -13,6 +13,15 @@ import {
   UICP_MODULES,
   SIX_ROADMAP_PHASES,
   PROPOSED_TECH_STACK,
+  FOUNDATIONAL_DECISIONS,
+  CORE_OBJECTIVES,
+  UNIVERSAL_DOMAIN_NODE_TEMPLATE,
+  MODEL_COLLABORATION_MODULES,
+  AGENT_CATEGORIES,
+  ENGINEERING_ROADMAP_PHASES,
+  ENGINEERING_COMPLETION_MATRIX,
+  CENTRAL_INTELLIGENCE_OFFICE_ROLES,
+  UAMIE_EXECUTION_STAGES,
   getAuditLog,
 } from './registry.js';
 import { validateEnvelope, createTaskRequest, signEnvelope } from './uicp.js';
@@ -142,10 +151,12 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(observabilityMiddleware);
 
-  // API v2 compatibility alias -> rewrite /v2/* to /v1/* cleanly
+  // API v2 and /api/v1 compatibility aliases -> rewrite to /v1/* cleanly
   app.use((req: Request, _res: Response, next: NextFunction) => {
     if (req.url.startsWith('/v2/')) {
       req.url = '/v1/' + req.url.slice(4);
+    } else if (req.url.startsWith('/api/v1/')) {
+      req.url = '/v1/' + req.url.slice(8);
     }
     next();
   });
@@ -515,7 +526,10 @@ export function createApp() {
     res.json(
       reg.list({
         node_type: req.query.node_type as NodeType | undefined,
+        status: req.query.status as NodeStatus | undefined,
         capability: req.query.capability as string | undefined,
+        domain: req.query.domain as string | undefined,
+        protocol_version: req.query.protocol_version as string | undefined,
       })
     );
   });
@@ -593,12 +607,26 @@ export function createApp() {
   app.get('/v1/blueprint', rbacGuard('readonly'), (_req: Request, res: Response) => {
     res.json({
       version: '2.0',
+      master_blueprint_version: '1.0',
+      vision:
+        'Build an open-source collaborative intelligence infrastructure connecting independent AI models, humans, specialized agents, domain experts, research systems, and distributed computing resources.',
+      core_principle:
+        'One Universal Network + Multiple Independent Intelligence Systems + Shared Knowledge + Verifiable Collaboration.',
+      foundational_decisions: FOUNDATIONAL_DECISIONS,
+      core_objectives: CORE_OBJECTIVES,
       departments: FIVE_DEPARTMENTS,
       governance_offices: GOVERNANCE_OFFICES,
       technical_layers: TWELVE_TECHNICAL_LAYERS,
       uicp_modules: UICP_MODULES,
       roadmap_phases: SIX_ROADMAP_PHASES,
+      engineering_roadmap: ENGINEERING_ROADMAP_PHASES,
       proposed_stack: PROPOSED_TECH_STACK,
+      domain_node_template: UNIVERSAL_DOMAIN_NODE_TEMPLATE,
+      model_collaboration_modules: MODEL_COLLABORATION_MODULES,
+      agent_categories: AGENT_CATEGORIES,
+      central_intelligence_office_roles: CENTRAL_INTELLIGENCE_OFFICE_ROLES,
+      uamie_execution_stages: UAMIE_EXECUTION_STAGES,
+      completion_matrix: ENGINEERING_COMPLETION_MATRIX,
     });
   });
 
@@ -939,6 +967,8 @@ export function createApp() {
         department: d.department,
         specializations: d.specializations,
         capabilities: d.capabilities,
+        related_domains: d.related_domains || [],
+        template_modules: d.template_modules || UNIVERSAL_DOMAIN_NODE_TEMPLATE,
         requires_human_oversight: Boolean(d.requires_human_oversight),
       }))
     );

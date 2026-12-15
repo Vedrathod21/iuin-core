@@ -217,6 +217,11 @@ function buildDeterministicUamie(params: {
       coordination_scope: 'Overall objective alignment across all 5 IUIN departments',
     },
     {
+      office_role: 'Chief Strategy Officer',
+      assigned_to: team[0].profession,
+      coordination_scope: 'Methodologies, Scenario A–D trade-offs, and resource prioritization',
+    },
+    {
       office_role: 'Chief Research Officer',
       assigned_to: 'agent-research-001 + Research & Innovation Dept',
       coordination_scope: '3-model evidence synthesis and literature gap tracking',
@@ -228,20 +233,36 @@ function buildDeterministicUamie(params: {
       coordination_scope: 'Concept coherence, spatial/UX layout, and visualization specs',
     },
     {
-      office_role: 'Chief Technology & Engineering Officer',
+      office_role: 'Chief Technology Officer',
       assigned_to:
         team.find((t) => t.department.includes('Technical'))?.profession || team[0].profession,
-      coordination_scope: 'Systems architecture, energy/tech integration, and UICP interoperability',
+      coordination_scope: 'UICP interoperability, tech stack integration, and energy architecture',
     },
     {
-      office_role: 'Chief Quality, Safety & Risk Officer',
-      assigned_to: 'verification-audit-001 + human-expert-001',
-      coordination_scope: 'Independent adversarial audit, FMEA risks, and human sign-off gate',
+      office_role: 'Chief Engineering Officer',
+      assigned_to:
+        team.find((t) => t.department.includes('Technical'))?.profession || 'agent-coding-001',
+      coordination_scope: 'Technical specifications, WBS engineering tracks, and FMEA boundaries',
     },
     {
-      office_role: 'Chief Innovation & Operations Officer',
-      assigned_to: 'agent-innovation-001 + agent-meta-001',
-      coordination_scope: 'Parallel WBS scheduling, Innovation Lab, and DOCX/PDF deliverable assembly',
+      office_role: 'Chief Quality and Verification Officer',
+      assigned_to: 'verification-001 + human-expert-001',
+      coordination_scope: 'Evidence traceability, claim verification, and final quality gate',
+    },
+    {
+      office_role: 'Chief Security and Risk Officer',
+      assigned_to: 'verification-audit-001 + agent-security-001',
+      coordination_scope: 'Adversarial security audit, prompt defense, and failure-mode mitigations',
+    },
+    {
+      office_role: 'Chief Innovation Officer',
+      assigned_to: 'agent-innovation-001',
+      coordination_scope: 'Proven vs experimental architecture discovery and Scenario D exploration',
+    },
+    {
+      office_role: 'Chief Operations Officer',
+      assigned_to: 'agent-meta-001 + tool-docgen-001',
+      coordination_scope: 'Parallel WBS scheduling, Meta-Review, and DOCX/PDF deliverable assembly',
     },
   ];
 
@@ -633,6 +654,36 @@ function buildDeterministicUamie(params: {
         notes: 'Pending human-expert-001 sign-off in Expert Verification.',
       },
     ],
+    feature_intelligence: {
+      existing_features: [
+        '3-Model Parallel Comparison & Agreement Scoring',
+        'UICP/0.1–0.2 Signed Envelope & Replay Ledger',
+        'Dynamic Profession Organization & Parallel WBS Tracks',
+      ],
+      missing_features: missing.map((m) => `${m.role} specialist coverage (${m.priority})`),
+      weak_or_redundant_features: [
+        'Deterministic prototype comparisons lack external empirical citations until human review.',
+      ],
+      advanced_opportunities: [
+        'Run cross-domain compatibility simulations across Scenario B & Scenario C tiers.',
+        'Bind external DOI / standards URIs directly inside the Verification Queue.',
+      ],
+    },
+    response_summary: {
+      departments_activated: Array.from(new Set(team.map((t) => t.department))),
+      key_developments: [
+        `${team.length} profession nodes structured across ${parallelTracks.length} WBS tracks`,
+        `${wbsTasks.length} work packages coordinated with Scenario A–D trade-offs`,
+        `${knowledgeGraph.length} knowledge graph triples linked to audit and verification gates`,
+      ],
+      visualization_summary: [
+        'Interactive multi-ring Node Network topology SVG with live task path tracing',
+        'Scenario A–D grouped comparison scorecards (Feasibility, Performance, Cost, Energy)',
+        'Knowledge Graph relationship matrix & DOCX/PDF architectural deliverable flow',
+      ],
+      next_development_opportunity:
+        'Review flagged audit findings and attach verified domain sources in Expert Verification before approving the final deliverable.',
+    },
   };
 }
 

@@ -275,5 +275,55 @@ describe('IUIN Phases 8–22 End-to-End Integration', () => {
     expect(report.reproducibility.participating_nodes).toContain('final-outcome-001');
     expect(report.reproducibility.connections_traversed).toContain('verification-001 -> final-outcome-001');
   });
+
+  it('Aligns with Master Blueprint v1.0 & Master Engineering Spec v1.0 (/api/v1, Phases 0-7, Domain Specializations, UNS discovery)', async () => {
+    const app = createApp();
+
+    // /api/v1 compatibility alias & Master Blueprint v1.0 payload
+    const bp = await request(app).get('/api/v1/blueprint');
+    expect(bp.status).toBe(200);
+    expect(bp.body.master_blueprint_version).toBe('1.0');
+    expect(bp.body.foundational_decisions).toHaveLength(8);
+    expect(bp.body.core_objectives).toHaveLength(14);
+    expect(bp.body.engineering_roadmap).toHaveLength(8);
+    expect(bp.body.engineering_roadmap[0].phase).toBe(0);
+    expect(bp.body.engineering_roadmap[7].phase).toBe(7);
+    expect(bp.body.domain_node_template).toHaveLength(10);
+    expect(bp.body.model_collaboration_modules).toHaveLength(14);
+    expect(bp.body.agent_categories).toHaveLength(10);
+    expect(bp.body.central_intelligence_office_roles).toHaveLength(10);
+    expect(bp.body.uamie_execution_stages).toHaveLength(20);
+    expect(bp.body.completion_matrix.length).toBeGreaterThanOrEqual(12);
+
+    // Full §3.1 domain specializations & §3.3 10-module template
+    const doms = await request(app).get('/api/v1/domains');
+    expect(doms.status).toBe(200);
+    const interior = doms.body.find((d: any) => d.key === 'interior_design');
+    const cafe = doms.body.find((d: any) => d.key === 'cafe_design');
+    const logic = doms.body.find((d: any) => d.key === 'logic_design');
+    expect(interior.specializations).toHaveLength(18);
+    expect(cafe.specializations).toHaveLength(20);
+    expect(logic.specializations).toHaveLength(19);
+    expect(interior.template_modules).toHaveLength(10);
+
+    // UNS node discovery filters
+    const filteredNodes = await request(app).get('/api/v1/nodes?protocol_version=0.2&domain=interior_design');
+    expect(filteredNodes.status).toBe(200);
+    expect(filteredNodes.body.some((n: any) => n.node_id === 'domain-interior-001')).toBe(true);
+
+    // UAMIE v1.0 10-role CIO, feature intelligence & response summary check
+    const uamieTask = await request(app).post('/api/v1/tasks').send({
+      title: 'UAMIE v1.0 Completeness Verification',
+      question: 'Design a smart modular cafe interior with low-power RTL occupancy sensing.',
+      professions: ['Interior Architect', 'Embedded Logic Engineer'],
+      execution_mode: 'mock',
+      enable_uamie: true,
+    });
+    expect(uamieTask.status).toBe(200);
+    expect(uamieTask.body.report.uamie.central_intelligence_office).toHaveLength(10);
+    expect(uamieTask.body.report.uamie.feature_intelligence.existing_features.length).toBeGreaterThan(0);
+    expect(uamieTask.body.report.uamie.response_summary.next_development_opportunity.length).toBeGreaterThan(10);
+  });
 });
+
 

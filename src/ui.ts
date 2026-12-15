@@ -533,16 +533,28 @@ export function renderDashboardHtml(): string {
           </div>
         </div>
 
-        <!-- 6-Phase Roadmap & Proposed Tech Stack -->
+        <!-- Engineering Roadmap (Phases 0-7) & Proposed Tech Stack -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-slate-800/80">
           <div class="lg:col-span-7 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
-            <h2 class="text-sm font-semibold text-slate-100">06. Six-Phase Development Roadmap</h2>
+            <h2 class="text-sm font-semibold text-slate-100">06. Engineering Master Roadmap (Phases 0–7)</h2>
             <div id="roadmapPhasesGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"></div>
           </div>
-          <div class="lg:col-span-5 bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
-            <h2 class="text-sm font-semibold text-slate-100">07. Proposed & Integrated Technology Stack</h2>
-            <div id="proposedStackList" class="space-y-2.5 text-xs"></div>
+          <div class="lg:col-span-5 space-y-6">
+            <div class="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+              <h2 class="text-sm font-semibold text-slate-100">07. Proposed & Integrated Technology Stack</h2>
+              <div id="proposedStackList" class="space-y-2.5 text-xs"></div>
+            </div>
+            <div class="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+              <h2 class="text-sm font-semibold text-slate-100">08. Universal Domain Node 10-Module Template</h2>
+              <div id="domainTemplateList" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs"></div>
+            </div>
           </div>
+        </div>
+
+        <!-- Master Engineering Completion Matrix -->
+        <div class="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
+          <h2 class="text-sm font-semibold text-slate-100">09. Master Engineering Completion Matrix</h2>
+          <div id="completionMatrixGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs"></div>
         </div>
       </section>
 
@@ -1370,6 +1382,20 @@ export function renderDashboardHtml(): string {
             (u.tech_and_energy_intelligence.energy_and_efficiency || []).forEach(x => { html += '<li>' + esc(x) + '</li>'; });
             html += '</ul></div></div>';
           }
+
+          if (u.feature_intelligence) {
+            html += '<div class="pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">';
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-amber-400">Feature Intelligence · Coverage</div><ul class="list-disc list-inside text-slate-400 space-y-1">';
+            (u.feature_intelligence.existing_features || []).forEach(x => { html += '<li>Existing: ' + esc(x) + '</li>'; });
+            (u.feature_intelligence.missing_features || []).forEach(x => { html += '<li>Missing: ' + esc(x) + '</li>'; });
+            html += '</ul></div>';
+            html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 space-y-1.5"><div class="font-semibold text-emerald-400">Advanced & Next Development Opportunity</div><ul class="list-disc list-inside text-slate-400 space-y-1">';
+            (u.feature_intelligence.advanced_opportunities || []).forEach(x => { html += '<li>' + esc(x) + '</li>'; });
+            if (u.response_summary?.next_development_opportunity) {
+              html += '<li class="text-slate-200">' + esc(u.response_summary.next_development_opportunity) + '</li>';
+            }
+            html += '</ul></div></div>';
+          }
         }
       }
 
@@ -1877,11 +1903,20 @@ export function renderDashboardHtml(): string {
         document.getElementById('technicalLayersGrid').innerHTML = layerHtml;
 
         let roadHtml = '';
-        (bp.roadmap_phases || []).forEach(p => {
+        const phasesList = (bp.engineering_roadmap && bp.engineering_roadmap.length) ? bp.engineering_roadmap : (bp.roadmap_phases || []);
+        phasesList.forEach(p => {
           roadHtml += '<div class="p-3 rounded bg-[#0b0f17] border border-slate-800/80 space-y-1">';
           roadHtml += '<div class="flex items-center justify-between font-mono-tabular"><span class="text-amber-400">Phase ' + esc(p.phase) + '</span><span class="text-emerald-400">' + esc(p.status) + '</span></div>';
           roadHtml += '<div class="font-medium text-slate-100">' + esc(p.title) + '</div>';
-          roadHtml += '<div class="text-slate-400 leading-relaxed">' + esc(p.summary) + '</div></div>';
+          if (p.deliverables && p.deliverables.length) {
+            roadHtml += '<div class="text-slate-400 leading-relaxed">' + esc(p.deliverables.join(' · ')) + '</div>';
+          } else {
+            roadHtml += '<div class="text-slate-400 leading-relaxed">' + esc(p.summary) + '</div>';
+          }
+          if (p.exit_criteria) {
+            roadHtml += '<div class="text-[11px] text-slate-500 pt-1 border-t border-slate-800/60">Exit: ' + esc(p.exit_criteria) + '</div>';
+          }
+          roadHtml += '</div>';
         });
         const roadEl = document.getElementById('roadmapPhasesGrid');
         if (roadEl) roadEl.innerHTML = roadHtml;
@@ -1894,6 +1929,24 @@ export function renderDashboardHtml(): string {
         });
         const stackEl = document.getElementById('proposedStackList');
         if (stackEl) stackEl.innerHTML = stackHtml;
+
+        const tplEl = document.getElementById('domainTemplateList');
+        if (tplEl) {
+          tplEl.innerHTML = (bp.domain_node_template || []).map((mod, i) =>
+            '<div class="p-2 rounded bg-[#0b0f17] border border-slate-800/80 text-slate-300"><span class="font-mono-tabular text-amber-400">' + String(i + 1).padStart(2, '0') + '.</span> ' + esc(mod) + '</div>'
+          ).join('');
+        }
+
+        const matEl = document.getElementById('completionMatrixGrid');
+        if (matEl) {
+          matEl.innerHTML = (bp.completion_matrix || []).map(item =>
+            '<div class="p-2.5 rounded bg-[#0b0f17] border border-slate-800/80 flex items-center justify-between gap-2">' +
+              '<div class="min-w-0"><div class="font-medium text-slate-200 truncate">' + esc(item.area) + '</div>' +
+              '<div class="text-[11px] text-slate-500 truncate">' + esc(item.spec_status) + '</div></div>' +
+              '<span class="font-mono-tabular text-[11px] text-emerald-400 shrink-0">' + esc(item.runtime_status) + '</span>' +
+            '</div>'
+          ).join('');
+        }
 
         const sel = document.getElementById('domainSelect');
         let optHtml = '';

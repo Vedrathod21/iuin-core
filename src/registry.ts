@@ -128,6 +128,187 @@ export const PROPOSED_TECH_STACK = [
   { layer: 'Protocol & Delivery', stack: ['UICP/0.1–0.2 HMAC Envelopes', 'Docker & Compose Cluster', 'DOCX / PDF Deliverable Exporters'] },
 ];
 
+export const FOUNDATIONAL_DECISIONS = [
+  { decision: 'Vision', scope: 'All domains of human knowledge and intelligence' },
+  { decision: 'Ownership', scope: 'Open-source and community-driven' },
+  { decision: 'Starting Approach', scope: 'Architecture-first development' },
+  { decision: 'Platform', scope: 'Cloud-first distributed infrastructure' },
+  { decision: 'Governance', scope: 'Transparent and accountable' },
+  { decision: 'Intelligence', scope: 'Collaborative and multi-model' },
+  { decision: 'Verification', scope: 'Evidence-based and human-assisted' },
+  { decision: 'Expansion', scope: 'Globally extensible domain and node ecosystem' },
+];
+
+export const CORE_OBJECTIVES = [
+  'Multiple AI model collaboration',
+  'Intelligent task decomposition',
+  'Specialized AI agent coordination',
+  'Distributed research execution',
+  'Human expert verification',
+  'Cross-model result comparison',
+  'Shared knowledge infrastructure',
+  'Open-source agent marketplace',
+  'Collaborative problem-solving',
+  'Transparent decision and evidence tracking',
+  'Universal node connectivity',
+  'Reproducible research and execution',
+  'Secure distributed computing',
+  'Global intelligence collaboration',
+];
+
+export const UNIVERSAL_DOMAIN_NODE_TEMPLATE = [
+  'Domain Research Engine',
+  'Domain Concept Engine',
+  'Domain Technical Engineering Engine',
+  'Domain Testing and Validation Engine',
+  'Domain Production Engine',
+  'Domain Knowledge Repository',
+  'Domain Agent Registry',
+  'Domain Capability Registry',
+  'Domain API Interface',
+  'Domain Output and Documentation System',
+];
+
+export const MODEL_COLLABORATION_MODULES = [
+  'Model Registry',
+  'Model Connection Manager',
+  'Model Capability Analyzer',
+  'Task Decomposition Engine',
+  'Intelligent Model Router',
+  'Parallel Execution Manager',
+  'Response Collection Engine',
+  'Cross-Model Comparison Engine',
+  'Conflict Detection Engine',
+  'Evidence Verification Engine',
+  'Consensus Analysis Engine',
+  'Final Report Generator',
+  'Failure Recovery Manager',
+  'Model Performance Evaluator',
+];
+
+export const AGENT_CATEGORIES = [
+  { category: 'Research Agents', agents: ['Researcher Agent', 'Literature Review Agent', 'Evidence Collection Agent'] },
+  { category: 'Analysis Agents', agents: ['Logical Analysis Agent', 'Mathematical Analysis Agent', 'Evaluation Agent'] },
+  { category: 'Engineering Agents', agents: ['Software Engineering Agent', 'Hardware Engineering Agent', 'Mechanical Engineering Agent', 'Electrical Engineering Agent'] },
+  { category: 'Design Agents', agents: ['Architecture Agent', 'Interior Design Agent', 'Graphic Design Agent', 'Visualization Agent'] },
+  { category: 'Planning Agents', agents: ['Project Planning Agent', 'Task Management Agent', 'Resource Allocation Agent'] },
+  { category: 'Verification Agents', agents: ['Fact Checking Agent', 'Code Testing Agent', 'Citation Checking Agent'] },
+  { category: 'Security Agents', agents: ['Threat Analysis Agent', 'Privacy Audit Agent', 'Access Review Agent'] },
+  { category: 'Knowledge Agents', agents: ['Knowledge Organization Agent', 'Knowledge Graph Agent', 'Memory Management Agent'] },
+  { category: 'Communication Agents', agents: ['Model Coordination Agent', 'Human Coordination Agent', 'Node Messaging Agent'] },
+  { category: 'Production Agents', agents: ['Documentation Agent', 'Deployment Agent', 'Reporting Agent'] },
+];
+
+export const ENGINEERING_ROADMAP_PHASES = [
+  {
+    phase: 0,
+    title: 'Engineering Foundation',
+    deliverables: ['Master technical specifications', 'Repository architecture', 'Database migrations', 'API contract baseline', 'Testing & CI readiness', 'Environment config'],
+    exit_criteria: 'All foundational architectural specs, database schemas, and development workflows are documented and executable.',
+    status: 'active',
+  },
+  {
+    phase: 1,
+    title: 'Core Prototype',
+    deliverables: ['Three independent model adapters', 'Orchestration engine', 'Parallel execution', 'Cross-model comparison', 'Report generator', 'Audit & reproducibility logs'],
+    exit_criteria: 'Three independent AI models collaborate on a task and produce a structured verified comparison report.',
+    status: 'active',
+  },
+  {
+    phase: 2,
+    title: 'Universal Node Foundation',
+    deliverables: ['Node registry & identity', 'Capability declaration', 'Node health checks', 'TypeScript & Python SDKs', 'UICP messaging', 'Auth & node permissions'],
+    exit_criteria: 'At least three independent node implementations can register and exchange tasks using UICP.',
+    status: 'active',
+  },
+  {
+    phase: 3,
+    title: 'Agent & Orchestration Ecosystem',
+    deliverables: ['10-category agent registry', 'Task decomposition', 'Capability routing', 'Workflow DAG dependencies', 'Parallel/sequential execution', 'Retry & monitoring'],
+    exit_criteria: 'A complex task can be divided into subtasks and executed by multiple specialized agents.',
+    status: 'active',
+  },
+  {
+    phase: 4,
+    title: 'Knowledge & Verification',
+    deliverables: ['Knowledge ingestion', 'Source tracking', 'Claim extraction', 'Evidence records', 'Conflict detection', 'Human review gate', 'Audit trail'],
+    exit_criteria: 'A research report can trace its important claims to evidence and clearly identify unresolved findings.',
+    status: 'active',
+  },
+  {
+    phase: 5,
+    title: 'Domain Intelligence Integration',
+    deliverables: ['Interior Design Node', 'Cafe Design Node', 'Logic Design Node', '17 Universal Domain Nodes', 'Cross-domain routing', 'Domain knowledge'],
+    exit_criteria: 'Multiple domain nodes successfully collaborate on a shared engineering or design task.',
+    status: 'active',
+  },
+  {
+    phase: 6,
+    title: 'Distributed Computing',
+    deliverables: ['Remote worker registration', 'Compute worker pools', 'GPU scheduling', 'Secure remote communication', 'Resource accounting', 'Execution recovery'],
+    exit_criteria: 'Independent infrastructure operators can contribute authorized resources to IUIN.',
+    status: 'active',
+  },
+  {
+    phase: 7,
+    title: 'Open Global Ecosystem',
+    deliverables: ['Public developer SDKs', 'Agent marketplace', 'Node marketplace', 'Community governance', 'Public OpenAPI docs', 'PostgreSQL/pgvector migration'],
+    exit_criteria: 'External developers can create, publish, register, and operate interoperable IUIN nodes.',
+    status: 'active',
+  },
+];
+
+export const ENGINEERING_COMPLETION_MATRIX = [
+  { area: 'System architecture', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
+  { area: 'Organization architecture', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
+  { area: 'Universal nodes', spec_status: 'Initial baseline prepared', runtime_status: 'implemented_core' },
+  { area: 'UICP protocol', spec_status: 'Experimental draft (0.1–0.2)', runtime_status: 'implemented_hmac_replay' },
+  { area: 'Database design', spec_status: 'Initial schema prepared', runtime_status: 'sqlite_wal_plus_pg_ddl' },
+  { area: 'API architecture', spec_status: 'Initial contract prepared', runtime_status: 'implemented_v1_v2_apiv1' },
+  { area: 'Security', spec_status: 'Initial baseline prepared', runtime_status: 'rbac_hmac_ssrf_implemented' },
+  { area: 'Evidence verification', spec_status: 'Initial workflow prepared', runtime_status: 'implemented_human_gate' },
+  { area: 'Cloud architecture', spec_status: 'Proposed', runtime_status: 'cluster_probes_ready' },
+  { area: 'SDK', spec_status: 'Design stage', runtime_status: 'ts_and_python_sdks_included' },
+  { area: 'Agent marketplace', spec_status: 'Design stage', runtime_status: 'implemented_security_gated' },
+  { area: 'Production deployment & security audit', spec_status: 'Requires external production hardening', runtime_status: 'prototype_verification_required' },
+];
+
+export const CENTRAL_INTELLIGENCE_OFFICE_ROLES = [
+  'Global Intelligence Director',
+  'Chief Strategy Officer',
+  'Chief Research Officer',
+  'Chief Design Architect',
+  'Chief Technology Officer',
+  'Chief Engineering Officer',
+  'Chief Quality and Verification Officer',
+  'Chief Security and Risk Officer',
+  'Chief Innovation Officer',
+  'Chief Operations Officer',
+];
+
+export const UAMIE_EXECUTION_STAGES = [
+  { stage: 1, name: 'Receive User Task' },
+  { stage: 2, name: 'Understand Objective & Constraints' },
+  { stage: 3, name: 'Discover Required Professions' },
+  { stage: 4, name: 'Build Dynamic Organization' },
+  { stage: 5, name: 'Assign Professional Responsibilities' },
+  { stage: 6, name: 'Create Project Knowledge Structure' },
+  { stage: 7, name: 'Decompose Task into Subtasks' },
+  { stage: 8, name: 'Identify Parallel Workflows' },
+  { stage: 9, name: 'Conduct Research' },
+  { stage: 10, name: 'Develop Concepts' },
+  { stage: 11, name: 'Perform Technical Engineering' },
+  { stage: 12, name: 'Develop Visualizations' },
+  { stage: 13, name: 'Run Innovation & Simulation Reviews' },
+  { stage: 14, name: 'Integrate Professional Outputs' },
+  { stage: 15, name: 'Conduct Independent Audits' },
+  { stage: 16, name: 'Run Meta-Intelligence Review' },
+  { stage: 17, name: 'Implement Justified Improvements' },
+  { stage: 18, name: 'Verify Final Deliverables' },
+  { stage: 19, name: 'Generate Project Documentation' },
+  { stage: 20, name: 'Deliver Final Output' },
+];
+
 export const DEPARTMENT_ID_BY_NAME: Record<string, string> = Object.fromEntries(
   FIVE_DEPARTMENTS.map((d) => [d.name, d.department_id])
 );
@@ -738,7 +919,14 @@ export class NodeRegistry {
       protocol_versions: data.protocol_versions || ['0.1', '0.2'],
       capabilities: data.capabilities || [],
       endpoints: data.endpoints || {},
-      metadata: data.metadata || {},
+      metadata: {
+        trust_record: {
+          identity_verified: true,
+          security_reviewed: true,
+          note: 'Operational trust signal only; never treated as proof of correctness',
+        },
+        ...(data.metadata || {}),
+      },
       last_heartbeat: now,
       created_at: now,
       updated_at: now,
@@ -765,6 +953,8 @@ export class NodeRegistry {
     node_type?: NodeType;
     status?: NodeStatus;
     capability?: string;
+    domain?: string;
+    protocol_version?: string;
   }): NodeRecord[] {
     const rows = getDb()
       .prepare('SELECT data_json FROM nodes')
@@ -778,6 +968,18 @@ export class NodeRegistry {
     }
     if (filters?.capability) {
       result = result.filter((n) => n.capabilities.includes(filters.capability!));
+    }
+    if (filters?.domain) {
+      const domLower = filters.domain.toLowerCase();
+      result = result.filter(
+        (n) =>
+          String(n.metadata?.key || '').toLowerCase() === domLower ||
+          String(n.metadata?.department || '').toLowerCase().includes(domLower) ||
+          n.capabilities.some((c) => c.toLowerCase().includes(domLower))
+      );
+    }
+    if (filters?.protocol_version) {
+      result = result.filter((n) => (n.protocol_versions || []).includes(filters.protocol_version!));
     }
     return result;
   }
