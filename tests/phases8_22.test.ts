@@ -324,6 +324,139 @@ describe('IUIN Phases 8–22 End-to-End Integration', () => {
     expect(uamieTask.body.report.uamie.feature_intelligence.existing_features.length).toBeGreaterThan(0);
     expect(uamieTask.body.report.uamie.response_summary.next_development_opportunity.length).toBeGreaterThan(10);
   });
+
+  it('Universal Node Mesh: wires all 9 node types + subsystems, auto-wires dynamic additions, traverses full mesh, and upgrades final_outcome on human verification', async () => {
+    const app = createApp();
+
+    // 1. Sync full platform node mesh
+    const wired = await request(app).post('/v1/network/wire-all');
+    expect(wired.status).toBe(200);
+    expect(wired.body.synced_categories.models).toBeGreaterThanOrEqual(4);
+    expect(wired.body.synced_categories.agents).toBeGreaterThanOrEqual(10);
+    expect(wired.body.synced_categories.domains).toBeGreaterThanOrEqual(20);
+    expect(wired.body.synced_categories.workers).toBeGreaterThanOrEqual(3);
+    expect(wired.body.synced_categories.tools).toBeGreaterThanOrEqual(1);
+    for (const nt of ['ai_model', 'ai_agent', 'human', 'research', 'tool', 'compute', 'domain', 'knowledge', 'verification']) {
+      expect(wired.body.by_type[nt]).toBeGreaterThanOrEqual(1);
+    }
+
+    // 2. Dynamic subsystem registrations auto-create & wire Universal Nodes
+    const newModel = await request(app).post('/v1/models').send({
+      display_name: 'DeepSeek Open Research 32B',
+      provider: 'ollama',
+      model_name: 'deepseek-r1:32b',
+      capabilities: ['reasoning', 'research'],
+    });
+    expect(newModel.status).toBe(200);
+
+    const newAgent = await request(app).post('/v1/agents').send({
+      name: 'Climate Simulation Agent',
+      role: 'Runs atmospheric boundary validation',
+      capabilities: ['climate_sim'],
+      requires_human_gate: true,
+    });
+    expect(newAgent.status).toBe(200);
+
+    const newWorker = await request(app).post('/v1/workers/register').send({
+      name: 'NodeMesh Edge GPU Worker',
+      region: 'ap-south',
+      cpu_cores: 8,
+      has_gpu: true,
+      gpu_memory_gb: 24,
+    });
+    expect(newWorker.status).toBe(200);
+
+    const pubPlugin = await request(app).post('/v1/marketplace').send({
+      name: 'Thermal Acoustic Solver Plugin',
+      listing_type: 'tool',
+      capabilities: ['thermal_acoustics'],
+    });
+    expect(pubPlugin.status).toBe(200);
+    await request(app).post(`/v1/marketplace/${pubPlugin.body.listing_id}/review`).send({ decision: 'passed' });
+    const instPlugin = await request(app).post(`/v1/marketplace/${pubPlugin.body.listing_id}/install`);
+    expect(instPlugin.status).toBe(200);
+
+    const net = await request(app).get('/v1/network');
+    expect(net.status).toBe(200);
+    const nodeIds = new Set((net.body.nodes || []).map((n: any) => n.node_id));
+    expect(nodeIds.has('node-user-001')).toBe(true);
+    expect(nodeIds.has('tool-registry-001')).toBe(true);
+    expect(nodeIds.has('memory-hub-001')).toBe(true);
+    expect(nodeIds.has('gemini-cloud-001')).toBe(true);
+    expect(nodeIds.has(newModel.body.node_id)).toBe(true);
+    expect(nodeIds.has(newAgent.body.agent_id)).toBe(true);
+    expect(nodeIds.has(newWorker.body.worker_id)).toBe(true);
+    expect(nodeIds.has(`mkt-node-${pubPlugin.body.listing_id}`)).toBe(true);
+
+    // 3. Seed scoped memory + execute collaborative task across full connected mesh
+    await request(app).post('/v1/memory').send({
+      scope: 'global',
+      owner_id: 'iuin',
+      key_name: 'thermal_standard',
+      value: { min_ventilation_ach: 6 },
+    });
+
+    const taskRes = await request(app).post('/v1/tasks').send({
+      title: 'Full Mesh Connected Architecture Synthesis',
+      question: 'Synthesize software data analytics, Python coding verification, and acoustic cafe design into a verified architecture.',
+      target_domains: ['cafe_design', 'software_engineering'],
+      execution_mode: 'mock',
+    });
+    expect(taskRes.status).toBe(200);
+    const report = taskRes.body.report;
+    const participants: string[] = report.reproducibility.participating_nodes;
+    expect(participants).toContain('agent-security-001');
+    expect(participants).toContain('agent-reasoning-001');
+    expect(participants).toContain('agent-verification-001');
+    expect(participants).toContain('agent-orchestrator-001');
+    expect(participants).toContain('tool-registry-001');
+    expect(participants).toContain('memory-hub-001');
+    expect(participants).toContain(`mkt-node-${pubPlugin.body.listing_id}`);
+    expect(participants).toContain('final-outcome-001');
+    expect(report.final_outcome.status).toBe('READY_FOR_HUMAN_EXPERT_REVIEW');
+
+    // 4. Human expert verifies linked knowledge record -> final_outcome upgrades to VERIFIED_FINAL_OUTCOME
+    const verifyRes = await request(app)
+      .post(`/v1/knowledge/${report.knowledge.record_id}/verify`)
+      .send({
+        status: 'HUMAN_REVIEWED',
+        reviewer_node_id: 'human-expert-001',
+        review_notes: 'All safety and engineering checks passed.',
+      });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.final_outcome.status).toBe('VERIFIED_FINAL_OUTCOME');
+
+    const refreshedTask = await request(app).get(`/v1/tasks/${report.task_id}`);
+    expect(refreshedTask.status).toBe(200);
+    expect(refreshedTask.body.report.human_review_status).toBe('HUMAN_REVIEWED');
+    expect(refreshedTask.body.report.final_outcome.status).toBe('VERIFIED_FINAL_OUTCOME');
+    expect(refreshedTask.body.report.final_outcome.connected_pipeline_stages[4].status).toBe('completed');
+    expect(refreshedTask.body.report.final_outcome.connected_pipeline_stages[5].status).toBe('verified');
+    expect(
+      refreshedTask.body.report.uicp_trace.some(
+        (env: any) => env.message_type === 'RESULT_SUBMITTED' && env.target_node_id === 'final-outcome-001'
+      )
+    ).toBe(true);
+
+    // 5. Direct finalize endpoint works & uninstall removes marketplace node
+    const taskRes2 = await request(app).post('/v1/tasks').send({
+      title: 'Direct Finalize Outcome Check',
+      question: 'Verify direct task finalization path.',
+      execution_mode: 'mock',
+    });
+    expect(taskRes2.status).toBe(200);
+    const finalizedRes = await request(app)
+      .post(`/v1/tasks/${taskRes2.body.task_id}/finalize`)
+      .send({ status: 'HUMAN_REVIEWED', review_notes: 'Direct signoff' });
+    expect(finalizedRes.status).toBe(200);
+    expect(finalizedRes.body.report.final_outcome.status).toBe('VERIFIED_FINAL_OUTCOME');
+
+    const uninst = await request(app).delete(`/v1/marketplace/${pubPlugin.body.listing_id}/install`);
+    expect(uninst.status).toBe(200);
+    const netAfter = await request(app).get('/v1/network');
+    expect(netAfter.body.nodes.some((n: any) => n.node_id === `mkt-node-${pubPlugin.body.listing_id}`)).toBe(false);
+  });
 });
+
 
 

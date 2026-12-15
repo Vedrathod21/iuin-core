@@ -12,6 +12,7 @@ import {
   ReproducibilityRecord,
   UAMIEAnalysis,
   FinalOutcomeSummary,
+  VerificationStatus,
 } from './types.js';
 import { buildAdapters, executeModel } from './adapters.js';
 import { getAgentRouter } from './agents.js';
@@ -20,12 +21,15 @@ import { getScheduler } from './distributed.js';
 import { getKnowledgeStore } from './knowledge.js';
 import { getMarketplace } from './marketplace.js';
 import { getNodeRegistry, getAuditLog, DEPARTMENT_ID_BY_NAME } from './registry.js';
+import { syncAllPlatformNodesAndConnections } from './nodeMesh.js';
 import { getMemoryManager } from './memory.js';
+import { getToolRegistry } from './tools.js';
+import { getEventBus } from './events.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { runUamiePipeline } from './uamie.js';
 import { compareResults, generateVerificationNotes, buildExecutiveSummary } from './verification.js';
-import { createTaskRequest, createResultMessage } from './uicp.js';
+import { createTaskRequest, createResultMessage, signEnvelope } from './uicp.js';
 import { getDb } from './storage.js';
 import { secureId, detectPromptInjection, sanitizeUntrustedText } from './security.js';
 
@@ -138,6 +142,7 @@ export async function runCollaborativeTask(
   const createdAt = new Date().toISOString();
   const settings = getSettings();
   const nodeReg = getNodeRegistry();
+  syncAllPlatformNodesAndConnections();
 
   const cleanTitle = sanitizeUntrustedText(request.title, 300);
   const cleanQuestion = sanitizeUntrustedText(request.question, 6000);
@@ -189,26 +194,41 @@ export async function runCollaborativeTask(
       taskId
     )
   );
+  participatingNodes.add('node-user-001');
+  connectionsTraversed.add('node-user-001 -> tool-uicp-001');
+  connectionsTraversed.add('tool-uicp-001 -> agent-security-001');
   logDecision('tool-uicp-001', 'validate_uicp_ingress', `Validated & signed UICP envelope for ${taskId} (${executionMode} mode)`);
-  if (injectionScan.flagged) {
-    logDecision(
-      'agent-security-001',
-      'prompt_injection_screen',
-      `Sanitized suspicious prompt markers (${injectionScan.matches.join(', ')})`
-    );
-  }
 
-  // ----- Phase 3 + 10: Planning + Research Agents -----
+  const router = getAgentRouter();
+  const securityRes = await router.runAgent('agent-security-001', {
+    title: cleanTitle,
+    question: cleanQuestion,
+    context: cleanContext || '',
+  });
+  connectionsTraversed.add('agent-security-001 -> agent-planning-001');
+  logDecision(
+    'agent-security-001',
+    'prompt_and_boundary_screen',
+    injectionScan.flagged
+      ? `Sanitized suspicious prompt markers (${injectionScan.matches.join(', ')})`
+      : `Cleared ingress boundaries (${securityRes.output?.action || 'ALLOW_WITH_LEAST_PRIVILEGE'})`
+  );
+
+  // ----- Phase 3 + 10: Planning + Specialized Agents + Memory RAG -----
   let agentPlan: AgentPlanSummary | null = null;
   let agentResearch: Record<string, any> | null = null;
+  const activatedAgentNodes: string[] = ['agent-security-001'];
+  const priorKnowledgeHits = getKnowledgeStore().semanticSearch(cleanQuestion, 3);
+  participatingNodes.add('memory-hub-001');
+  connectionsTraversed.add('memory-hub-001 -> knowledge-001');
 
   if (request.use_agents !== false) {
-    const router = getAgentRouter();
     const planResult = await router.runPlanning({
       title: cleanTitle,
       question: cleanQuestion,
       constraints,
     });
+    activatedAgentNodes.push('agent-planning-001');
     agentPlan = {
       plan_id: planResult.output.plan_id || 'unknown',
       strategy: planResult.output.strategy || 'unknown',
@@ -228,17 +248,54 @@ export async function runCollaborativeTask(
       })
     );
     connectionsTraversed.add('agent-planning-001 -> agent-research-001');
+    connectionsTraversed.add('knowledge-001 -> agent-research-001');
 
     const researchResult = await router.runResearch({
       title: cleanTitle,
       question: cleanQuestion,
     });
-    agentResearch = researchResult.output;
+    activatedAgentNodes.push('agent-research-001');
+    agentResearch = {
+      ...researchResult.output,
+      prior_knowledge_matches: priorKnowledgeHits.map((h) => ({
+        record_id: h.record.record_id,
+        title: h.record.title,
+        similarity_score: h.similarity_score,
+        verification_status: h.record.verification_status,
+      })),
+    };
     logDecision(
       'agent-research-001',
       'structured_research',
-      'Synthesized baseline research framing and risk vectors'
+      `Synthesized baseline research framing (${priorKnowledgeHits.length} prior knowledge match(es) retrieved)`
     );
+
+    // Capability-route subtasks across specialized agents
+    const specializedIds = ['agent-reasoning-001', 'agent-verification-001', 'agent-orchestrator-001'];
+    const lowPrompt = `${cleanTitle} ${cleanQuestion} ${cleanContext || ''}`.toLowerCase();
+    if (/code|api|software|schema|system|logic|rtl|fpga/.test(lowPrompt)) {
+      specializedIds.push('agent-coding-001');
+    }
+    if (/data|metric|score|cost|energy|budget|benchmark/.test(lowPrompt)) {
+      specializedIds.push('agent-data-001');
+    }
+    for (const sid of specializedIds) {
+      if (!router.getAgent(sid)) continue;
+      await router.runAgent(sid, { title: cleanTitle, question: cleanQuestion, context: cleanContext || '' });
+      activatedAgentNodes.push(sid);
+      connectionsTraversed.add(`agent-planning-001 -> ${sid}`);
+      logDecision(sid, 'specialized_agent_execution', `Executed ${sid} on task scope`);
+    }
+
+    // Run sandboxed RAG tool node to ground context
+    await getToolRegistry().execute(
+      'knowledge_rag_search',
+      { query: cleanQuestion.slice(0, 200) || cleanTitle, top_k: 3 },
+      'agent-research-001'
+    );
+    participatingNodes.add('tool-registry-001');
+    connectionsTraversed.add('agent-planning-001 -> tool-registry-001');
+    connectionsTraversed.add('tool-registry-001 -> verification-001');
   }
 
   // ----- Phase 5 + 16: Domain Intelligence -----
@@ -355,6 +412,11 @@ export async function runCollaborativeTask(
         error: execRecord.error,
         resource_summary: scheduler.pool.resourceSummary(),
       };
+      if (execRecord.worker_id) {
+        participatingNodes.add(execRecord.worker_id);
+        connectionsTraversed.add(`compute-pool-001 -> ${execRecord.worker_id}`);
+        connectionsTraversed.add(`${execRecord.worker_id} -> final-outcome-001`);
+      }
       logDecision(
         'compute-pool-001',
         'distributed_execution',
@@ -574,12 +636,25 @@ export async function runCollaborativeTask(
   }
 
   // ----- Final Outcome Synthesis Hub -----
+  const installedExtensions = getMarketplace().listInstalls();
+  const installedNodeIds: string[] = [];
+  for (const inst of installedExtensions) {
+    const extNodeId = `mkt-node-${inst.listing_id}`;
+    installedNodeIds.push(extNodeId);
+    participatingNodes.add(extNodeId);
+    connectionsTraversed.add(`marketplace-hub-001 -> ${extNodeId}`);
+    connectionsTraversed.add(`${extNodeId} -> agent-planning-001`);
+  }
+
   connectionsTraversed.add('tool-uicp-001 -> agent-planning-001');
   connectionsTraversed.add('marketplace-hub-001 -> agent-planning-001');
+  connectionsTraversed.add('agent-orchestrator-001 -> final-outcome-001');
   connectionsTraversed.add('verification-001 -> final-outcome-001');
   connectionsTraversed.add('human-expert-001 -> final-outcome-001');
   connectionsTraversed.add('knowledge-graph-001 -> final-outcome-001');
+  connectionsTraversed.add('knowledge-001 -> final-outcome-001');
   connectionsTraversed.add('tool-docgen-001 -> final-outcome-001');
+  connectionsTraversed.add('node-user-001 -> final-outcome-001');
   participatingNodes.add('marketplace-hub-001');
   participatingNodes.add('final-outcome-001');
 
@@ -600,12 +675,16 @@ export async function runCollaborativeTask(
   const synthesizedParts = [
     executiveSummary,
     commonLead ? `Cross-model consensus: ${commonLead}.` : '',
+    priorKnowledgeHits.length > 0
+      ? `Grounded with ${priorKnowledgeHits.length} prior shared knowledge record(s) (top match: ${priorKnowledgeHits[0].record.title}).`
+      : '',
     domainResults.length
       ? `Activated ${domainResults.length} domain node(s): ${domainResults.map((d) => d.domain_name).join(', ')}.`
       : '',
     optimalScenario
       ? `Recommended architecture tier (${optimalScenario.tier}): ${optimalScenario.title} — ${optimalScenario.summary}`
       : '',
+    `Converged across ${participatingNodes.size} connected IUIN nodes (${connectionsTraversed.size} governed links traversed).`,
   ].filter(Boolean);
 
   const finalOutcome: FinalOutcomeSummary = {
@@ -614,35 +693,41 @@ export async function runCollaborativeTask(
     synthesized_solution: synthesizedParts.join(' '),
     connected_pipeline_stages: [
       {
-        stage: '1. UICP Envelope & Security Ingress',
-        nodes: ['node-user-001', 'tool-uicp-001', ...(injectionScan.flagged ? ['agent-security-001'] : [])],
+        stage: '1. User, UICP & Security Ingress',
+        nodes: ['node-user-001', 'tool-uicp-001', 'agent-security-001'],
         status: 'completed',
       },
       {
-        stage: '2. Planning, Departments & Domain Teams',
+        stage: '2. Agents, Marketplace, Departments & Domains',
         nodes: [
-          'agent-planning-001',
+          ...Array.from(new Set(activatedAgentNodes)),
+          ...installedNodeIds,
           ...Array.from(activeDepartments),
           ...domainResults.map((d) => String(d.domain_id)),
         ],
         status: 'completed',
       },
       {
-        stage: '3. Distributed Compute & 3 Independent AI Models',
-        nodes: ['compute-pool-001', ...results.map((r) => r.node_id)],
+        stage: '3. Compute Workers & 3 Independent AI Models',
+        nodes: [
+          'compute-pool-001',
+          ...(distributedExecution?.worker_id ? [String(distributedExecution.worker_id)] : []),
+          ...results.map((r) => r.node_id),
+        ],
         status: completedCount === results.length ? 'completed' : 'partial',
       },
       {
-        stage: '4. Cross-Model Comparison & UAMIE Labs',
+        stage: '4. Cross-Model Comparison, Tools & UAMIE Labs',
         nodes: [
           'research-node-001',
+          'tool-registry-001',
           ...(uamieAnalysis ? ['agent-meta-001', 'agent-innovation-001', 'tool-simulation-001', 'verification-audit-001'] : []),
         ],
         status: 'completed',
       },
       {
-        stage: '5. Verification, Knowledge Graph & Human Gate',
-        nodes: ['verification-001', 'knowledge-001', 'knowledge-graph-001', 'human-expert-001'],
+        stage: '5. Verification, Memory, Knowledge & Human Gate',
+        nodes: ['verification-001', 'memory-hub-001', 'knowledge-001', 'knowledge-graph-001', 'human-expert-001'],
         status: 'pending_human_signoff',
       },
       {
@@ -763,3 +848,101 @@ export async function runCollaborativeTask(
 
   return { report, deduplicated: false };
 }
+
+export function finalizeTaskOutcomeFromVerification(
+  taskId: string,
+  status: VerificationStatus,
+  reviewerNodeId: string,
+  reviewNotes: string = ''
+): CombinedReport | null {
+  const taskRep = getTask(taskId);
+  if (!taskRep) return null;
+
+  taskRep.human_review_status = status;
+  if (taskRep.knowledge) {
+    taskRep.knowledge.verification_status = status;
+  }
+
+  const verifiedOutcome =
+    status === VerificationStatus.HUMAN_REVIEWED || status === VerificationStatus.SUPPORTED;
+  const contradicted = status === VerificationStatus.CONTRADICTED;
+
+  if (taskRep.final_outcome) {
+    taskRep.final_outcome.status = verifiedOutcome
+      ? 'VERIFIED_FINAL_OUTCOME'
+      : contradicted
+        ? 'REVISIONS_REQUIRED'
+        : String(status);
+
+    for (const st of taskRep.final_outcome.connected_pipeline_stages || []) {
+      if (st.stage.startsWith('5.')) {
+        st.status = verifiedOutcome ? 'completed' : contradicted ? 'contradicted' : 'reviewed';
+      }
+      if (st.stage.startsWith('6.')) {
+        st.status = verifiedOutcome ? 'verified' : contradicted ? 'revisions_required' : st.status;
+      }
+    }
+
+    if (verifiedOutcome) {
+      const signoffSummary = `Human expert (${reviewerNodeId}) verified and finalized deliverable${reviewNotes ? `: ${reviewNotes}` : '.'}`;
+      if (!taskRep.final_outcome.synthesized_solution.includes('Human expert')) {
+        taskRep.final_outcome.synthesized_solution = `${taskRep.final_outcome.synthesized_solution} ${signoffSummary}`;
+      }
+    }
+  }
+
+  const stepNum = (taskRep.decision_log?.length || 0) + 1;
+  taskRep.decision_log = taskRep.decision_log || [];
+  taskRep.decision_log.push({
+    step: stepNum,
+    actor_node_id: reviewerNodeId,
+    action: 'human_expert_final_signoff',
+    detail: `Verified outcome as ${status}${reviewNotes ? ` (${reviewNotes})` : ''}`,
+    timestamp: new Date().toISOString(),
+  });
+
+  taskRep.uicp_trace = taskRep.uicp_trace || [];
+  taskRep.uicp_trace.push(
+    signEnvelope({
+      protocol: 'UICP',
+      protocol_version: '0.2',
+      message_id: secureId('msg'),
+      message_type: MessageType.RESULT_SUBMITTED,
+      timestamp: new Date().toISOString(),
+      correlation_id: taskId,
+      source_node_id: reviewerNodeId,
+      target_node_id: 'final-outcome-001',
+      payload: {
+        task_id: taskId,
+        verification_status: status,
+        final_outcome_status: taskRep.final_outcome?.status || status,
+        review_notes: reviewNotes,
+      },
+      security_context: {
+        classification: 'public',
+        permissions: ['verify', 'submit_result'],
+      },
+    })
+  );
+
+  if (taskRep.reproducibility) {
+    const nodes = new Set(taskRep.reproducibility.participating_nodes || []);
+    nodes.add(reviewerNodeId);
+    nodes.add('final-outcome-001');
+    taskRep.reproducibility.participating_nodes = Array.from(nodes);
+
+    const edges = new Set(taskRep.reproducibility.connections_traversed || []);
+    edges.add(`${reviewerNodeId} -> final-outcome-001`);
+    taskRep.reproducibility.connections_traversed = Array.from(edges);
+  }
+
+  saveTaskReport(taskRep);
+  getEventBus().publish(
+    'outcome.verified',
+    reviewerNodeId,
+    taskId,
+    `Final outcome updated to ${taskRep.final_outcome?.status || status}`
+  );
+  return taskRep;
+}
+

@@ -2,7 +2,8 @@ import { getDb } from './storage.js';
 import { getSettings } from './config.js';
 import { isGeminiConfigured } from './gemini.js';
 import { secureId, validateSafeHttpUrl, validateSafeHttpUrlWithDns, safeFetchExternal } from './security.js';
-import { getAuditLog } from './registry.js';
+import { getAuditLog, getNodeRegistry } from './registry.js';
+import { NodeType, NodeStatus } from './types.js';
 
 export type ModelProviderType = 'gemini' | 'openai_compatible' | 'ollama' | 'mock';
 export type SelectionStrategy = 'balanced' | 'quality' | 'latency' | 'cost';
@@ -183,6 +184,21 @@ export class UniversalModelHub {
       created_at: now,
     };
     this.save(entry);
+    const reg = getNodeRegistry();
+    reg.ensureNode({
+      node_id: entry.node_id,
+      name: entry.display_name,
+      node_type: NodeType.AI_MODEL,
+      owner_id: 'model-hub',
+      description: `${entry.provider}:${entry.model_name}`,
+      status: entry.health_status === 'offline' ? NodeStatus.OFFLINE : NodeStatus.ACTIVE,
+      capabilities: entry.capabilities,
+      endpoints: { select: '/v1/models/select', benchmark: `/v1/models/${entry.model_id}/benchmark` },
+      metadata: { department: 'Research & Innovation Department', model_id: entry.model_id, provider: entry.provider },
+    });
+    reg.connect('compute-pool-001', entry.node_id, 'dispatch_model');
+    reg.connect(entry.node_id, 'research-node-001', 'submit_findings');
+    reg.connect('dept-research-innovation', entry.node_id, 'governs_model');
     getAuditLog().record('model-hub', 'MODEL_REGISTERED', entry.model_id, `Registered ${entry.provider}:${entry.model_name}`);
     return entry;
   }

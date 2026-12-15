@@ -1,8 +1,8 @@
 import crypto from 'crypto';
-import { MarketplaceListing, ListingType, ListingStatus } from './types.js';
+import { MarketplaceListing, ListingType, ListingStatus, NodeType } from './types.js';
 import { getDb } from './storage.js';
 import { secureId } from './security.js';
-import { getAuditLog } from './registry.js';
+import { getAuditLog, getNodeRegistry } from './registry.js';
 
 export interface MarketplaceReview {
   review_id: string;
@@ -257,6 +257,28 @@ export class MarketplaceCatalog {
 
     item.downloads += 1;
     this.save(item);
+    const reg = getNodeRegistry();
+    const mktNodeId = `mkt-node-${item.listing_id}`;
+    const mktNodeType =
+      item.listing_type === ListingType.DOMAIN
+        ? NodeType.DOMAIN
+        : item.listing_type === ListingType.NODE
+          ? NodeType.COMPUTE
+          : item.listing_type === ListingType.TOOL
+            ? NodeType.TOOL
+            : NodeType.AI_AGENT;
+    reg.ensureNode({
+      node_id: mktNodeId,
+      name: `${item.name} (Marketplace v${item.version})`,
+      node_type: mktNodeType,
+      owner_id: item.publisher,
+      description: item.description,
+      capabilities: item.capabilities,
+      endpoints: { marketplace: `/v1/marketplace/${item.listing_id}` },
+      metadata: { installed_by: actorId, manifest_sha256: install.manifest_sha256, listing_id: item.listing_id },
+    });
+    reg.connect('marketplace-hub-001', mktNodeId, 'installed_extension');
+    reg.connect(mktNodeId, 'agent-planning-001', 'extends_capabilities');
     getAuditLog().record(actorId, 'MARKETPLACE_INSTALLED', listingId, `Installed v${item.version}`);
     return install;
   }
@@ -264,6 +286,7 @@ export class MarketplaceCatalog {
   uninstallListing(listingId: string, actorId: string = 'local-operator'): boolean {
     const res = getDb().prepare('DELETE FROM marketplace_installs WHERE listing_id = ?').run(listingId);
     if (res.changes > 0) {
+      getNodeRegistry().remove(`mkt-node-${listingId}`, actorId);
       getAuditLog().record(actorId, 'MARKETPLACE_UNINSTALLED', listingId, 'Uninstalled listing');
       return true;
     }

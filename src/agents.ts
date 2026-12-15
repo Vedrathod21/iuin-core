@@ -1,6 +1,6 @@
-import { SubtaskInfo } from './types.js';
+import { SubtaskInfo, NodeType } from './types.js';
 import { secureId, detectPromptInjection, sanitizeUntrustedText } from './security.js';
-import { getAuditLog } from './registry.js';
+import { getAuditLog, getNodeRegistry } from './registry.js';
 
 export interface AgentResult {
   agent_id: string;
@@ -359,6 +359,21 @@ export class AgentRouter {
       handler: (t) => ({ custom_agent: input.name, received_task: t.title || t.question || 'ok' }),
     });
     this.agents.set(id, desc);
+    const reg = getNodeRegistry();
+    reg.ensureNode({
+      node_id: id,
+      name: input.name,
+      node_type: NodeType.AI_AGENT,
+      owner_id: 'agent-router',
+      description: input.role,
+      capabilities: input.capabilities,
+      endpoints: { run: `/v1/agents/${id}/run` },
+      metadata: { allowed_tools: input.allowed_tools || [], requires_human_gate: Boolean(input.requires_human_gate) },
+    });
+    reg.connect('agent-planning-001', id, 'capability_route');
+    if (input.requires_human_gate) {
+      reg.connect(id, 'verification-001', 'enforces_safety_and_evidence');
+    }
     getAuditLog().record('agent-router', 'AGENT_REGISTERED', id, `Registered specialized agent '${input.name}'`);
     return desc;
   }

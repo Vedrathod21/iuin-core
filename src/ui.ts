@@ -1151,10 +1151,21 @@ export function renderDashboardHtml(): string {
         // Final Desired Outcome (Connected Node Synthesis)
         if (report.final_outcome) {
           const fo = report.final_outcome;
-          html += '<div class="p-4 rounded-md bg-emerald-950/20 border border-emerald-500/30 space-y-3">';
+          const isVerifiedFinal = fo.status === 'VERIFIED_FINAL_OUTCOME';
+          const isRevisions = fo.status === 'REVISIONS_REQUIRED';
+          const cardBorder = isVerifiedFinal
+            ? 'bg-emerald-950/30 border-emerald-400/50'
+            : (isRevisions ? 'bg-red-950/20 border-red-500/40' : 'bg-emerald-950/20 border-emerald-500/30');
+          const statusCls = isVerifiedFinal
+            ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300'
+            : (isRevisions ? 'px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-300' : 'px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300');
+          html += '<div class="p-4 rounded-md border space-y-3 ' + cardBorder + '">';
           html += '<div class="flex flex-wrap items-center justify-between gap-2">';
-          html += '<div class="text-xs font-semibold text-emerald-400">Final Desired Outcome · Connected Node Synthesis</div>';
-          html += '<div class="flex items-center gap-2"><span class="text-[11px] font-mono-tabular text-emerald-300">' + esc(fo.status) + '</span>';
+          html += '<div class="text-xs font-semibold ' + (isVerifiedFinal ? 'text-emerald-300' : 'text-emerald-400') + '">Final Desired Outcome · Connected Node Synthesis</div>';
+          html += '<div class="flex flex-wrap items-center gap-2"><span class="text-[11px] font-mono-tabular ' + statusCls + '">' + esc(fo.status) + '</span>';
+          if (!isVerifiedFinal) {
+            html += '<button id="btnFinalizeOutcome" onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Verify &amp; Finalize Outcome</button>';
+          }
           html += '<button onclick="traceActiveTaskOnTopology()" class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold">Trace Node Path ↗</button></div>';
           html += '</div>';
           html += '<p class="text-xs text-slate-200 leading-relaxed">' + esc(fo.synthesized_solution) + '</p>';
@@ -1187,10 +1198,15 @@ export function renderDashboardHtml(): string {
 
         // Human Review CTA
         if (report.knowledge) {
-          html += '<div class="p-4 rounded-md bg-[#0b0f17] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
-          html += '<div class="text-xs"><span class="font-medium text-slate-200">Verification Gate Pending</span><div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.knowledge.verification_status) + '</div></div>';
-          html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review & Verify Claims</button>';
-          html += '</div>';
+          const isVerified = report.human_review_status === 'HUMAN_REVIEWED' || report.knowledge.verification_status === 'HUMAN_REVIEWED' || report.knowledge.verification_status === 'VERIFIED';
+          html += '<div class="p-4 rounded-md bg-[#0b0f17] border ' + (isVerified ? 'border-emerald-700/60' : 'border-slate-800') + ' flex flex-col sm:flex-row sm:items-center justify-between gap-3">';
+          html += '<div class="text-xs"><span class="font-medium ' + (isVerified ? 'text-emerald-400' : 'text-slate-200') + '">' + (isVerified ? 'Human Verification Gate Completed' : 'Verification Gate Pending') + '</span><div class="text-slate-400 font-mono-tabular mt-0.5">' + esc(report.knowledge.record_id) + ' · ' + report.knowledge.claims_count + ' claims · ' + esc(report.human_review_status || report.knowledge.verification_status) + '</div></div>';
+          html += '<div class="flex flex-wrap items-center gap-2">';
+          if (!isVerified) {
+            html += '<button onclick="finalizeActiveTask(\\'' + esc(report.task_id) + '\\')" class="px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap">Finalize Outcome</button>';
+          }
+          html += '<button onclick="openRecordInVerification(\\'' + esc(report.knowledge.record_id) + '\\')" class="px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold whitespace-nowrap">Review &amp; Verify Claims</button>';
+          html += '</div></div>';
         }
 
         // 3-Model Matrix
@@ -1494,6 +1510,36 @@ export function renderDashboardHtml(): string {
       renderNetworkViews();
     }
 
+    async function finalizeActiveTask(taskId) {
+      const btn = document.getElementById('btnFinalizeOutcome');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Finalizing...';
+      }
+      try {
+        const res = await fetch('/v1/tasks/' + encodeURIComponent(taskId) + '/finalize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'HUMAN_REVIEWED',
+            reviewer_node_id: 'human-expert-001',
+            review_notes: 'Verified and finalized via Connected Node Mesh'
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          renderTaskReport(data);
+          refreshTaskHistory();
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+        }
+      }
+    }
+
     async function wireAllIuinNodes() {
       const res = await fetch('/v1/network/wire-all', { method: 'POST' });
       if (res.ok) {
@@ -1501,7 +1547,11 @@ export function renderDashboardHtml(): string {
         await refreshNetwork();
         const stats = document.getElementById('graphStatsText');
         if (stats) {
-          stats.textContent = info.total_nodes + ' nodes · ' + info.total_connections + ' UICP links wired (' + info.newly_created + ' added)';
+          const cat = info.synced_categories || {};
+          const breakdown = cat.models
+            ? ' · ' + cat.models + ' models, ' + cat.agents + ' agents, ' + cat.domains + ' domains, ' + cat.workers + ' workers, ' + cat.tools + ' tools, ' + (cat.marketplace_installs || 0) + ' marketplace'
+            : '';
+          stats.textContent = info.total_nodes + ' nodes · ' + info.total_connections + ' UICP links wired (' + info.newly_created + ' added)' + breakdown;
         }
       }
     }
@@ -1615,8 +1665,12 @@ export function renderDashboardHtml(): string {
       const filteredNodes = filter === 'all' ? allNodes : allNodes.filter(n => n.node_type === filter);
       const filteredIds = new Set(filteredNodes.map(n => n.node_id));
 
+      const cat = networkCache.mesh_summary?.synced_categories;
+      const catSummary = cat
+        ? ' · ' + cat.models + ' models · ' + cat.agents + ' agents · ' + cat.domains + ' domains · ' + cat.workers + ' workers · ' + cat.tools + ' tools · ' + (cat.marketplace_installs || 0) + ' plugins'
+        : ' · 9 node types';
       document.getElementById('graphStatsText').textContent =
-        allNodes.length + ' nodes · ' + allConns.length + ' active UICP links · 9 node types';
+        allNodes.length + ' nodes · ' + allConns.length + ' active UICP links' + catSummary;
       document.getElementById('nodeDirectoryCount').textContent = filteredNodes.length + ' nodes';
 
       // Populate connection selects

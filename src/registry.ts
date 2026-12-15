@@ -821,9 +821,13 @@ export class NodeRegistry {
   }
 
   private ensureHubConnections() {
-    for (const [src, tgt, rel] of this.getCoreConnectionPairs()) {
-      this.connect(src, tgt, rel);
-    }
+    this.connectMany(
+      this.getCoreConnectionPairs().map(([source, target, relation]) => ({
+        sourceNodeId: source,
+        targetNodeId: target,
+        relationType: relation,
+      }))
+    );
   }
 
   private seedDefaultConnections() {
@@ -840,6 +844,45 @@ export class NodeRegistry {
       total_connections: after,
       newly_created: Math.max(0, after - before),
     };
+  }
+
+  connectMany(
+    edges: Array<{
+      sourceNodeId: string;
+      targetNodeId: string;
+      relationType?: string;
+      permissions?: string[];
+    }>
+  ): number {
+    const existingNodes = new Set(this.list().map((n) => n.node_id));
+    const existingConns = this.listConnections();
+    const existingKeys = new Set(
+      existingConns.map((c) => `${c.source_node_id}|${c.target_node_id}|${c.relation_type}`)
+    );
+
+    let created = 0;
+    const now = new Date().toISOString();
+    for (const edge of edges) {
+      const rel = edge.relationType || 'collaborates_with';
+      if (!existingNodes.has(edge.sourceNodeId) || !existingNodes.has(edge.targetNodeId)) continue;
+      const key = `${edge.sourceNodeId}|${edge.targetNodeId}|${rel}`;
+      if (existingKeys.has(key)) continue;
+
+      const conn: NodeConnection = {
+        connection_id: secureId('conn'),
+        source_node_id: edge.sourceNodeId,
+        target_node_id: edge.targetNodeId,
+        relation_type: rel,
+        protocol: 'UICP/0.2',
+        permissions: edge.permissions || ['execute', 'submit_result', 'read_evidence'],
+        active: true,
+        created_at: now,
+      };
+      this.saveConnection(conn);
+      existingKeys.add(key);
+      created += 1;
+    }
+    return created;
   }
 
   connect(
@@ -869,7 +912,7 @@ export class NodeRegistry {
       source_node_id: sourceNodeId,
       target_node_id: targetNodeId,
       relation_type: relationType,
-      protocol: 'UICP/0.1',
+      protocol: 'UICP/0.2',
       permissions,
       active: true,
       created_at: new Date().toISOString(),
@@ -903,6 +946,39 @@ export class NodeRegistry {
       return all.filter((c) => c.source_node_id === nodeId || c.target_node_id === nodeId);
     }
     return all;
+  }
+
+  ensureNode(data: Partial<NodeRecord> & { node_id: string; name: string; node_type: NodeType }): NodeRecord {
+    const existing = this.get(data.node_id);
+    if (existing) {
+      return existing;
+    }
+    const now = new Date().toISOString();
+    const record: NodeRecord = {
+      node_id: data.node_id,
+      name: data.name,
+      node_type: data.node_type,
+      version: data.version || '1.0.0',
+      owner_id: data.owner_id || 'system',
+      description: data.description || '',
+      status: data.status || NodeStatus.ACTIVE,
+      protocol_versions: data.protocol_versions || ['0.1', '0.2'],
+      capabilities: data.capabilities || [],
+      endpoints: data.endpoints || {},
+      metadata: {
+        trust_record: {
+          identity_verified: true,
+          security_reviewed: true,
+          note: 'Operational trust signal only; never treated as proof of correctness',
+        },
+        ...(data.metadata || {}),
+      },
+      last_heartbeat: now,
+      created_at: now,
+      updated_at: now,
+    };
+    this.saveNode(record);
+    return record;
   }
 
   register(data: Partial<NodeRecord> & { name: string; node_type: NodeType }): NodeRecord {

@@ -40,7 +40,9 @@ import {
   getTask,
   updateTaskReport,
   cancelTask,
+  finalizeTaskOutcomeFromVerification,
 } from './orchestrator.js';
+import { syncAllPlatformNodesAndConnections } from './nodeMesh.js';
 import { generateReportDocx, generateReportPdf } from './exporter.js';
 import { isGeminiConfigured } from './gemini.js';
 import { renderDashboardHtml } from './ui.js';
@@ -633,20 +635,24 @@ export function createApp() {
 
   app.get('/v1/network', rbacGuard('readonly'), (_req: Request, res: Response) => {
     getDomainRouter();
-    res.json(getNodeRegistry().getGraphSnapshot());
+    const meshSummary = syncAllPlatformNodesAndConnections();
+    res.json({
+      ...getNodeRegistry().getGraphSnapshot(),
+      mesh_summary: meshSummary,
+    });
   });
 
   app.post('/v1/network/wire-all', rbacGuard('operator'), (_req: Request, res: Response) => {
-    const reg = getNodeRegistry();
-    const mesh = reg.ensureFullMeshConnections();
     const drouter = getDomainRouter();
     drouter.ensureDomainGraphConnections();
-    const snapshot = reg.getGraphSnapshot();
+    const mesh = syncAllPlatformNodesAndConnections();
     res.json({
       status: 'wired',
-      total_nodes: snapshot.nodes.length,
-      total_connections: snapshot.connections.length,
+      total_nodes: mesh.total_nodes,
+      total_connections: mesh.total_connections,
       newly_created: mesh.newly_created,
+      synced_categories: mesh.synced_categories,
+      by_type: mesh.by_type,
       departments: FIVE_DEPARTMENTS.length,
       domains: drouter.listDomains().length,
     });
@@ -942,23 +948,54 @@ export function createApp() {
     if (!Object.values(VerificationStatus).includes(status)) {
       return res.status(400).json({ detail: 'Invalid verification status' });
     }
+    const reviewerId = body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001';
     const updated = getKnowledgeStore().verifyRecord(
       req.params.record_id,
       status,
-      body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001',
+      reviewerId,
       body.review_notes || '',
       body.source_uri
     );
     if (!updated) return res.status(404).json({ detail: 'Knowledge record not found' });
+    let finalizedReport = null;
     if (updated.task_id) {
-      const taskRep = getTask(updated.task_id);
-      if (taskRep) {
-        taskRep.human_review_status = status;
-        updateTaskReport(taskRep);
-      }
+      finalizedReport = finalizeTaskOutcomeFromVerification(
+        updated.task_id,
+        status,
+        reviewerId,
+        body.review_notes || ''
+      );
     }
-    getAuditLog().record(body.reviewer_node_id || 'human-expert-001', 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
-    res.json(updated);
+    getAuditLog().record(reviewerId, 'KNOWLEDGE_VERIFIED', req.params.record_id, `Marked ${status}`);
+    res.json({ ...updated, final_outcome: finalizedReport?.final_outcome || null });
+  });
+
+  app.post('/v1/tasks/:task_id/finalize', rbacGuard('reviewer'), (req: Request, res: Response) => {
+    const body = req.body || {};
+    const status = String(body.status || VerificationStatus.HUMAN_REVIEWED).toUpperCase() as VerificationStatus;
+    if (!Object.values(VerificationStatus).includes(status)) {
+      return res.status(400).json({ detail: 'Invalid verification status' });
+    }
+    const reviewerId = body.reviewer_node_id || req.auth?.actor_id || 'human-expert-001';
+    const existing = getTask(req.params.task_id);
+    if (!existing) return res.status(404).json({ detail: 'Task not found' });
+    if (existing.knowledge?.record_id) {
+      getKnowledgeStore().verifyRecord(
+        existing.knowledge.record_id,
+        status,
+        reviewerId,
+        body.review_notes || '',
+        body.source_uri
+      );
+    }
+    const updated = finalizeTaskOutcomeFromVerification(
+      req.params.task_id,
+      status,
+      reviewerId,
+      body.review_notes || ''
+    );
+    getAuditLog().record(reviewerId, 'TASK_FINALIZED', req.params.task_id, `Finalized task outcome as ${status}`);
+    res.json({ task_id: req.params.task_id, status: updated?.status, human_review_status: updated?.human_review_status, report: updated });
   });
 
   app.post('/v1/evidence/:evidence_id/review', rbacGuard('reviewer'), (req: Request, res: Response) => {

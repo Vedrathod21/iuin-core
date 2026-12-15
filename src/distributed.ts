@@ -1,9 +1,9 @@
 import crypto from 'crypto';
-import { WorkerRecord, WorkerStatus, ExecutionRecord } from './types.js';
+import { WorkerRecord, WorkerStatus, ExecutionRecord, NodeType } from './types.js';
 import { getDb } from './storage.js';
 import { getPostgresAdapter, isPostgresActive } from './postgresStorage.js';
 import { secureId, hashSecretWithSalt, verifySaltedSecret } from './security.js';
-import { getAuditLog } from './registry.js';
+import { getAuditLog, getNodeRegistry } from './registry.js';
 
 export interface RemoteJobRecord {
   job_id: string;
@@ -239,6 +239,19 @@ export class WorkerPool {
       token_hash: tokenHash,
     };
     this.saveWorker(worker);
+    const reg = getNodeRegistry();
+    reg.ensureNode({
+      node_id: wid,
+      name: worker.name,
+      node_type: NodeType.COMPUTE,
+      owner_id: 'worker-pool',
+      description: `${worker.cpu_cores} CPU cores, ${worker.memory_gb}GB RAM (${worker.region})`,
+      capabilities: worker.has_gpu ? ['distributed_compute', 'gpu_compute', 'worker_lease'] : ['distributed_compute', 'worker_lease'],
+      endpoints: { lease: `/v1/workers/${wid}/lease`, heartbeat: `/v1/workers/${wid}/heartbeat` },
+      metadata: { department: 'Production & Project Management Department', region: worker.region, has_gpu: worker.has_gpu },
+    });
+    reg.connect('compute-pool-001', wid, 'schedules_worker');
+    reg.connect(wid, 'final-outcome-001', 'returns_compute_result');
     getAuditLog().record('worker-pool', 'WORKER_REGISTERED', wid, `Registered worker '${worker.name}' (${worker.region})`);
     const clean = { ...worker } as any;
     delete clean.token_hash;
